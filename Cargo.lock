@@ -226,6 +226,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrakis-exchange-coinbase"
+version = "0.1.0"
+dependencies = [
+ "arrakis-exchange",
+ "arrakis-testkit",
+ "arrakis-types",
+ "dotenvy",
+ "jiff",
+ "reqwest",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "arrakis-exchange-kucoin"
 version = "0.1.0"
 dependencies = [
