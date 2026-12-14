@@ -14,6 +14,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # rust-toolchain's refs name toolchains (stable, master, 1.88), not
+    # action versions; "updating" them would change what CI tests.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
     groups:
       actions:
         patterns: ["*"]
