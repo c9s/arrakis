@@ -76,6 +76,7 @@ dependencies = [
  "arrakis-engine",
  "arrakis-exchange",
  "arrakis-exchange-binance",
+ "arrakis-exchange-bybit",
  "arrakis-exchange-max",
  "arrakis-strategy",
  "arrakis-types",

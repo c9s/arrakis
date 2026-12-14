@@ -9,6 +9,7 @@ use arrakis_config::{Config, SessionConfig};
 use arrakis_engine::{Runtime, Strategy};
 use arrakis_exchange::{Credentials, ExchangeApi};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
+use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_types::{ExchangeId, SessionId, Subscription, Symbol};
 use clap::{Parser, Subcommand};
@@ -121,6 +122,16 @@ fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
     Max::new(config).with_context(|| format!("session {name:?}"))
 }
 
+fn bybit(name: &str, session: &SessionConfig) -> anyhow::Result<Bybit> {
+    let credentials = Some(credentials(name, session)?);
+    let config = if session.testnet {
+        BybitConfig::testnet(session.market_type(), credentials)
+    } else {
+        BybitConfig::new(session.market_type(), credentials)
+    };
+    Bybit::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn binance(name: &str, session: &SessionConfig) -> anyhow::Result<Binance> {
     Binance::new(BinanceConfig {
         market_type: session.market_type(),
@@ -150,6 +161,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
         match session.exchange {
             ExchangeId::Binance => runtime.add_session(id, binance(name, session)?),
             ExchangeId::Max => runtime.add_session(id, max(name, session)?),
+            ExchangeId::Bybit => runtime.add_session(id, bybit(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -225,6 +237,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
         match session.exchange {
             ExchangeId::Binance => probe(name, &binance(name, session)?, &symbols).await?,
             ExchangeId::Max => probe(name, &max(name, session)?, &symbols).await?,
+            ExchangeId::Bybit => probe(name, &bybit(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }

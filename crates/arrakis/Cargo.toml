@@ -13,6 +13,7 @@ arrakis-engine.workspace = true
 arrakis-exchange.workspace = true
 arrakis-exchange-binance.workspace = true
 arrakis-exchange-max.workspace = true
+arrakis-exchange-bybit.workspace = true
 arrakis-strategy.workspace = true
 arrakis-types.workspace = true
 clap.workspace = true

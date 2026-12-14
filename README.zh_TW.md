@@ -62,6 +62,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連 |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨與全倉槓桿：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2） |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket |
+| [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
@@ -221,7 +222,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [ ] 更多策略：supertrend、grid
 - [x] MAX 現貨與槓桿
 - [ ] Binance 逐倉槓桿與 U 本位合約
-- [ ] OKX、Bybit、Bitget、KuCoin、Coinbase、Bitfinex、Backpack
+- [x] Bybit 現貨
+- [ ] OKX、Bitget、KuCoin、Coinbase、Bitfinex、Backpack
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 
