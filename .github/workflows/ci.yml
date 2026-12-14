@@ -44,16 +44,11 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: test
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    # macOS runners are scarce and sometimes never start; Linux is the
-    # required check, macOS is reported but does not fail the run.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    # macOS runs in its own workflow (macos.yml): its runners are scarce,
+    # and a job that never gets one would turn this run red.
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
