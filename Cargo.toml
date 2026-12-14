@@ -3,27 +3,27 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.88"
 
 [workspace.dependencies]
-arrakis-types = { path = "crates/arrakis-types", version = "0.1.0" }
-arrakis-exchange = { path = "crates/arrakis-exchange", version = "0.1.0" }
-arrakis-exchange-binance = { path = "crates/arrakis-exchange-binance", version = "0.1.0" }
-arrakis-exchange-max = { path = "crates/arrakis-exchange-max", version = "0.1.0" }
-arrakis-exchange-bybit = { path = "crates/arrakis-exchange-bybit", version = "0.1.0" }
-arrakis-exchange-kucoin = { path = "crates/arrakis-exchange-kucoin", version = "0.1.0" }
-arrakis-exchange-bitget = { path = "crates/arrakis-exchange-bitget", version = "0.1.0" }
-arrakis-exchange-okx = { path = "crates/arrakis-exchange-okx", version = "0.1.0" }
-arrakis-exchange-backpack = { path = "crates/arrakis-exchange-backpack", version = "0.1.0" }
-arrakis-exchange-bitfinex = { path = "crates/arrakis-exchange-bitfinex", version = "0.1.0" }
-arrakis-exchange-coinbase = { path = "crates/arrakis-exchange-coinbase", version = "0.1.0" }
-arrakis-indicator = { path = "crates/arrakis-indicator", version = "0.1.0" }
-arrakis-engine = { path = "crates/arrakis-engine", version = "0.1.0" }
-arrakis-config = { path = "crates/arrakis-config", version = "0.1.0" }
-arrakis-strategy = { path = "crates/arrakis-strategy", version = "0.1.0" }
+arrakis-types = { path = "crates/arrakis-types", version = "0.2.0" }
+arrakis-exchange = { path = "crates/arrakis-exchange", version = "0.2.0" }
+arrakis-exchange-binance = { path = "crates/arrakis-exchange-binance", version = "0.2.0" }
+arrakis-exchange-max = { path = "crates/arrakis-exchange-max", version = "0.2.0" }
+arrakis-exchange-bybit = { path = "crates/arrakis-exchange-bybit", version = "0.2.0" }
+arrakis-exchange-kucoin = { path = "crates/arrakis-exchange-kucoin", version = "0.2.0" }
+arrakis-exchange-bitget = { path = "crates/arrakis-exchange-bitget", version = "0.2.0" }
+arrakis-exchange-okx = { path = "crates/arrakis-exchange-okx", version = "0.2.0" }
+arrakis-exchange-backpack = { path = "crates/arrakis-exchange-backpack", version = "0.2.0" }
+arrakis-exchange-bitfinex = { path = "crates/arrakis-exchange-bitfinex", version = "0.2.0" }
+arrakis-exchange-coinbase = { path = "crates/arrakis-exchange-coinbase", version = "0.2.0" }
+arrakis-indicator = { path = "crates/arrakis-indicator", version = "0.2.0" }
+arrakis-engine = { path = "crates/arrakis-engine", version = "0.2.0" }
+arrakis-config = { path = "crates/arrakis-config", version = "0.2.0" }
+arrakis-strategy = { path = "crates/arrakis-strategy", version = "0.2.0" }
 arrakis-testkit = { path = "crates/arrakis-testkit" }
 
 dotenvy = "0.15"

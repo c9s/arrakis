@@ -207,7 +207,8 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 
 `--env-file` 會照字面讀取 `KEY=value`：不要加引號，也不要加 `export`。`docker stop` 的等待時間
 請至少設為 `runtime.shutdown_timeout_secs`，讓未成交訂單在容器被強制終止前撤掉。打上版本 tag 時，
-會發佈 `linux/amd64` 與 `linux/arm64` 的 image 到 `ghcr.io/c9s/arrakis`。
+會發佈 `linux/amd64` 與 `linux/arm64` 的 image 到 `ghcr.io/c9s/arrakis` 與 Docker Hub 的
+[`yoanlin93/arrakis`](https://hub.docker.com/r/yoanlin93/arrakis)。
 
 ### 對真實交易所測試
 
