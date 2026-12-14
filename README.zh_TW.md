@@ -188,6 +188,27 @@ cargo run --release -- run   -c examples/emacross.toml              # 開始交�
 欄位打錯、session 不存在或 `fast >= slow`，`arrakis` 都會在啟動時停下並指出問題所在。
 第一次 Ctrl-C（或 SIGTERM）會等送出中的訂單與撤單完成；再按一次則立即結束。
 
+### 用 Docker 執行
+
+[`Dockerfile`](Dockerfile) 會建出一個精簡的 image（distroless，約 45 MB，以非 root 使用者執行），
+entrypoint 是 `arrakis`，預設指令為 `run`。把設定檔掛載到 `/etc/arrakis/arrakis.toml`，
+金鑰以環境變數傳入；image 內不含任何機密。
+
+```sh
+docker build -t arrakis .
+docker run --rm arrakis strategies
+docker run --rm -v "$PWD/arrakis.toml:/etc/arrakis/arrakis.toml:ro" \
+  --env-file .env.local arrakis check --online
+docker run -d --name arrakis --restart unless-stopped \
+  -v "$PWD/arrakis.toml:/etc/arrakis/arrakis.toml:ro" \
+  --env-file .env.local arrakis                   # 即 arrakis run
+docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
+```
+
+`--env-file` 會照字面讀取 `KEY=value`：不要加引號，也不要加 `export`。`docker stop` 的等待時間
+請至少設為 `runtime.shutdown_timeout_secs`，讓未成交訂單在容器被強制終止前撤掉。打上版本 tag 時，
+會發佈 `linux/amd64` 與 `linux/arm64` 的 image 到 `ghcr.io/c9s/arrakis`。
+
 ### 對真實交易所測試
 
 真實交易所的整合測試都標了 `#[ignore]`，所以 `cargo test` 不會連網。

@@ -85,6 +85,7 @@ cargo clippy --all-targets
 cargo test                      # offline unit tests only
 RUSTDOCFLAGS=-D\ warnings cargo doc --workspace --no-deps
 cargo deny check                # advisories, licenses, sources (deny.toml)
+docker build -t arrakis .        # CLI image (distroless); CI builds amd64+arm64, tags publish to GHCR
 ```
 
 ## Integration tests

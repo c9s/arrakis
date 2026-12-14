@@ -203,6 +203,29 @@ A typo in a key, a missing session or `fast >= slow` stops `arrakis` at
 startup with a message that says which. The first Ctrl-C (or SIGTERM) lets
 in-flight orders and cancels finish; a second one exits at once.
 
+### Running in Docker
+
+The [`Dockerfile`](Dockerfile) builds a small image (distroless, about 45 MB,
+runs as a non-root user) whose entrypoint is `arrakis` and default command
+`run`. Mount the config at `/etc/arrakis/arrakis.toml` and pass credentials
+as environment variables; nothing secret goes into the image.
+
+```sh
+docker build -t arrakis .
+docker run --rm arrakis strategies
+docker run --rm -v "$PWD/arrakis.toml:/etc/arrakis/arrakis.toml:ro" \
+  --env-file .env.local arrakis check --online
+docker run -d --name arrakis --restart unless-stopped \
+  -v "$PWD/arrakis.toml:/etc/arrakis/arrakis.toml:ro" \
+  --env-file .env.local arrakis                   # arrakis run
+docker stop -t 30 arrakis                         # SIGTERM: graceful shutdown
+```
+
+`--env-file` takes `KEY=value` lines literally: no quotes, no `export`. Give
+`docker stop` at least `runtime.shutdown_timeout_secs` so open orders are
+canceled before the container is killed. Tagged releases publish
+`linux/amd64` and `linux/arm64` images to `ghcr.io/c9s/arrakis`.
+
 ### Testing against a real exchange
 
 The live tests are `#[ignore]`d, so `cargo test` never touches the network.

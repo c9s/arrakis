@@ -1,0 +1,9 @@
+# Build context: sources only. Never send credentials or build output.
+target
+.git
+.github
+.claude
+.env
+.env.*
+*.local.toml
+**/*.rs.bk
