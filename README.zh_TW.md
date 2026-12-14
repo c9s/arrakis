@@ -64,6 +64,8 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現貨：簽章 REST（passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供）、以 token 連線的公開與私有 WebSocket |
+| [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現貨與全倉槓桿（API v5，`testnet = true` 為模擬交易）；passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供 |
+| [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget 現貨（API v2）；市價買單會被拒絕（Bitget 以計價幣計量） |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
@@ -225,7 +227,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [ ] Binance 逐倉槓桿與 U 本位合約
 - [x] Bybit 現貨
 - [x] KuCoin 現貨
-- [ ] OKX、Bitget、Coinbase、Bitfinex、Backpack
+- [x] OKX 現貨與全倉槓桿、Bitget 現貨
+- [ ] Coinbase、Bitfinex、Backpack
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 

@@ -73,6 +73,8 @@ shape:
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
+| [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE` |
+| [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote) |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
@@ -243,7 +245,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [ ] Binance isolated margin and USDT-M futures
 - [x] Bybit spot
 - [x] KuCoin spot
-- [ ] OKX, Bitget, Coinbase, Bitfinex, Backpack
+- [x] OKX spot and cross margin, Bitget spot
+- [ ] Coinbase, Bitfinex, Backpack
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

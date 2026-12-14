@@ -9,9 +9,11 @@ use arrakis_config::{Config, SessionConfig};
 use arrakis_engine::{Runtime, Strategy};
 use arrakis_exchange::{Credentials, ExchangeApi};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
+use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
+use arrakis_exchange_okx::{Okx, OkxConfig};
 use arrakis_types::{ExchangeId, SessionId, Subscription, Symbol};
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
@@ -133,6 +135,32 @@ fn kucoin(name: &str, session: &SessionConfig) -> anyhow::Result<Kucoin> {
     Kucoin::new(config).with_context(|| format!("session {name:?}"))
 }
 
+fn okx(name: &str, session: &SessionConfig) -> anyhow::Result<Okx> {
+    let (credentials, passphrase) = (
+        Some(credentials(name, session)?),
+        Some(passphrase(name, session)?),
+    );
+    // OKX calls its testnet "demo trading": same hosts, a header selects it.
+    let config = if session.testnet {
+        OkxConfig::demo(session.market_type(), credentials, passphrase)
+    } else {
+        OkxConfig::new(session.market_type(), credentials, passphrase)
+    };
+    Okx::new(config).with_context(|| format!("session {name:?}"))
+}
+
+fn bitget(name: &str, session: &SessionConfig) -> anyhow::Result<Bitget> {
+    if session.testnet {
+        bail!("session {name:?}: Bitget has no testnet");
+    }
+    let config = BitgetConfig::new(
+        session.market_type(),
+        Some(credentials(name, session)?),
+        Some(passphrase(name, session)?),
+    );
+    Bitget::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
     if session.testnet {
         bail!("session {name:?}: MAX has no testnet");
@@ -182,6 +210,8 @@ async fn run(config: Config) -> anyhow::Result<()> {
             ExchangeId::Max => runtime.add_session(id, max(name, session)?),
             ExchangeId::Bybit => runtime.add_session(id, bybit(name, session)?),
             ExchangeId::Kucoin => runtime.add_session(id, kucoin(name, session)?),
+            ExchangeId::Okx => runtime.add_session(id, okx(name, session)?),
+            ExchangeId::Bitget => runtime.add_session(id, bitget(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -259,6 +289,8 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
             ExchangeId::Max => probe(name, &max(name, session)?, &symbols).await?,
             ExchangeId::Bybit => probe(name, &bybit(name, session)?, &symbols).await?,
             ExchangeId::Kucoin => probe(name, &kucoin(name, session)?, &symbols).await?,
+            ExchangeId::Okx => probe(name, &okx(name, session)?, &symbols).await?,
+            ExchangeId::Bitget => probe(name, &bitget(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }

@@ -43,6 +43,8 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-max` | spot + M wallet done | MAX API v3; private endpoints verified by replay tests only (no MAX key yet) |
 | `arrakis-exchange-bybit` | spot done | Bybit API v5 unified account; linear perpetuals next; private endpoints replay-tested only |
 | `arrakis-exchange-kucoin` | spot done | KuCoin classic spot API; fees on fills not yet fetched; private endpoints replay-tested only |
+| `arrakis-exchange-okx` | spot + cross margin done | OKX API v5; algo orders and USDT swaps next; private endpoints replay-tested only |
+| `arrakis-exchange-bitget` | spot done | Bitget API v2; market buys need a quote-quantity order kind; private endpoints replay-tested only |
 | `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
