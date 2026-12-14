@@ -1,0 +1,197 @@
+<div align="center">
+
+# arrakis
+
+**A crypto trading framework, reforged in Rust.**
+
+*The spice must flow — and so must the orders.*
+
+[![CI](https://github.com/c9s/arrakis/actions/workflows/ci.yml/badge.svg)](https://github.com/c9s/arrakis/actions/workflows/ci.yml)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
+[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-orange?logo=rust)](https://blog.rust-lang.org/)
+[![async: tokio](https://img.shields.io/badge/async-tokio-6f42c1?logo=rust)](https://tokio.rs)
+[![numbers: rust_decimal](https://img.shields.io/badge/numbers-rust__decimal-2f7d95?logo=rust)](https://crates.io/crates/rust_decimal)
+[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-success?logo=rust)](https://github.com/rust-secure-code/safety-dance/)
+[![linted: clippy](https://img.shields.io/badge/linted-clippy-yellow?logo=rust)](https://github.com/rust-lang/rust-clippy)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/c9s/arrakis?style=social)](https://github.com/c9s/arrakis/stargazers)
+
+English · [繁體中文](README.zh_TW.md)
+
+</div>
+
+---
+
+On Arrakis, nothing is wasted: every drop of water is counted, every grain of
+spice accounted for. A trading system should be held to the same discipline.
+Every order tracked from request to final state. Every fill counted exactly
+once. Every price on the tick, every quantity on the step, every decimal exact.
+
+**arrakis** is a rewrite of [bbgo](https://github.com/c9s/bbgo), the Go trading
+framework, in Rust. It keeps what years of live trading taught bbgo: exchange
+quirks, order lifecycles, the ways a websocket fails at 3 a.m. Its structure
+is rebuilt the way Rust prefers: ownership instead of locks, enums instead of
+flags, and types that turn mistakes into compile errors.
+
+## Why rewrite it
+
+bbgo's core is callbacks and mutexes, and it has served well. A direct port to
+Rust would give you `Arc<Mutex<…>>` on every line. arrakis takes a different
+shape:
+
+- **One owner for all state.** A single-threaded engine owns every session,
+  balance, order, position and strategy, and handles one event at a time.
+  Strategies mutate their state through `&mut self`, so there are no locks and
+  no data races to reason about.
+- **I/O at the edges.** tokio tasks run the websockets and REST calls, and
+  hand the engine plain `Event`s through a channel. The engine never awaits
+  the exchange. It emits `Command`s, and the answers come back as events.
+- **Deterministic by construction.** The engine reads time from a clock and
+  does no I/O, so a backtest can feed it history and get the same decisions it
+  would make live.
+- **Types that refuse nonsense.** `Price × Quantity = Amount`, and the
+  compiler rejects every other combination. A limit order cannot lack a price
+  and a market order cannot carry one. Money is never `f64`.
+
+## Architecture
+
+```
+  tokio I/O tasks                       single-threaded Engine (owns all state)
+ ┌────────────────────┐  Event (mpsc)  ┌───────────────────────────────────────┐
+ │ market websocket   │ ─────────────▶ │ sessions: markets, balances, orders   │
+ │ user-data websocket│                │ strategies (&mut self, no locks)      │
+ │ REST responses     │                │ order tracking, positions, PnL        │
+ └────────────────────┘ ◀───────────── └───────────────────────────────────────┘
+                          Command (submit / cancel / query)
+```
+
+| Crate | What lives there |
+|---|---|
+| [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
+| [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot: signed REST, market streams, user data via the WebSocket API |
+| [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
+| [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
+
+## Writing a strategy
+
+A strategy is a struct that implements `Strategy`. It declares the data it
+needs, then reacts to it. The engine replays history to warm up its
+indicators, then goes live with the same code:
+
+```rust
+use arrakis_engine::{Context, HookResult, Strategy};
+use arrakis_indicator::{Cross, CrossDetector, Ema, Indicator, to_f64};
+use arrakis_types::{Interval, KLine, Quantity, Side, SubmitOrder, Subscription, Symbol};
+
+/// Buys when the fast EMA crosses above the slow one, sells when it crosses below.
+pub struct EmaCross {
+    symbol: Symbol,
+    quantity: Quantity,
+    fast: Ema,
+    slow: Ema,
+    cross: CrossDetector,
+}
+
+impl Strategy for EmaCross {
+    fn id(&self) -> &str {
+        "emacross"
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![Subscription::KLine { symbol: self.symbol.clone(), interval: Interval::M15 }]
+    }
+
+    fn kline_warmup(&self) -> usize {
+        100 // replayed before going live, so the EMAs are ready on the first live candle
+    }
+
+    fn on_kline_closed(&mut self, ctx: &mut Context<'_>, kline: &KLine) -> HookResult {
+        let close = to_f64(kline.close);
+        let (Some(fast), Some(slow)) = (self.fast.update(close), self.slow.update(close)) else {
+            return Ok(());
+        };
+        let side = match self.cross.update(fast, slow) {
+            Some(Cross::Over) => Side::Buy,
+            Some(Cross::Under) => Side::Sell,
+            None => return Ok(()),
+        };
+        if ctx.is_live() {
+            // Rounded to the market's tick/step and checked against its rules before it is sent.
+            ctx.submit_order(SubmitOrder::market(self.symbol.clone(), side, self.quantity))?;
+        }
+        Ok(())
+    }
+}
+```
+
+The engine does the bookkeeping. It assigns client order ids, deduplicates
+fills, and keeps the position with its average cost and realized PnL. It sends
+a cancel that was asked for before the exchange acknowledged the order, and it
+resyncs the account when the user stream reconnects. Other hooks:
+`on_order_update`, `on_trade`, `on_order_rejected`, `on_book_ticker`,
+`on_market_trade`, `on_start` and `on_shutdown`.
+
+## Getting started
+
+```sh
+git clone https://github.com/c9s/arrakis && cd arrakis
+cargo test            # offline: unit tests and a full runtime run against an in-memory exchange
+```
+
+### Testing against a real exchange
+
+The live tests are `#[ignore]`d, so `cargo test` never touches the network.
+They read credentials with [dotenvy](https://crates.io/crates/dotenvy) from
+`.env.local` at the workspace root, or from the file named by
+`ARRAKIS_ENV_FILE`:
+
+```sh
+BINANCE_API_KEY=...
+BINANCE_API_SECRET=...
+# BINANCE_TESTNET=true   # use testnet.binance.vision
+```
+
+```sh
+cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
+```
+
+The defaults are safe. On production, the tests only read, ask Binance's test
+endpoint to validate orders, and cancel an order id that is never yours.
+Placing real orders takes an explicit opt-in:
+
+| Variable | Effect |
+|---|---|
+| `ARRAKIS_LIVE_ORDERS=1` | Places a post-only order far from the market, watches it on the user stream, cancels it |
+| `ARRAKIS_LIVE_FILLS=1` | Market-buys about 1.2× the minimum notional and sells it back (costs fees and spread) |
+| `ARRAKIS_LIVE_SYMBOL` | Symbol to trade in those tests (default `BTCUSDT`) |
+
+## Roadmap
+
+- [x] Core types, exchange abstraction, Binance spot (REST + streams)
+- [x] Engine, strategy API, order tracking, positions, tokio runtime
+- [x] Incremental indicators
+- [ ] TOML config, strategy registry, `arrakis` CLI
+- [ ] First strategies: emacross, supertrend
+- [ ] Binance margin and USDT-M futures, MAX exchange
+- [ ] Backtesting on the same engine
+- [ ] Persistence: trade history via sqlx, strategy state across restarts
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open one, run:
+
+```sh
+cargo fmt --all && cargo clippy --all-targets && cargo test
+```
+
+If you work on arrakis with an AI coding agent, point it at
+[`AGENTS.md`](AGENTS.md). It holds the conventions and safety rules for this
+repository.
+
+If arrakis is useful to you, or you just like where it is heading, a ⭐ on
+GitHub helps more people find it.
+
+## License
+
+[AGPL-3.0](LICENSE), the same license as bbgo.

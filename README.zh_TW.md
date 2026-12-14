@@ -1,0 +1,181 @@
+<div align="center">
+
+# arrakis
+
+**用 Rust 重新鍛造的加密貨幣交易框架。**
+
+*香料必須流動，訂單也是。*
+
+[![CI](https://github.com/c9s/arrakis/actions/workflows/ci.yml/badge.svg)](https://github.com/c9s/arrakis/actions/workflows/ci.yml)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
+[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-orange?logo=rust)](https://blog.rust-lang.org/)
+[![async: tokio](https://img.shields.io/badge/async-tokio-6f42c1?logo=rust)](https://tokio.rs)
+[![numbers: rust_decimal](https://img.shields.io/badge/numbers-rust__decimal-2f7d95?logo=rust)](https://crates.io/crates/rust_decimal)
+[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-success?logo=rust)](https://github.com/rust-secure-code/safety-dance/)
+[![linted: clippy](https://img.shields.io/badge/linted-clippy-yellow?logo=rust)](https://github.com/rust-lang/rust-clippy)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/c9s/arrakis?style=social)](https://github.com/c9s/arrakis/stargazers)
+
+[English](README.md) · 繁體中文
+
+</div>
+
+---
+
+在沙丘星 Arrakis 上，沒有任何東西會被浪費：每一滴水都被計量，每一粒香料都有去處。
+交易系統也該有同樣的紀律。每一筆訂單，從送出到結束都有人看著；每一筆成交只算一次；
+每個價格都對齊 tick，每個數量都對齊 step，每個小數都分毫不差。
+
+**arrakis** 是 [bbgo](https://github.com/c9s/bbgo) 的 Rust 重寫版。bbgo 在多年實盤中累積的經驗，
+包括交易所的各種怪癖、訂單的生命週期、WebSocket 在凌晨三點斷線的各種方式，arrakis 都承接下來。
+但骨架照 Rust 的習慣重新打造：用所有權取代鎖，用 enum 取代旗標，讓型別把錯誤擋在編譯期。
+
+## 為什麼要重寫
+
+bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但如果把它原樣搬到 Rust，
+滿地都會是 `Arc<Mutex<…>>`。arrakis 選擇另一種形狀：
+
+- **所有狀態只有一個擁有者。** 一個單執行緒的 engine 擁有所有 session、餘額、訂單、部位與策略，
+  一次處理一個事件。策略透過 `&mut self` 修改自己的狀態，沒有鎖，也不必擔心資料競爭。
+- **I/O 留在邊緣。** WebSocket 和 REST 由 tokio task 負責，轉成單純的 `Event` 透過 channel 交給 engine。
+  engine 從不等待交易所：它送出 `Command`，結果稍後以事件的形式回來。
+- **天生可重現。** engine 從 clock 讀取時間，自己不做 I/O。回測只要餵它歷史資料，
+  就會做出和實盤一模一樣的決策。
+- **不合理的寫法編譯不過。** `Price × Quantity = Amount`，其他組合編譯器一律拒絕。
+  限價單不可能沒有價格，市價單不可能帶著價格。金額永遠不用 `f64`。
+
+## 架構
+
+```
+  tokio I/O tasks                       單執行緒 Engine（擁有所有狀態）
+ ┌────────────────────┐  Event (mpsc)  ┌───────────────────────────────────────┐
+ │ 行情 WebSocket      │ ─────────────▶ │ sessions：市場規則、餘額、訂單          │
+ │ 帳戶 WebSocket      │                │ 策略（&mut self，不需要鎖）             │
+ │ REST 回應           │                │ 訂單追蹤、部位、損益                   │
+ └────────────────────┘ ◀───────────── └───────────────────────────────────────┘
+                          Command（下單／撤單／查詢）
+```
+
+| Crate | 內容 |
+|---|---|
+| [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
+| [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連 |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨：簽章 REST、行情 stream、透過 WebSocket API 的帳戶 stream |
+| [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
+| [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
+
+## 寫一個策略
+
+策略就是一個實作 `Strategy` 的 struct：先宣告需要哪些資料，再對資料做出反應。
+engine 會先用歷史資料預熱指標，接著用同一段程式碼上線：
+
+```rust
+use arrakis_engine::{Context, HookResult, Strategy};
+use arrakis_indicator::{Cross, CrossDetector, Ema, Indicator, to_f64};
+use arrakis_types::{Interval, KLine, Quantity, Side, SubmitOrder, Subscription, Symbol};
+
+/// 快線 EMA 向上穿越慢線時買進，向下穿越時賣出。
+pub struct EmaCross {
+    symbol: Symbol,
+    quantity: Quantity,
+    fast: Ema,
+    slow: Ema,
+    cross: CrossDetector,
+}
+
+impl Strategy for EmaCross {
+    fn id(&self) -> &str {
+        "emacross"
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![Subscription::KLine { symbol: self.symbol.clone(), interval: Interval::M15 }]
+    }
+
+    fn kline_warmup(&self) -> usize {
+        100 // 上線前先重播，第一根即時 K 線到來時 EMA 就已就緒
+    }
+
+    fn on_kline_closed(&mut self, ctx: &mut Context<'_>, kline: &KLine) -> HookResult {
+        let close = to_f64(kline.close);
+        let (Some(fast), Some(slow)) = (self.fast.update(close), self.slow.update(close)) else {
+            return Ok(());
+        };
+        let side = match self.cross.update(fast, slow) {
+            Some(Cross::Over) => Side::Buy,
+            Some(Cross::Under) => Side::Sell,
+            None => return Ok(()),
+        };
+        if ctx.is_live() {
+            // 送出前會自動對齊 tick/step，並檢查市場規則
+            ctx.submit_order(SubmitOrder::market(self.symbol.clone(), side, self.quantity))?;
+        }
+        Ok(())
+    }
+}
+```
+
+繁瑣的記帳都交給 engine：指派 client order id、過濾重複的成交、維護部位的平均成本與已實現損益、
+在交易所確認之前就提出的撤單會等確認後再送出、帳戶 stream 重連後重新同步。
+其他可用的 hook：`on_order_update`、`on_trade`、`on_order_rejected`、`on_book_ticker`、
+`on_market_trade`、`on_start`、`on_shutdown`。
+
+## 開始使用
+
+```sh
+git clone https://github.com/c9s/arrakis && cd arrakis
+cargo test            # 離線：單元測試，加上一次對記憶體內假交易所的完整 runtime 執行
+```
+
+### 對真實交易所測試
+
+真實交易所的整合測試都標了 `#[ignore]`，所以 `cargo test` 不會連網。
+它們用 [dotenvy](https://crates.io/crates/dotenvy) 從 workspace 根目錄的 `.env.local`
+（或 `ARRAKIS_ENV_FILE` 指定的檔案）讀取金鑰：
+
+```sh
+BINANCE_API_KEY=...
+BINANCE_API_SECRET=...
+# BINANCE_TESTNET=true   # 改用 testnet.binance.vision
+```
+
+```sh
+cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
+```
+
+預設是安全的。對正式環境時，測試只會讀取資料、請 Binance 的 test 端點驗證訂單，
+以及撤銷一筆絕不屬於你的訂單 id。要真的下單，必須明確開啟：
+
+| 變數 | 效果 |
+|---|---|
+| `ARRAKIS_LIVE_ORDERS=1` | 掛一筆遠離市價的只掛單（post-only），在帳戶 stream 上確認後撤銷 |
+| `ARRAKIS_LIVE_FILLS=1` | 以約 1.2 倍最小名目金額市價買入再賣回（會產生手續費與價差成本） |
+| `ARRAKIS_LIVE_SYMBOL` | 上述測試使用的交易對（預設 `BTCUSDT`） |
+
+## 路線圖
+
+- [x] 核心型別、交易所抽象、Binance 現貨（REST 與 stream）
+- [x] Engine、策略 API、訂單追蹤、部位、tokio runtime
+- [x] 增量指標
+- [ ] TOML 設定檔、策略註冊表、`arrakis` CLI
+- [ ] 第一批策略：emacross、supertrend
+- [ ] Binance 槓桿與 U 本位合約、MAX 交易所
+- [ ] 在同一個 engine 上回測
+- [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
+
+## 參與貢獻
+
+歡迎開 issue 和 pull request。送出之前請先跑：
+
+```sh
+cargo fmt --all && cargo clippy --all-targets && cargo test
+```
+
+如果你用 AI coding agent 開發 arrakis，請讓它先讀 [`AGENTS.md`](AGENTS.md)，
+裡面有這個 repo 的慣例與安全規則。
+
+如果 arrakis 對你有幫助，或者你喜歡它前進的方向，歡迎在 GitHub 上給一顆 ⭐，讓更多人看見它。
+
+## 授權
+
+[AGPL-3.0](LICENSE)，與 bbgo 相同。
