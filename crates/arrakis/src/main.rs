@@ -199,10 +199,9 @@ fn bybit(name: &str, session: &SessionConfig) -> anyhow::Result<Bybit> {
 
 fn binance(name: &str, session: &SessionConfig) -> anyhow::Result<Binance> {
     Binance::new(BinanceConfig {
-        market_type: session.market_type(),
         testnet: session.testnet,
-        credentials: Some(credentials(name, session)?),
         isolated_symbol: session.isolated_symbol.clone(),
+        ..BinanceConfig::new(session.market_type(), Some(credentials(name, session)?))
     })
     .with_context(|| format!("session {name:?}"))
 }

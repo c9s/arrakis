@@ -182,8 +182,10 @@ impl Config {
             }
         }
         for (name, session) in &self.sessions {
-            if session.testnet && session.market != Market::Spot {
-                return invalid(format!("session {name:?}: testnet supports spot only"));
+            if session.testnet && !matches!(session.market, Market::Spot | Market::UsdtFutures) {
+                return invalid(format!(
+                    "session {name:?}: testnet supports spot and usdt_futures only"
+                ));
             }
             match (session.market, &session.isolated_symbol) {
                 (Market::IsolatedMargin, None) => {
@@ -269,6 +271,28 @@ mod tests {
 
         let bad_market = EXAMPLE.replace("\"cross_margin\"", "\"margin\"");
         assert!(Config::from_toml(&bad_market).is_err());
+    }
+
+    #[test]
+    fn testnet_is_for_spot_and_futures() {
+        let futures = EXAMPLE.replace(
+            "market = \"cross_margin\"",
+            "market = \"usdt_futures\"\ntestnet = true",
+        );
+        let config = Config::from_toml(&futures).unwrap();
+        assert_eq!(
+            config.sessions["margin"].market_type(),
+            MarketType::UsdtFutures
+        );
+        let margin = EXAMPLE.replace(
+            "market = \"cross_margin\"",
+            "market = \"cross_margin\"\ntestnet = true",
+        );
+        let err = Config::from_toml(&margin).unwrap_err().to_string();
+        assert!(
+            err.contains("testnet supports spot and usdt_futures only"),
+            "{err}"
+        );
     }
 
     #[test]

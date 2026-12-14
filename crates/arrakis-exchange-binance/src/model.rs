@@ -20,6 +20,9 @@ pub(crate) struct SymbolInfo {
     pub quote_asset: String,
     #[serde(default)]
     pub is_margin_trading_allowed: bool,
+    /// Futures only: `PERPETUAL`, `CURRENT_QUARTER`, ...
+    #[serde(default)]
+    pub contract_type: Option<String>,
     pub filters: Vec<Filter>,
 }
 
@@ -40,8 +43,12 @@ pub(crate) enum Filter {
     },
     #[serde(rename = "NOTIONAL", rename_all = "camelCase")]
     Notional { min_notional: Amount },
+    /// Spot calls the field `minNotional`, futures `notional`.
     #[serde(rename = "MIN_NOTIONAL", rename_all = "camelCase")]
-    MinNotional { min_notional: Amount },
+    MinNotional {
+        #[serde(alias = "notional")]
+        min_notional: Amount,
+    },
     #[serde(rename = "PERCENT_PRICE_BY_SIDE", rename_all = "camelCase")]
     PercentPriceBySide {
         bid_multiplier_up: Decimal,
@@ -149,6 +156,90 @@ pub(crate) struct RestOrder {
     pub update_time: Option<i64>,
     #[serde(default)]
     pub transact_time: Option<i64>,
+    /// Futures only.
+    #[serde(default)]
+    pub reduce_only: Option<bool>,
+}
+
+/// One asset of `GET /fapi/v2/balance`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FuturesBalance {
+    pub asset: String,
+    /// Wallet balance: deposits plus realized PnL, without unrealized PnL.
+    pub balance: Decimal,
+    /// What new orders can use as margin.
+    pub available_balance: Decimal,
+}
+
+/// `ORDER_TRADE_UPDATE` on the futures user stream.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FuturesOrderUpdate {
+    #[serde(rename = "T")]
+    pub transaction_time: i64,
+    #[serde(rename = "o")]
+    pub order: FuturesOrder,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct FuturesOrder {
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "c")]
+    pub client_order_id: String,
+    #[serde(rename = "S")]
+    pub side: String,
+    #[serde(rename = "o")]
+    pub order_type: String,
+    #[serde(rename = "f")]
+    pub time_in_force: String,
+    #[serde(rename = "q")]
+    pub quantity: Quantity,
+    #[serde(rename = "p")]
+    pub price: Price,
+    #[serde(rename = "sp")]
+    pub stop_price: Price,
+    #[serde(rename = "x")]
+    pub execution_type: String,
+    #[serde(rename = "X")]
+    pub status: String,
+    #[serde(rename = "i")]
+    pub order_id: u64,
+    #[serde(rename = "l")]
+    pub last_qty: Quantity,
+    #[serde(rename = "z")]
+    pub cumulative_qty: Quantity,
+    #[serde(rename = "L")]
+    pub last_price: Price,
+    #[serde(rename = "n", default)]
+    pub commission: Option<Decimal>,
+    #[serde(rename = "N", default)]
+    pub commission_asset: Option<String>,
+    #[serde(rename = "T")]
+    pub trade_time: i64,
+    #[serde(rename = "t")]
+    pub trade_id: i64,
+    #[serde(rename = "m")]
+    pub is_maker: bool,
+    #[serde(rename = "R")]
+    pub reduce_only: bool,
+}
+
+/// `<symbol>@aggTrade` (futures has no raw trade stream for everyone).
+#[derive(Debug, Deserialize)]
+pub(crate) struct WsAggTrade {
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "a")]
+    pub agg_id: u64,
+    #[serde(rename = "p")]
+    pub price: Price,
+    #[serde(rename = "q")]
+    pub quantity: Quantity,
+    #[serde(rename = "T")]
+    pub trade_time: i64,
+    #[serde(rename = "m")]
+    pub buyer_is_maker: bool,
 }
 
 /// `{"stream": "...", "data": {...}}` from the combined market stream.

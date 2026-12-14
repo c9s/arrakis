@@ -197,10 +197,8 @@ async fn strategy_roundtrip_through_runtime() {
     };
     let credentials = Credentials::from_env(prefix).expect("credentials in the environment");
     let exchange = Binance::new(BinanceConfig {
-        market_type: MarketType::Spot,
         testnet,
-        credentials: Some(credentials),
-        isolated_symbol: None,
+        ..BinanceConfig::new(MarketType::Spot, Some(credentials))
     })
     .unwrap();
     let symbol = Symbol::new(

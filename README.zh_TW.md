@@ -60,7 +60,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連 |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2） |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿、U 本位永續合約（單向持倉、reduce-only）：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2，合約走 `/private` 的 futures listen key） |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現貨：簽章 REST（passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供）、以 token 連線的公開與私有 WebSocket |
@@ -164,7 +164,7 @@ cargo test            # 離線：單元測試，加上一次對記憶體內假�
 ```toml
 [sessions.binance]
 exchange = "binance"
-market = "spot"              # 或 "cross_margin"，或 "isolated_margin" 搭配 isolated_symbol = "BTCUSDC"
+market = "spot"              # 或 "cross_margin"、"usdt_futures"，或 "isolated_margin" 搭配 isolated_symbol = "BTCUSDC"
 credentials = "BINANCE"      # BINANCE_API_KEY / BINANCE_API_SECRET
 
 [[strategies]]
@@ -227,7 +227,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [ ] 更多策略：supertrend、grid
 - [x] MAX 現貨與槓桿
 - [x] Binance 逐倉槓桿
-- [ ] Binance U 本位合約
+- [x] Binance U 本位合約
 - [x] Bybit 現貨
 - [x] KuCoin 現貨
 - [x] OKX 現貨與全倉槓桿、Bitget 現貨

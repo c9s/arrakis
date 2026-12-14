@@ -158,8 +158,10 @@ name = "arrakis-exchange-binance"
 version = "0.1.0"
 dependencies = [
  "arrakis-exchange",
+ "arrakis-testkit",
  "arrakis-types",
  "dotenvy",
+ "futures-util",
  "reqwest",
  "rust_decimal",
  "rust_decimal_macros",

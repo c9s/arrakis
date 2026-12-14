@@ -12,7 +12,7 @@ shutdown_timeout_secs = 10
 
 [sessions.binance]
 exchange = "binance"
-market = "spot"              # spot | cross_margin | isolated_margin
+market = "spot"              # spot | cross_margin | isolated_margin | usdt_futures
 credentials = "BINANCE"      # default: the exchange name in upper case
 
 # A second account view on the same keys, trading with the cross margin

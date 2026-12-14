@@ -21,6 +21,12 @@
 //!   back right away (`fill_roundtrip`); costs fees and spread
 //!
 //! `ARRAKIS_LIVE_SYMBOL` picks the symbol (default BTCUSDT).
+//!
+//! USDT-M futures tests use `ARRAKIS_LIVE_FUTURES_SYMBOL` (default
+//! BTCUSDT) and the futures wallet in one-way mode; the same two opt-ins
+//! gate `futures_order_roundtrip` and `futures_fill_roundtrip`. With
+//! `BINANCE_TESTNET=true` they go to the futures testnet, whose keys differ
+//! from the spot testnet's.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -58,10 +64,9 @@ fn exchange(credentials: Option<Credentials>) -> Binance {
 fn exchange_for(market_type: MarketType, credentials: Option<Credentials>) -> Binance {
     let isolated_symbol = market_type.is_isolated_margin().then(isolated_symbol);
     Binance::new(BinanceConfig {
-        market_type,
         testnet: testnet(),
-        credentials,
         isolated_symbol,
+        ..BinanceConfig::new(market_type, credentials)
     })
     .unwrap()
 }
@@ -705,6 +710,330 @@ async fn run_fill_roundtrip(ex: Binance, symbol: Symbol) {
         "every fill carries the client order id: {fills:?}"
     );
 
+    drop(rx);
+    timeout(Duration::from_secs(5), stream_task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}
+
+// USDT-M futures. Read-only unless opted in; the opt-in tests place
+// orders on the futures account (one-way mode).
+
+const FUTURES: MarketType = MarketType::UsdtFutures;
+
+/// `ARRAKIS_LIVE_FUTURES_SYMBOL`, default BTCUSDT.
+fn futures_symbol() -> Symbol {
+    Symbol::new(std::env::var("ARRAKIS_LIVE_FUTURES_SYMBOL").unwrap_or_else(|_| "BTCUSDT".into()))
+}
+
+/// A post-only (GTX) buy below the market but inside futures'
+/// PERCENT_PRICE band (usually ±5%), worth 1.1× the minimum notional.
+fn futures_resting_buy(market: &Market, last: Price) -> SubmitOrder {
+    let factor = market
+        .price_band
+        .map_or(Decimal::new(96, 2), |b| b.bid_down + Decimal::new(1, 2));
+    assert!(factor < Decimal::ONE, "band {:?}", market.price_band);
+    let price = market.round_price(last * factor);
+    let quantity = market
+        .trunc_quantity((market.min_notional * Decimal::new(11, 1)) / price + market.step_size)
+        .max(market.min_quantity);
+    SubmitOrder::new(
+        market.symbol.clone(),
+        Side::Buy,
+        OrderKind::Limit {
+            price,
+            time_in_force: TimeInForce::Gtc,
+            post_only: true,
+        },
+        quantity,
+    )
+    .with_client_order_id(
+        format!("arrakis-itf-{}", std::process::id())
+            .as_str()
+            .into(),
+    )
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn futures_markets_klines_and_market_stream() {
+    load_env();
+    let ex = exchange_for(FUTURES, None);
+    let symbol = futures_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    println!(
+        "futures {symbol}: tick {} step {} min qty {} min notional {} band {:?}; last {last}",
+        market.tick_size,
+        market.step_size,
+        market.min_quantity,
+        market.min_notional,
+        market.price_band
+    );
+    assert_eq!(market.market_type, FUTURES);
+
+    let (tx, mut rx) = mpsc::channel(256);
+    let sink = EventSink::new(SessionId::new("binance-futures"), StreamKind::Market, tx);
+    let subs = vec![
+        Subscription::BookTicker {
+            symbol: symbol.clone(),
+        },
+        Subscription::Trade {
+            symbol: symbol.clone(),
+        },
+        Subscription::KLine {
+            symbol: symbol.clone(),
+            interval: Interval::M1,
+        },
+    ];
+    let streamer = ex.clone();
+    let task = tokio::spawn(async move { streamer.run_market_stream(subs, sink).await });
+    for (what, pred) in [
+        (
+            "book ticker",
+            (|e: &Event| {
+                matches!(
+                    e,
+                    Event::Market {
+                        event: MarketEvent::BookTicker(_),
+                        ..
+                    }
+                )
+            }) as fn(&Event) -> bool,
+        ),
+        ("trade", |e: &Event| {
+            matches!(
+                e,
+                Event::Market {
+                    event: MarketEvent::Trade(_),
+                    ..
+                }
+            )
+        }),
+        ("kline", |e: &Event| {
+            matches!(
+                e,
+                Event::Market {
+                    event: MarketEvent::KLine(_),
+                    ..
+                }
+            )
+        }),
+    ] {
+        wait_for(&mut rx, 20, what, pred).await;
+    }
+    drop(rx);
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops when sink closes")
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn futures_balances_open_orders_and_validate() {
+    let Some(ex) = private_exchange_for(FUTURES) else {
+        return;
+    };
+    for b in ex.query_balances().await.unwrap().values() {
+        println!(
+            "futures {}: available {} locked {}",
+            b.currency, b.available, b.locked
+        );
+    }
+    let symbol = futures_symbol();
+    let orders = ex.query_open_orders(&symbol).await.unwrap();
+    assert!(orders.iter().all(|o| o.market_type == FUTURES));
+    println!("{} open futures {symbol} orders", orders.len());
+
+    // The futures test endpoint: signed POST and filters, nothing placed.
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let order = futures_resting_buy(&market, last);
+    ex.validate_order(&order)
+        .await
+        .expect("a valid order passes the futures test endpoint");
+    let mut bad = order;
+    bad.quantity = market.step_size / Decimal::TEN;
+    match ex.validate_order(&bad).await {
+        Err(ExchangeError::Rejected { code, message }) => {
+            println!("filter rejection {code:?}: {message}")
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+
+    // Signed DELETE: order id 1 is never ours.
+    match ex.cancel_order(&symbol, &OrderId::from(1)).await {
+        Err(ExchangeError::Rejected {
+            code: Some(-2011), ..
+        }) => {}
+        other => panic!("expected -2011 unknown order, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn futures_user_stream_subscribes() {
+    let Some(ex) = private_exchange_for(FUTURES) else {
+        return;
+    };
+    let (mut rx, task) = start_user_stream(&ex).await;
+    // Binance ends a /private stream at once (listenKeyExpired) when the
+    // request is wrong; make sure it stays up.
+    let quiet = timeout(Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await {
+                Some(Event::Connection { state, .. }) if state != ConnectionState::Connected => {
+                    return state;
+                }
+                Some(_) => {}
+                None => return ConnectionState::Disconnected,
+            }
+        }
+    })
+    .await;
+    assert!(quiet.is_err(), "user stream dropped: {quiet:?}");
+    drop(rx);
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops when sink closes")
+        .unwrap();
+}
+
+/// A post-only (GTX) buy a few percent below the market, seen on the user
+/// stream, then canceled. Needs `ARRAKIS_LIVE_ORDERS=1`. Without enough
+/// margin it checks that Binance refuses the order instead.
+#[tokio::test]
+#[ignore = "network, credentials, places orders"]
+async fn futures_order_roundtrip() {
+    let Some(ex) = private_exchange_for(FUTURES) else {
+        return;
+    };
+    if !opted_in("ARRAKIS_LIVE_ORDERS") {
+        eprintln!("skipped: places orders; set ARRAKIS_LIVE_ORDERS=1");
+        return;
+    }
+    let symbol = futures_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let request = futures_resting_buy(&market, last);
+    let (mut rx, stream_task) = start_user_stream(&ex).await;
+    let order = match ex.submit_order(&request).await {
+        Ok(order) => order,
+        // -2019: margin is insufficient.
+        Err(ExchangeError::Rejected {
+            code: Some(-2019),
+            message,
+        }) => {
+            println!("refused for margin as expected ({message}); fund the futures wallet");
+            return;
+        }
+        Err(e) => panic!("submit: {e:?}"),
+    };
+    assert_eq!(order.status, OrderStatus::New);
+    assert_eq!(order.client_order_id, request.client_order_id);
+    let id = order.order_id;
+    wait_for(&mut rx, 10, "order New on user stream", |e| {
+        matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == id && o.status == OrderStatus::New)
+    })
+    .await;
+    assert!(
+        ex.query_open_orders(&symbol)
+            .await
+            .unwrap()
+            .iter()
+            .any(|o| o.order_id == id)
+    );
+    ex.cancel_order(&symbol, &id).await.unwrap();
+    wait_for(&mut rx, 10, "order Canceled on user stream", |e| {
+        matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == id && o.status == OrderStatus::Canceled)
+    })
+    .await;
+    drop(rx);
+    timeout(Duration::from_secs(5), stream_task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}
+
+/// Market-buys the minimum size, then closes it with a reduce-only market
+/// sell, checking fills on the user stream. Costs two taker fees plus the
+/// spread. Needs `ARRAKIS_LIVE_FILLS=1`. Run it on a symbol where the
+/// account holds no short position: the buy would reduce that short and
+/// the reduce-only sell would then be refused.
+#[tokio::test]
+#[ignore = "network, credentials, trades real funds"]
+async fn futures_fill_roundtrip() {
+    let Some(ex) = private_exchange_for(FUTURES) else {
+        return;
+    };
+    if !opted_in("ARRAKIS_LIVE_FILLS") {
+        eprintln!("skipped: trades real funds; set ARRAKIS_LIVE_FILLS=1");
+        return;
+    }
+    let symbol = futures_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let quantity = market
+        .trunc_quantity((market.min_notional * Decimal::new(11, 1)) / last + market.step_size)
+        .max(market.min_quantity);
+    let (mut rx, stream_task) = start_user_stream(&ex).await;
+    let buy = SubmitOrder::market(symbol.clone(), Side::Buy, quantity).with_client_order_id(
+        format!("arrakis-itf-buy-{}", std::process::id())
+            .as_str()
+            .into(),
+    );
+    let buy_id = match ex.submit_order(&buy).await {
+        Ok(o) => o.order_id,
+        Err(ExchangeError::Rejected {
+            code: Some(-2019),
+            message,
+        }) => {
+            eprintln!("skipped: margin insufficient ({message})");
+            return;
+        }
+        Err(e) => panic!("submit: {e:?}"),
+    };
+    // Collect, then close before asserting anything.
+    let mut bought = Quantity::ZERO;
+    let mut filled = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while filled.is_none_or(|executed| bought < executed) {
+        let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            break;
+        };
+        match ev {
+            Event::Account {
+                event: AccountEvent::Trade(t),
+                ..
+            } if t.order_id == buy_id => {
+                println!(
+                    "buy fill {} @ {} fee {} {}",
+                    t.quantity, t.price, t.fee, t.fee_currency
+                );
+                bought += t.quantity;
+            }
+            Event::Account {
+                event: AccountEvent::Order(o),
+                ..
+            } if o.order_id == buy_id && o.status == OrderStatus::Filled => {
+                filled = Some(o.executed_quantity);
+            }
+            _ => {}
+        }
+    }
+    let held = filled.unwrap_or(bought).max(bought);
+    if !held.is_zero() {
+        let close = SubmitOrder::market(symbol.clone(), Side::Sell, held).with_reduce_only(true);
+        let close_id = ex.submit_order(&close).await.unwrap().order_id;
+        wait_for(&mut rx, 15, "close Filled", |e| {
+            matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == close_id && o.status == OrderStatus::Filled && o.reduce_only)
+        })
+        .await;
+        println!("closed {held} reduce-only");
+    }
+    assert_eq!(
+        Some(bought),
+        filled,
+        "fills add up to the executed quantity"
+    );
     drop(rx);
     timeout(Duration::from_secs(5), stream_task)
         .await

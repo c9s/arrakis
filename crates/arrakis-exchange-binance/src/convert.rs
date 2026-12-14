@@ -1,14 +1,14 @@
 //! Conversions between Binance wire formats and arrakis types.
 
 use arrakis_types::{
-    Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine,
+    Amount, Balance, ClientOrderId, Currency, Decimal, ExchangeError, ExchangeId, Interval, KLine,
     MarginSideEffect, Market, MarketType, Order, OrderId, OrderKind, OrderStatus, Price, PriceBand,
     Quantity, Side, Symbol, TimeInForce, Timestamp, Trade, TradeId,
 };
 
 use crate::model::{
-    AccountBalance, ExecutionReport, Filter, KLineRow, MarginAsset, RestOrder, SymbolInfo,
-    WsBalance, WsKLine,
+    AccountBalance, ExecutionReport, Filter, FuturesBalance, FuturesOrderUpdate, KLineRow,
+    MarginAsset, RestOrder, SymbolInfo, WsBalance, WsKLine,
 };
 use crate::rest::Params;
 
@@ -21,6 +21,14 @@ fn decode_error(what: &str, value: &str) -> ExchangeError {
 /// `None` for symbols that are not currently trading.
 pub(crate) fn market(info: SymbolInfo, market_type: MarketType) -> Option<Market> {
     if info.status != "TRADING" || (market_type.is_margin() && !info.is_margin_trading_allowed) {
+        return None;
+    }
+    // USDT-M futures sessions trade linear perpetuals only (no delivery
+    // contracts), margined in USDT or USDC.
+    if market_type.is_futures()
+        && (info.contract_type.as_deref() != Some("PERPETUAL")
+            || !matches!(info.quote_asset.as_str(), "USDT" | "USDC"))
+    {
         return None;
     }
     let mut m = Market {
@@ -148,6 +156,18 @@ pub(crate) fn margin_balance(a: MarginAsset) -> Balance {
     }
 }
 
+/// A futures asset. Wallet balance is the total; `availableBalance` (what
+/// can back new orders) is the available part, clamped to the wallet; the
+/// rest is margin held by positions and open orders. Unrealized PnL is not
+/// part of any balance.
+pub(crate) fn futures_balance(b: FuturesBalance) -> Balance {
+    let wallet = b.balance.max(Decimal::ZERO);
+    let available = b.available_balance.clamp(Decimal::ZERO, wallet);
+    let mut out = Balance::new(Currency::new(&b.asset), available);
+    out.locked = wallet - available;
+    out
+}
+
 pub(crate) fn side_effect_str(effect: MarginSideEffect) -> &'static str {
     match effect {
         MarginSideEffect::None => "NO_SIDE_EFFECT",
@@ -249,6 +269,92 @@ pub(crate) fn order_kind_params(kind: &OrderKind) -> Params {
     p
 }
 
+/// Request parameters for a futures order kind. Post-only is a `LIMIT`
+/// with `timeInForce=GTX`; `STOP` and `TAKE_PROFIT` are the limit variants.
+pub(crate) fn futures_order_kind_params(kind: &OrderKind) -> Params {
+    let mut p: Params = Vec::with_capacity(4);
+    let (order_type, price, stop_price, tif) = match *kind {
+        OrderKind::Market => ("MARKET", None, None, None),
+        OrderKind::Limit {
+            price,
+            post_only: true,
+            ..
+        } => ("LIMIT", Some(price), None, Some("GTX")),
+        OrderKind::Limit {
+            price,
+            time_in_force,
+            post_only: false,
+        } => ("LIMIT", Some(price), None, Some(tif_str(time_in_force))),
+        OrderKind::StopMarket { stop_price } => ("STOP_MARKET", None, Some(stop_price), None),
+        OrderKind::StopLimit {
+            stop_price,
+            price,
+            time_in_force,
+        } => (
+            "STOP",
+            Some(price),
+            Some(stop_price),
+            Some(tif_str(time_in_force)),
+        ),
+        OrderKind::TakeProfitMarket { stop_price } => {
+            ("TAKE_PROFIT_MARKET", None, Some(stop_price), None)
+        }
+        OrderKind::TakeProfitLimit {
+            stop_price,
+            price,
+            time_in_force,
+        } => (
+            "TAKE_PROFIT",
+            Some(price),
+            Some(stop_price),
+            Some(tif_str(time_in_force)),
+        ),
+    };
+    p.push(("type", order_type.into()));
+    if let Some(price) = price {
+        p.push(("price", price.to_string()));
+    }
+    if let Some(stop_price) = stop_price {
+        p.push(("stopPrice", stop_price.to_string()));
+    }
+    if let Some(tif) = tif {
+        p.push(("timeInForce", tif.into()));
+    }
+    p
+}
+
+fn futures_order_kind(
+    order_type: &str,
+    price: Price,
+    stop_price: Price,
+    time_in_force: Option<&str>,
+) -> Result<OrderKind> {
+    let post_only = time_in_force == Some("GTX");
+    let time_in_force = tif(time_in_force);
+    Ok(match order_type {
+        "MARKET" => OrderKind::Market,
+        "LIMIT" => OrderKind::Limit {
+            price,
+            time_in_force,
+            post_only,
+        },
+        "STOP_MARKET" => OrderKind::StopMarket { stop_price },
+        "STOP" => OrderKind::StopLimit {
+            stop_price,
+            price,
+            time_in_force,
+        },
+        "TAKE_PROFIT_MARKET" => OrderKind::TakeProfitMarket { stop_price },
+        "TAKE_PROFIT" => OrderKind::TakeProfitLimit {
+            stop_price,
+            price,
+            time_in_force,
+        },
+        // TRAILING_STOP_MARKET and anything newer has no arrakis kind.
+        other => return Err(decode_error("futures order type", other)),
+    })
+}
+
 fn order_kind(
     order_type: &str,
     price: Price,
@@ -301,8 +407,17 @@ fn client_order_id(id: &str) -> Option<ClientOrderId> {
 }
 
 pub(crate) fn rest_order(o: RestOrder, market_type: MarketType) -> Result<Order> {
-    let created = o.time.or(o.transact_time).unwrap_or_default();
+    let created = o
+        .time
+        .or(o.transact_time)
+        .or(o.update_time)
+        .unwrap_or_default();
     let updated = o.update_time.or(o.transact_time).unwrap_or(created);
+    let kind = if market_type.is_futures() {
+        futures_order_kind
+    } else {
+        order_kind
+    };
     Ok(Order {
         exchange: ExchangeId::Binance,
         market_type,
@@ -310,7 +425,7 @@ pub(crate) fn rest_order(o: RestOrder, market_type: MarketType) -> Result<Order>
         client_order_id: client_order_id(&o.client_order_id),
         symbol: Symbol::new(&o.symbol),
         side: side(&o.side)?,
-        kind: order_kind(
+        kind: kind(
             &o.order_type,
             o.price,
             o.stop_price.unwrap_or_default(),
@@ -319,7 +434,7 @@ pub(crate) fn rest_order(o: RestOrder, market_type: MarketType) -> Result<Order>
         quantity: o.orig_qty,
         executed_quantity: o.executed_qty,
         status: order_status(&o.status)?,
-        reduce_only: false,
+        reduce_only: o.reduce_only.unwrap_or(false),
         created_at: Timestamp::from_millis(created),
         updated_at: Timestamp::from_millis(updated),
     })
@@ -368,6 +483,50 @@ pub(crate) fn execution_report(
             fee: r.commission.unwrap_or_default(),
             fee_currency: Currency::new(r.commission_asset.as_deref().unwrap_or_default()),
             traded_at: Timestamp::from_millis(r.transaction_time),
+        }),
+        _ => None,
+    };
+    Ok((order, trade))
+}
+
+/// The order in a futures `ORDER_TRADE_UPDATE`, plus its fill if any.
+/// The event has no order creation time; the event time stands in.
+pub(crate) fn futures_order_update(e: FuturesOrderUpdate) -> Result<(Order, Option<Trade>)> {
+    let o = e.order;
+    let side = side(&o.side)?;
+    let symbol = Symbol::new(&o.symbol);
+    let at = Timestamp::from_millis(e.transaction_time);
+    let order = Order {
+        exchange: ExchangeId::Binance,
+        market_type: MarketType::UsdtFutures,
+        order_id: OrderId::from(o.order_id),
+        client_order_id: client_order_id(&o.client_order_id),
+        symbol: symbol.clone(),
+        side,
+        kind: futures_order_kind(&o.order_type, o.price, o.stop_price, Some(&o.time_in_force))?,
+        quantity: o.quantity,
+        executed_quantity: o.cumulative_qty,
+        status: order_status(&o.status)?,
+        reduce_only: o.reduce_only,
+        created_at: at,
+        updated_at: at,
+    };
+    let trade = match (o.execution_type.as_str(), u64::try_from(o.trade_id)) {
+        ("TRADE", Ok(trade_id)) => Some(Trade {
+            exchange: ExchangeId::Binance,
+            market_type: MarketType::UsdtFutures,
+            trade_id: TradeId::from(trade_id),
+            order_id: OrderId::from(o.order_id),
+            client_order_id: order.client_order_id.clone(),
+            symbol,
+            side,
+            price: o.last_price,
+            quantity: o.last_qty,
+            quote_quantity: o.last_price * o.last_qty,
+            is_maker: o.is_maker,
+            fee: o.commission.unwrap_or_default(),
+            fee_currency: Currency::new(o.commission_asset.as_deref().unwrap_or_default()),
+            traded_at: Timestamp::from_millis(o.trade_time),
         }),
         _ => None,
     };
@@ -521,6 +680,136 @@ mod tests {
         assert_eq!(trade.quote_quantity, Amount::new(dec!(144)));
         assert_eq!(trade.fee, dec!(0.000004));
         assert!(trade.is_maker);
+    }
+
+    #[test]
+    fn futures_markets_keep_linear_perpetuals() {
+        // Shapes from GET /fapi/v1/exchangeInfo.
+        let json = r#"{"symbols":[
+            {"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"BTC","quoteAsset":"USDT",
+             "filters":[
+               {"filterType":"PRICE_FILTER","minPrice":"556.80","maxPrice":"4529764","tickSize":"0.10"},
+               {"filterType":"LOT_SIZE","stepSize":"0.001","maxQty":"1000","minQty":"0.001"},
+               {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","maxQty":"120","minQty":"0.001"},
+               {"filterType":"MAX_NUM_ORDERS","limit":200},
+               {"filterType":"MIN_NOTIONAL","notional":"100"},
+               {"filterType":"PERCENT_PRICE","multiplierUp":"1.0500","multiplierDown":"0.9500","multiplierDecimal":"4"}]},
+            {"symbol":"BTCUSDT_261225","status":"TRADING","contractType":"CURRENT_QUARTER","baseAsset":"BTC","quoteAsset":"USDT","filters":[]},
+            {"symbol":"ETHBTC","status":"TRADING","contractType":"PERPETUAL","baseAsset":"ETH","quoteAsset":"BTC","filters":[]},
+            {"symbol":"OLDUSDT","status":"SETTLING","contractType":"PERPETUAL","baseAsset":"OLD","quoteAsset":"USDT","filters":[]}]}"#;
+        let info: ExchangeInfo = serde_json::from_str(json).unwrap();
+        let markets: Vec<_> = info
+            .symbols
+            .into_iter()
+            .filter_map(|s| market(s, MarketType::UsdtFutures))
+            .collect();
+        assert_eq!(markets.len(), 1);
+        let m = &markets[0];
+        assert_eq!(m.market_type, MarketType::UsdtFutures);
+        assert_eq!(m.tick_size, Price::new(dec!(0.1)));
+        assert_eq!(m.step_size, Quantity::new(dec!(0.001)));
+        assert_eq!(m.min_notional, Amount::new(dec!(100)));
+        assert_eq!(m.price_band.unwrap().ask_up, dec!(1.05));
+    }
+
+    #[test]
+    fn futures_order_kinds_roundtrip() {
+        let p = |v: Decimal| Price::new(v);
+        let kinds = [
+            OrderKind::Market,
+            OrderKind::Limit {
+                price: p(dec!(1)),
+                time_in_force: TimeInForce::Ioc,
+                post_only: false,
+            },
+            OrderKind::Limit {
+                price: p(dec!(1)),
+                time_in_force: TimeInForce::Gtc,
+                post_only: true,
+            },
+            OrderKind::StopMarket {
+                stop_price: p(dec!(2)),
+            },
+            OrderKind::StopLimit {
+                stop_price: p(dec!(2)),
+                price: p(dec!(1.9)),
+                time_in_force: TimeInForce::Gtc,
+            },
+            OrderKind::TakeProfitMarket {
+                stop_price: p(dec!(3)),
+            },
+            OrderKind::TakeProfitLimit {
+                stop_price: p(dec!(3)),
+                price: p(dec!(3.1)),
+                time_in_force: TimeInForce::Fok,
+            },
+        ];
+        for kind in kinds {
+            let params = futures_order_kind_params(&kind);
+            let get = |k: &str| params.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            let back = futures_order_kind(
+                &get("type").unwrap(),
+                get("price").map(|v| v.parse().unwrap()).unwrap_or_default(),
+                get("stopPrice")
+                    .map(|v| v.parse().unwrap())
+                    .unwrap_or_default(),
+                get("timeInForce").as_deref(),
+            )
+            .unwrap();
+            assert_eq!(back, kind);
+        }
+        let post_only = futures_order_kind_params(&kinds_post_only());
+        assert!(post_only.contains(&("timeInForce", "GTX".into())));
+        assert!(futures_order_kind("TRAILING_STOP_MARKET", p(dec!(0)), p(dec!(0)), None).is_err());
+    }
+
+    fn kinds_post_only() -> OrderKind {
+        OrderKind::Limit {
+            price: Price::new(dec!(1)),
+            time_in_force: TimeInForce::Gtc,
+            post_only: true,
+        }
+    }
+
+    #[test]
+    fn futures_balances_and_rest_orders() {
+        let b: FuturesBalance = serde_json::from_str(
+            r#"{"accountAlias":"SgsR","asset":"USDT","balance":"122.60","crossWalletBalance":"122.60",
+            "crossUnPnl":"-1.5","availableBalance":"100.10","maxWithdrawAmount":"100.10",
+            "marginAvailable":true,"updateTime":1617939110373}"#,
+        )
+        .unwrap();
+        let b = futures_balance(b);
+        assert_eq!(
+            (b.available, b.locked, b.total()),
+            (dec!(100.10), dec!(22.50), dec!(122.60))
+        );
+        // Unrealized profit can make availableBalance exceed the wallet.
+        let rich: FuturesBalance =
+            serde_json::from_str(r#"{"asset":"USDT","balance":"10","availableBalance":"15"}"#)
+                .unwrap();
+        let rich = futures_balance(rich);
+        assert_eq!((rich.available, rich.locked), (dec!(10), dec!(0)));
+
+        // POST /fapi/v1/order response (RESULT).
+        let o: RestOrder = serde_json::from_str(
+            r#"{"clientOrderId":"arrakis-f1","cumQty":"0","cumQuote":"0","executedQty":"0","orderId":22542179,
+            "avgPrice":"0.00000","origQty":"0.010","price":"30000.00","reduceOnly":true,"side":"SELL",
+            "positionSide":"BOTH","status":"NEW","stopPrice":"0","closePosition":false,"symbol":"BTCUSDT",
+            "timeInForce":"GTX","type":"LIMIT","origType":"LIMIT","updateTime":1566818724722,
+            "workingType":"CONTRACT_PRICE","priceProtect":false}"#,
+        )
+        .unwrap();
+        let order = rest_order(o, MarketType::UsdtFutures).unwrap();
+        assert!(order.reduce_only);
+        assert!(matches!(
+            order.kind,
+            OrderKind::Limit {
+                post_only: true,
+                ..
+            }
+        ));
+        assert_eq!(order.created_at.as_millis(), 1566818724722);
     }
 
     #[test]

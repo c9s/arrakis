@@ -66,6 +66,19 @@ impl RestClient {
         .await
     }
 
+    /// A `USER_STREAM` request: API key header, no signature.
+    pub(crate) async fn keyed<T: DeserializeOwned>(&self, method: Method, path: &str) -> Result<T> {
+        let creds = self.credentials.as_ref().ok_or_else(missing_credentials)?;
+        let url = format!("{}{path}", self.base_url);
+        self.send(
+            self.http
+                .client()
+                .request(method, url)
+                .header("X-MBX-APIKEY", &creds.api_key),
+        )
+        .await
+    }
+
     async fn send<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T> {
         let response = self.http.send(request).await?;
         if !response.status.is_success() {
@@ -97,6 +110,9 @@ struct ApiError {
 /// Binance error code for "Unknown order sent." (nothing to cancel).
 pub(crate) const UNKNOWN_ORDER: i64 = -2011;
 
+/// Futures: "Order's position side does not match user's setting."
+const HEDGE_MODE: i64 = -4061;
+
 fn map_error(response: &HttpResponse) -> ExchangeError {
     if let Some(error) = response.transport_error() {
         return error;
@@ -104,6 +120,12 @@ fn map_error(response: &HttpResponse) -> ExchangeError {
     match serde_json::from_str::<ApiError>(&response.body) {
         // -1022 invalid signature, -2014 bad API key format, -2015 invalid key/IP/permissions.
         Ok(e) if matches!(e.code, -1022 | -2014 | -2015) => ExchangeError::Auth(e.msg),
+        // Futures: the order's position side does not match the account,
+        // i.e. the account is in hedge mode.
+        Ok(e) if e.code == HEDGE_MODE => ExchangeError::Unsupported(format!(
+            "binance futures hedge mode is not supported, switch the account to one-way mode ({})",
+            e.msg
+        )),
         Ok(e) => ExchangeError::Rejected {
             code: Some(e.code),
             message: e.msg,
