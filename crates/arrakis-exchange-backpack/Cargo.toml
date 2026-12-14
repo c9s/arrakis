@@ -1,0 +1,27 @@
+[package]
+name = "arrakis-exchange-backpack"
+description = "Backpack Exchange adapter for arrakis: spot REST (ED25519-signed) and WebSocket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-exchange.workspace = true
+arrakis-types.workspace = true
+ed25519-dalek.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+arrakis-testkit.workspace = true
+rust_decimal_macros.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+
+[lints]
+workspace = true
