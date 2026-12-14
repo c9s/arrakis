@@ -13,6 +13,7 @@ use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
+use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_exchange_okx::{Okx, OkxConfig};
@@ -179,6 +180,20 @@ fn bitfinex(name: &str, session: &SessionConfig) -> anyhow::Result<Bitfinex> {
     Bitfinex::new(config).with_context(|| format!("session {name:?}"))
 }
 
+fn coinbase(name: &str, session: &SessionConfig) -> anyhow::Result<Coinbase> {
+    let (credentials, passphrase) = (
+        Some(credentials(name, session)?),
+        Some(passphrase(name, session)?),
+    );
+    // The user stream follows every online product (user_symbols empty).
+    let config = if session.testnet {
+        CoinbaseConfig::sandbox(session.market_type(), credentials, passphrase)
+    } else {
+        CoinbaseConfig::new(session.market_type(), credentials, passphrase)
+    };
+    Coinbase::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
     if session.testnet {
         bail!("session {name:?}: MAX has no testnet");
@@ -232,6 +247,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
             ExchangeId::Bitget => runtime.add_session(id, bitget(name, session)?),
             ExchangeId::Backpack => runtime.add_session(id, backpack(name, session)?),
             ExchangeId::Bitfinex => runtime.add_session(id, bitfinex(name, session)?),
+            ExchangeId::Coinbase => runtime.add_session(id, coinbase(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -313,6 +329,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
             ExchangeId::Bitget => probe(name, &bitget(name, session)?, &symbols).await?,
             ExchangeId::Backpack => probe(name, &backpack(name, session)?, &symbols).await?,
             ExchangeId::Bitfinex => probe(name, &bitfinex(name, session)?, &symbols).await?,
+            ExchangeId::Coinbase => probe(name, &coinbase(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }

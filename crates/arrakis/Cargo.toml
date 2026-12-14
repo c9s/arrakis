@@ -19,6 +19,7 @@ arrakis-exchange-okx.workspace = true
 arrakis-exchange-bitget.workspace = true
 arrakis-exchange-backpack.workspace = true
 arrakis-exchange-bitfinex.workspace = true
+arrakis-exchange-coinbase.workspace = true
 arrakis-strategy.workspace = true
 arrakis-types.workspace = true
 clap.workspace = true

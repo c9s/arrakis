@@ -80,6 +80,7 @@ dependencies = [
  "arrakis-exchange-bitfinex",
  "arrakis-exchange-bitget",
  "arrakis-exchange-bybit",
+ "arrakis-exchange-coinbase",
  "arrakis-exchange-kucoin",
  "arrakis-exchange-max",
  "arrakis-exchange-okx",

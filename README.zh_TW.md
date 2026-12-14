@@ -68,6 +68,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget 現貨（API v2）；市價買單會被拒絕（Bitget 以計價幣計量） |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack 現貨：ED25519 簽章 REST（`BACKPACK_API_SECRET` 為 base64 seed）、公開與私有 WebSocket |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現貨（API v2，exchange 錢包）：HMAC-SHA384 REST、公開與驗證 WebSocket |
+| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
@@ -233,7 +234,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] OKX 現貨與全倉槓桿、Bitget 現貨
 - [x] Backpack 現貨
 - [x] Bitfinex 現貨
-- [ ] Coinbase
+- [x] Coinbase 現貨
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 
