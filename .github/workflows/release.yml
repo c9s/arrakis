@@ -37,9 +37,10 @@ jobs:
         include:
           - { name: linux-x86_64,  os: ubuntu-latest,    targets: x86_64-unknown-linux-gnu }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-gnu }
-          # Both macOS targets on one runner (macOS runners are scarce);
-          # x86_64 is cross-compiled from arm64.
-          - { name: macos, os: macos-latest, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+          # Both macOS targets on one Intel runner: GitHub capacity-limits
+          # macOS arm64 runners, and v0.1.0's build waited hours for one.
+          # aarch64 is cross-compiled (checked weekly in macos.yml).
+          - { name: macos, os: macos-15-intel, targets: "x86_64-apple-darwin,aarch64-apple-darwin" }
     steps:
       - uses: actions/checkout@v7
         with:
