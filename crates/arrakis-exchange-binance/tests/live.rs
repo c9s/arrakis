@@ -10,8 +10,17 @@
 //! `BINANCE_API_KEY`, `BINANCE_API_SECRET`, and optionally
 //! `BINANCE_TESTNET=true`.
 //!
-//! Safety: against production these tests are read-only. Tests that place
-//! orders run only when `BINANCE_TESTNET=true`.
+//! Safety: by default these tests never place an order on production.
+//! `validate_order_checks_filters` uses Binance's test endpoint, and
+//! `cancel_unknown_order_is_rejected` cancels an id that is never ours.
+//! Real orders need an explicit opt-in (or `BINANCE_TESTNET=true`):
+//!
+//! - `ARRAKIS_LIVE_ORDERS=1`: post-only order far from the market, then
+//!   canceled (`order_roundtrip`)
+//! - `ARRAKIS_LIVE_FILLS=1`: market buy of ~1.2× the minimum notional, sold
+//!   back right away (`fill_roundtrip`); costs fees and spread
+//!
+//! `ARRAKIS_LIVE_SYMBOL` picks the symbol (default BTCUSDT).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,8 +28,9 @@ use std::time::Duration;
 use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_types::{
-    AccountEvent, ConnectionState, Decimal, Event, Interval, MarketEvent, MarketType, OrderKind,
-    OrderStatus, SessionId, Side, SubmitOrder, Subscription, Symbol, TimeInForce,
+    AccountEvent, ConnectionState, Currency, Decimal, Event, ExchangeError, Interval, Market,
+    MarketEvent, MarketType, OrderId, OrderKind, OrderStatus, Price, Quantity, SessionId, Side,
+    StreamKind, SubmitOrder, Subscription, Symbol, TimeInForce,
 };
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -132,7 +142,7 @@ async fn market_stream_delivers_data() {
     load_env();
     let ex = exchange(None);
     let (tx, mut rx) = mpsc::channel(1024);
-    let sink = EventSink::new(SessionId::new("binance"), tx);
+    let sink = EventSink::new(SessionId::new("binance"), StreamKind::Market, tx);
     let subs = vec![
         Subscription::KLine {
             symbol: btcusdt(),
@@ -215,7 +225,7 @@ async fn private_balances_and_open_orders() {
 async fn user_stream_subscribes() {
     let Some(ex) = private_exchange() else { return };
     let (tx, mut rx) = mpsc::channel(64);
-    let sink = EventSink::new(SessionId::new("binance"), tx);
+    let sink = EventSink::new(SessionId::new("binance"), StreamKind::User, tx);
     let task = tokio::spawn(async move { ex.run_user_stream(sink).await });
     wait_for(&mut rx, 15, "user stream Connected", |e| {
         matches!(
@@ -234,48 +244,72 @@ async fn user_stream_subscribes() {
         .unwrap();
 }
 
-/// Places a post-only buy far below the market, watches it arrive on the
-/// user stream, then cancels it. Testnet only.
-#[tokio::test]
-#[ignore = "network, credentials, testnet"]
-async fn testnet_order_roundtrip() {
-    let Some(ex) = private_exchange() else { return };
-    if !testnet() {
-        eprintln!("skipped: places orders, set BINANCE_TESTNET=true with testnet keys");
-        return;
-    }
-    let symbol = btcusdt();
+/// Symbol for the order tests: `ARRAKIS_LIVE_SYMBOL`, default BTCUSDT.
+fn live_symbol() -> Symbol {
+    Symbol::new(std::env::var("ARRAKIS_LIVE_SYMBOL").unwrap_or_else(|_| "BTCUSDT".into()))
+}
+
+fn opted_in(var: &str) -> bool {
+    testnet() || std::env::var(var).is_ok_and(|v| v == "1" || v == "true")
+}
+
+/// The market and its latest close.
+async fn market_and_price(ex: &Binance, symbol: &Symbol) -> (Market, Price) {
     let market = ex
         .query_markets()
         .await
         .unwrap()
         .into_iter()
-        .find(|m| m.symbol == symbol)
-        .unwrap();
+        .find(|m| &m.symbol == symbol)
+        .unwrap_or_else(|| panic!("{symbol} is not trading"));
+    let query = KLineQuery {
+        limit: Some(1),
+        ..Default::default()
+    };
     let last = ex
-        .query_klines(
-            &symbol,
-            Interval::M1,
-            KLineQuery {
-                limit: Some(1),
-                ..Default::default()
-            },
-        )
+        .query_klines(symbol, Interval::M1, query)
         .await
         .unwrap()
         .pop()
         .unwrap()
         .close;
-    // Half the market price: never fills. Quantity: twice the minimum notional.
-    let price = market.round_price(last * Decimal::new(5, 1));
-    let quantity =
-        market.trunc_quantity((market.min_notional * Decimal::TWO) / price + market.step_size);
-    market.check(price, quantity).unwrap();
+    (market, last)
+}
 
+/// A post-only buy at half the market price (never fills) worth 1.1× the
+/// minimum notional.
+fn resting_buy(market: &Market, last: Price) -> SubmitOrder {
+    let price = market.round_price(last * Decimal::new(5, 1));
+    let quantity = market
+        .trunc_quantity((market.min_notional * Decimal::new(11, 1)) / price + market.step_size);
+    market.check(price, quantity).unwrap();
+    SubmitOrder::new(
+        market.symbol.clone(),
+        Side::Buy,
+        OrderKind::Limit {
+            price,
+            time_in_force: TimeInForce::Gtc,
+            post_only: true,
+        },
+        quantity,
+    )
+    .with_client_order_id(format!("arrakis-it-{}", std::process::id()).as_str().into())
+}
+
+async fn free_balance(ex: &Binance, currency: &Currency) -> Decimal {
+    ex.query_balances()
+        .await
+        .unwrap()
+        .get(currency)
+        .map(|b| b.available)
+        .unwrap_or_default()
+}
+
+async fn start_user_stream(ex: &Binance) -> (mpsc::Receiver<Event>, tokio::task::JoinHandle<()>) {
     let (tx, mut rx) = mpsc::channel(64);
-    let sink = EventSink::new(SessionId::new("binance"), tx);
+    let sink = EventSink::new(SessionId::new("binance"), StreamKind::User, tx);
     let streamer = ex.clone();
-    let stream_task = tokio::spawn(async move { streamer.run_user_stream(sink).await });
+    let task = tokio::spawn(async move { streamer.run_user_stream(sink).await });
     wait_for(&mut rx, 15, "user stream Connected", |e| {
         matches!(
             e,
@@ -286,18 +320,85 @@ async fn testnet_order_roundtrip() {
         )
     })
     .await;
+    (rx, task)
+}
 
-    let request = SubmitOrder::new(
-        symbol.clone(),
-        Side::Buy,
-        OrderKind::Limit {
-            price,
-            time_in_force: TimeInForce::Gtc,
-            post_only: true,
-        },
-        quantity,
-    )
-    .with_client_order_id(format!("arrakis-it-{}", std::process::id()).as_str().into());
+/// Exercises the signed POST path and the exchange's filters without
+/// placing anything. Safe on production.
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn validate_order_checks_filters() {
+    let Some(ex) = private_exchange() else { return };
+    let symbol = live_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let order = resting_buy(&market, last);
+    ex.validate_order(&order)
+        .await
+        .expect("a valid order passes the test endpoint");
+
+    let mut bad = order;
+    bad.quantity = market.step_size / Decimal::TEN;
+    match ex.validate_order(&bad).await {
+        Err(ExchangeError::Rejected {
+            code: Some(-1013),
+            message,
+        }) => println!("filter rejection: {message}"),
+        other => panic!("expected a -1013 filter failure, got {other:?}"),
+    }
+}
+
+/// Exercises the signed DELETE path. Safe on production: order id 1 is
+/// never one of ours.
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn cancel_unknown_order_is_rejected() {
+    let Some(ex) = private_exchange() else { return };
+    match ex.cancel_order(&live_symbol(), OrderId(1)).await {
+        Err(ExchangeError::Rejected {
+            code: Some(-2011), ..
+        }) => {}
+        other => panic!("expected -2011 unknown order, got {other:?}"),
+    }
+}
+
+/// Places a post-only buy far below the market, watches it on the user
+/// stream, then cancels it. Runs on testnet, or on production with
+/// `ARRAKIS_LIVE_ORDERS=1`. Without enough quote balance it checks that the
+/// exchange refuses the order instead.
+#[tokio::test]
+#[ignore = "network, credentials, places orders"]
+async fn order_roundtrip() {
+    let Some(ex) = private_exchange() else { return };
+    if !opted_in("ARRAKIS_LIVE_ORDERS") {
+        eprintln!("skipped: places orders; set ARRAKIS_LIVE_ORDERS=1 (or BINANCE_TESTNET=true)");
+        return;
+    }
+    let symbol = live_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let request = resting_buy(&market, last);
+    let price = request.kind.price().unwrap();
+    let notional = price * request.quantity;
+
+    let free = free_balance(&ex, &market.quote_currency).await;
+    if free < notional.get() {
+        match ex.submit_order(&request).await {
+            Err(ExchangeError::Rejected {
+                code: Some(-2010),
+                message,
+            }) => {
+                println!(
+                    "{} {free} < {notional} needed: exchange refused the order as expected ({message}); \
+                     fund the account to run the full roundtrip",
+                    market.quote_currency
+                );
+                return;
+            }
+            other => panic!("expected -2010 insufficient balance, got {other:?}"),
+        }
+    }
+
+    let preexisting = ex.query_open_orders(&symbol).await.unwrap();
+    let (mut rx, stream_task) = start_user_stream(&ex).await;
     let order = ex.submit_order(&request).await.unwrap();
     assert_eq!(order.status, OrderStatus::New);
     assert_eq!(order.kind.price(), Some(price));
@@ -319,13 +420,109 @@ async fn testnet_order_roundtrip() {
         matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == id && o.status == OrderStatus::Canceled)
     })
     .await;
-    // Nothing left to cancel: must succeed with an empty list, not error.
-    let leftover = ex.cancel_all_orders(&symbol).await.unwrap();
-    assert!(!leftover.contains(&id), "{leftover:?}");
+    // Only safe to cancel-all when the account had no other open orders.
+    if preexisting.is_empty() {
+        assert!(ex.cancel_all_orders(&symbol).await.unwrap().is_empty());
+    }
 
     drop(rx);
     timeout(Duration::from_secs(5), stream_task)
         .await
-        .expect("stream stops when sink closes")
+        .expect("stream stops")
+        .unwrap();
+}
+
+/// Market-buys about 1.2× the minimum notional, then sells it back, and
+/// checks fills arrive on the user stream with their client order id.
+/// Costs two taker fees plus the spread. Runs on testnet, or on production
+/// with `ARRAKIS_LIVE_FILLS=1`; skipped without enough quote balance.
+#[tokio::test]
+#[ignore = "network, credentials, trades real funds"]
+async fn fill_roundtrip() {
+    let Some(ex) = private_exchange() else { return };
+    if !opted_in("ARRAKIS_LIVE_FILLS") {
+        eprintln!("skipped: trades real funds; set ARRAKIS_LIVE_FILLS=1 (or BINANCE_TESTNET=true)");
+        return;
+    }
+    let symbol = live_symbol();
+    let (market, last) = market_and_price(&ex, &symbol).await;
+    let quantity = market
+        .trunc_quantity((market.min_notional * Decimal::new(12, 1)) / last + market.step_size);
+    let needed = (last * quantity).get() * Decimal::new(11, 1);
+    let free = free_balance(&ex, &market.quote_currency).await;
+    if free < needed {
+        eprintln!(
+            "skipped: needs about {needed} {quote} free, have {free} {quote}",
+            quote = market.quote_currency
+        );
+        return;
+    }
+
+    let (mut rx, stream_task) = start_user_stream(&ex).await;
+    let buy = SubmitOrder::market(symbol.clone(), Side::Buy, quantity).with_client_order_id(
+        format!("arrakis-it-buy-{}", std::process::id())
+            .as_str()
+            .into(),
+    );
+    let buy_id = ex.submit_order(&buy).await.unwrap().order_id;
+
+    // Collect fills until the order reports Filled.
+    let mut bought = Quantity::ZERO;
+    let mut base_fees = Decimal::ZERO;
+    loop {
+        let ev = wait_for(&mut rx, 15, "buy fills", |e| {
+            matches!(e, Event::Account { .. })
+        })
+        .await;
+        match ev {
+            Event::Account {
+                event: AccountEvent::Trade(t),
+                ..
+            } if t.order_id == buy_id => {
+                assert_eq!(
+                    t.client_order_id, buy.client_order_id,
+                    "fill carries the client id"
+                );
+                bought += t.quantity;
+                if t.fee_currency == market.base_currency {
+                    base_fees += t.fee;
+                }
+                println!(
+                    "buy fill {} @ {} fee {} {}",
+                    t.quantity, t.price, t.fee, t.fee_currency
+                );
+            }
+            Event::Account {
+                event: AccountEvent::Order(o),
+                ..
+            } if o.order_id == buy_id && o.status == OrderStatus::Filled => {
+                assert_eq!(o.executed_quantity, quantity);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(bought, quantity, "fills add up to the order");
+
+    let sell_qty = market.trunc_quantity(bought - Quantity::new(base_fees));
+    let sell = SubmitOrder::market(symbol.clone(), Side::Sell, sell_qty).with_client_order_id(
+        format!("arrakis-it-sell-{}", std::process::id())
+            .as_str()
+            .into(),
+    );
+    let sell_id = ex.submit_order(&sell).await.unwrap().order_id;
+    wait_for(&mut rx, 15, "sell Filled", |e| {
+        matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == sell_id && o.status == OrderStatus::Filled)
+    })
+    .await;
+    println!(
+        "sold back {sell_qty}; dust left: {}",
+        bought - sell_qty - Quantity::new(base_fees)
+    );
+
+    drop(rx);
+    timeout(Duration::from_secs(5), stream_task)
+        .await
+        .expect("stream stops")
         .unwrap();
 }

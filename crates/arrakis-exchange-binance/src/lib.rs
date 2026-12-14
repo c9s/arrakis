@@ -72,6 +72,32 @@ impl Binance {
     }
 }
 
+impl Binance {
+    /// Has Binance check an order (signature, filters, parameters) without
+    /// placing it, via `POST /api/v3/order/test`. Balance is not checked.
+    pub async fn validate_order(&self, order: &SubmitOrder) -> Result<()> {
+        let _: serde::de::IgnoredAny = self
+            .rest
+            .signed(Method::POST, "/api/v3/order/test", order_params(order))
+            .await?;
+        Ok(())
+    }
+}
+
+fn order_params(order: &SubmitOrder) -> Params {
+    let mut params: Params = vec![
+        ("symbol", order.symbol.to_string()),
+        ("side", convert::side_str(order.side).to_owned()),
+        ("quantity", order.quantity.to_string()),
+        ("newOrderRespType", "RESULT".to_owned()),
+    ];
+    params.extend(convert::order_kind_params(&order.kind));
+    if let Some(id) = &order.client_order_id {
+        params.push(("newClientOrderId", id.to_string()));
+    }
+    params
+}
+
 impl ExchangeApi for Binance {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Binance
@@ -144,16 +170,7 @@ impl ExchangeApi for Binance {
     }
 
     async fn submit_order(&self, order: &SubmitOrder) -> Result<Order> {
-        let mut params: Params = vec![
-            ("symbol", order.symbol.to_string()),
-            ("side", convert::side_str(order.side).to_owned()),
-            ("quantity", order.quantity.to_string()),
-            ("newOrderRespType", "RESULT".to_owned()),
-        ];
-        params.extend(convert::order_kind_params(&order.kind));
-        if let Some(id) = &order.client_order_id {
-            params.push(("newClientOrderId", id.to_string()));
-        }
+        let params = order_params(order);
         let created: model::RestOrder = self
             .rest
             .signed(Method::POST, "/api/v3/order", params)
