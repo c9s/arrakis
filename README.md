@@ -69,7 +69,7 @@ shape:
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
 | [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot: signed REST, market streams, user data via the WebSocket API |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot and cross margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
 
@@ -164,16 +164,18 @@ Placing real orders takes an explicit opt-in:
 |---|---|
 | `ARRAKIS_LIVE_ORDERS=1` | Places a post-only order far from the market, watches it on the user stream, cancels it |
 | `ARRAKIS_LIVE_FILLS=1` | Market-buys about 1.2× the minimum notional and sells it back (costs fees and spread) |
-| `ARRAKIS_LIVE_SYMBOL` | Symbol to trade in those tests (default `BTCUSDT`) |
+| `ARRAKIS_LIVE_SYMBOL` | Spot symbol for those tests (default `BTCUSDT`) |
+| `ARRAKIS_LIVE_MARGIN_SYMBOL` | Cross margin symbol (default `BTCUSDC`); margin tests never borrow |
 
 ## Roadmap
 
 - [x] Core types, exchange abstraction, Binance spot (REST + streams)
+- [x] Binance cross margin
 - [x] Engine, strategy API, order tracking, positions, tokio runtime
 - [x] Incremental indicators
 - [ ] TOML config, strategy registry, `arrakis` CLI
 - [ ] First strategies: emacross, supertrend
-- [ ] Binance margin and USDT-M futures, MAX exchange
+- [ ] Binance isolated margin and USDT-M futures, MAX exchange
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

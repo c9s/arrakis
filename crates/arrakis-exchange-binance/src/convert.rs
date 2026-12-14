@@ -1,13 +1,14 @@
 //! Conversions between Binance wire formats and arrakis types.
 
 use arrakis_types::{
-    Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine, Market,
-    MarketType, Order, OrderId, OrderKind, OrderStatus, Price, Quantity, Side, Symbol, TimeInForce,
-    Timestamp, Trade, TradeId,
+    Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine,
+    MarginSideEffect, Market, MarketType, Order, OrderId, OrderKind, OrderStatus, Price, PriceBand,
+    Quantity, Side, Symbol, TimeInForce, Timestamp, Trade, TradeId,
 };
 
 use crate::model::{
-    AccountBalance, ExecutionReport, Filter, KLineRow, RestOrder, SymbolInfo, WsBalance, WsKLine,
+    AccountBalance, ExecutionReport, Filter, KLineRow, MarginAsset, RestOrder, SymbolInfo,
+    WsBalance, WsKLine,
 };
 use crate::rest::Params;
 
@@ -19,7 +20,7 @@ fn decode_error(what: &str, value: &str) -> ExchangeError {
 
 /// `None` for symbols that are not currently trading.
 pub(crate) fn market(info: SymbolInfo, market_type: MarketType) -> Option<Market> {
-    if info.status != "TRADING" {
+    if info.status != "TRADING" || (market_type.is_margin() && !info.is_margin_trading_allowed) {
         return None;
     }
     let mut m = Market {
@@ -37,6 +38,7 @@ pub(crate) fn market(info: SymbolInfo, market_type: MarketType) -> Option<Market
         max_quantity: Quantity::ZERO,
         min_notional: Amount::ZERO,
         contract_value: Quantity::new(1.into()),
+        price_band: None,
     };
     for filter in info.filters {
         match filter {
@@ -56,6 +58,31 @@ pub(crate) fn market(info: SymbolInfo, market_type: MarketType) -> Option<Market
             }
             Filter::Notional { min_notional } | Filter::MinNotional { min_notional } => {
                 m.min_notional = min_notional;
+            }
+            Filter::PercentPriceBySide {
+                bid_multiplier_up,
+                bid_multiplier_down,
+                ask_multiplier_up,
+                ask_multiplier_down,
+            } => {
+                m.price_band = Some(PriceBand {
+                    bid_up: bid_multiplier_up,
+                    bid_down: bid_multiplier_down,
+                    ask_up: ask_multiplier_up,
+                    ask_down: ask_multiplier_down,
+                });
+            }
+            Filter::PercentPrice {
+                multiplier_up,
+                multiplier_down,
+            } => {
+                // The per-side filter is stricter; keep it if both are present.
+                m.price_band.get_or_insert(PriceBand {
+                    bid_up: multiplier_up,
+                    bid_down: multiplier_down,
+                    ask_up: multiplier_up,
+                    ask_down: multiplier_down,
+                });
             }
             Filter::Other => {}
         }
@@ -109,6 +136,25 @@ pub(crate) fn balance(b: AccountBalance) -> Balance {
     let mut out = Balance::new(Currency::new(&b.asset), b.free);
     out.locked = b.locked;
     out
+}
+
+pub(crate) fn margin_balance(a: MarginAsset) -> Balance {
+    Balance {
+        currency: Currency::new(&a.asset),
+        available: a.free,
+        locked: a.locked,
+        borrowed: a.borrowed,
+        interest: a.interest,
+    }
+}
+
+pub(crate) fn side_effect_str(effect: MarginSideEffect) -> &'static str {
+    match effect {
+        MarginSideEffect::None => "NO_SIDE_EFFECT",
+        MarginSideEffect::Borrow => "MARGIN_BUY",
+        MarginSideEffect::Repay => "AUTO_REPAY",
+        MarginSideEffect::BorrowRepay => "AUTO_BORROW_REPAY",
+    }
 }
 
 pub(crate) fn ws_balance(b: WsBalance) -> Balance {
@@ -342,6 +388,7 @@ mod tests {
               {"filterType":"PRICE_FILTER","minPrice":"0.01000000","maxPrice":"1000000.00000000","tickSize":"0.01000000"},
               {"filterType":"LOT_SIZE","minQty":"0.00001000","maxQty":"9000.00000000","stepSize":"0.00001000"},
               {"filterType":"ICEBERG_PARTS","limit":10},
+              {"filterType":"PERCENT_PRICE_BY_SIDE","bidMultiplierUp":"1.2","bidMultiplierDown":"0.5","askMultiplierUp":"2","askMultiplierDown":"0.8","avgPriceMins":5},
               {"filterType":"NOTIONAL","minNotional":"5.00000000","applyMinToMarket":true,"maxNotional":"9000000.00000000","applyMaxToMarket":false,"avgPriceMins":5}
             ]},
             {"symbol":"OLDUSDT","status":"BREAK","baseAsset":"OLD","quoteAsset":"USDT","filters":[]}]}"#;
@@ -357,6 +404,39 @@ mod tests {
         assert_eq!(m.step_size, Quantity::new(dec!(0.00001)));
         assert_eq!(m.min_notional, Amount::new(dec!(5)));
         assert_eq!(m.base_currency.as_str(), "BTC");
+        let band = m.price_band.unwrap();
+        assert_eq!((band.bid_down, band.ask_up), (dec!(0.5), dec!(2)));
+    }
+
+    #[test]
+    fn margin_markets_balances_and_side_effects() {
+        let json = r#"{"symbols":[
+            {"symbol":"BTCUSDC","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDC","isMarginTradingAllowed":true,"filters":[]},
+            {"symbol":"NOMARGIN","status":"TRADING","baseAsset":"NO","quoteAsset":"USDC","isMarginTradingAllowed":false,"filters":[]}]}"#;
+        let info: ExchangeInfo = serde_json::from_str(json).unwrap();
+        let margin = MarketType::Margin { isolated: false };
+        let symbols: Vec<_> = info
+            .symbols
+            .into_iter()
+            .filter_map(|s| market(s, margin))
+            .map(|m| m.symbol)
+            .collect();
+        assert_eq!(symbols, [Symbol::new("BTCUSDC")]);
+
+        let asset: MarginAsset = serde_json::from_str(
+            r#"{"asset":"BNB","borrowed":"0.5","free":"1.25","interest":"0.001","locked":"0.25","netAsset":"0.999"}"#,
+        )
+        .unwrap();
+        let b = margin_balance(asset);
+        assert_eq!((b.total(), b.net()), (dec!(1.5), dec!(0.999)));
+
+        assert_eq!(side_effect_str(MarginSideEffect::None), "NO_SIDE_EFFECT");
+        assert_eq!(side_effect_str(MarginSideEffect::Borrow), "MARGIN_BUY");
+        assert_eq!(side_effect_str(MarginSideEffect::Repay), "AUTO_REPAY");
+        assert_eq!(
+            side_effect_str(MarginSideEffect::BorrowRepay),
+            "AUTO_BORROW_REPAY"
+        );
     }
 
     #[test]

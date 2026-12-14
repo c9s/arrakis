@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Amount, Currency, ExchangeId, Price, Quantity, Symbol};
+use rust_decimal::Decimal;
+
+use crate::{Amount, Currency, ExchangeId, Price, Quantity, Side, Symbol};
 
 /// Which product an account trades. One session is bound to one market type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,6 +32,27 @@ impl MarketType {
     }
 }
 
+/// How far from a reference price (usually a recent average) a limit
+/// order's price may be, as multipliers of the reference, per side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceBand {
+    pub bid_up: Decimal,
+    pub bid_down: Decimal,
+    pub ask_up: Decimal,
+    pub ask_down: Decimal,
+}
+
+impl PriceBand {
+    /// Allowed `(min, max)` price for `side` around `reference`.
+    pub fn limits(&self, side: Side, reference: Price) -> (Price, Price) {
+        let (down, up) = match side {
+            Side::Buy => (self.bid_down, self.bid_up),
+            Side::Sell => (self.ask_down, self.ask_up),
+        };
+        (reference * down, reference * up)
+    }
+}
+
 /// Trading rules of one symbol on one exchange, as loaded from the exchange.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Market {
@@ -56,6 +79,10 @@ pub struct Market {
     pub min_notional: Amount,
     /// Contract size for futures; one for spot and margin.
     pub contract_value: Quantity,
+    /// Limit price band around the recent average price, if the exchange
+    /// enforces one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_band: Option<PriceBand>,
 }
 
 /// Why an order does not fit a market's trading rules.
@@ -71,6 +98,12 @@ pub enum MarketRuleViolation {
     PriceTooHigh { price: Price, max: Price },
     #[error("notional {notional} is below the minimum {min}")]
     NotionalTooSmall { notional: Amount, min: Amount },
+    #[error("price {price} is outside the allowed band {min}..{max} around the market price")]
+    PriceOutOfBand {
+        price: Price,
+        min: Price,
+        max: Price,
+    },
 }
 
 impl Market {
@@ -120,6 +153,25 @@ impl Market {
         }
         Ok(())
     }
+
+    /// Checks a limit price against the price band around `reference`.
+    /// Exchanges measure from their own average, so this is a close guard,
+    /// not a guarantee.
+    pub fn check_price_band(
+        &self,
+        side: Side,
+        price: Price,
+        reference: Price,
+    ) -> Result<(), MarketRuleViolation> {
+        let Some(band) = self.price_band else {
+            return Ok(());
+        };
+        let (min, max) = band.limits(side, reference);
+        if price < min || price > max {
+            return Err(MarketRuleViolation::PriceOutOfBand { price, min, max });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +195,12 @@ pub(crate) mod tests {
             max_quantity: Quantity::new(dec!(9000)),
             min_notional: Amount::new(dec!(5)),
             contract_value: Quantity::new(dec!(1)),
+            price_band: Some(PriceBand {
+                bid_up: dec!(1.2),
+                bid_down: dec!(0.5),
+                ask_up: dec!(2),
+                ask_down: dec!(0.8),
+            }),
         }
     }
 
@@ -165,6 +223,28 @@ pub(crate) mod tests {
             m.check(Price::new(dec!(30000)), Quantity::new(dec!(0.0001))),
             Err(MarketRuleViolation::NotionalTooSmall { .. })
         ));
+    }
+
+    #[test]
+    fn price_band_per_side() {
+        let m = btcusdt();
+        let reference = Price::new(dec!(100));
+        assert!(
+            m.check_price_band(Side::Buy, Price::new(dec!(50)), reference)
+                .is_ok()
+        );
+        assert!(matches!(
+            m.check_price_band(Side::Buy, Price::new(dec!(49.99)), reference),
+            Err(MarketRuleViolation::PriceOutOfBand { .. })
+        ));
+        assert!(
+            m.check_price_band(Side::Sell, Price::new(dec!(200)), reference)
+                .is_ok()
+        );
+        assert!(
+            m.check_price_band(Side::Sell, Price::new(dec!(79)), reference)
+                .is_err()
+        );
     }
 
     #[test]

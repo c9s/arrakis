@@ -92,6 +92,12 @@ impl Context<'_> {
             .price()
             .or(order.kind.stop_price())
             .or_else(|| self.session.reference_price(&order.symbol));
+        if let (Some(price), Some(market_price)) = (
+            order.kind.price(),
+            self.session.reference_price(&order.symbol),
+        ) {
+            market.check_price_band(order.side, price, market_price)?;
+        }
         match reference {
             Some(price) => market.check(price, order.quantity)?,
             None if order.quantity < market.min_quantity || order.quantity.is_zero() => {

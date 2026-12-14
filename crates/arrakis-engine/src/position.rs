@@ -136,6 +136,7 @@ mod tests {
             max_quantity: Quantity::ZERO,
             min_notional: Amount::ZERO,
             contract_value: Quantity::new(dec!(1)),
+            price_band: None,
         }
     }
 

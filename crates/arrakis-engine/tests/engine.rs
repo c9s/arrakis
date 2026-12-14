@@ -332,3 +332,53 @@ fn user_stream_reconnect_triggers_resync() {
     );
     assert!(e.session(&session()).unwrap().is_user_connected());
 }
+
+#[test]
+fn limit_price_outside_band_is_refused_locally() {
+    let mut banded = market();
+    banded.price_band = Some(arrakis_types::PriceBand {
+        bid_up: dec!(1.2),
+        bid_down: dec!(0.5),
+        ask_up: dec!(2),
+        ask_down: dec!(0.8),
+    });
+    let mut e = Engine::new(ManualClock::new(Timestamp::from_millis(1_700_000_000_000)));
+    e.add_session(SessionState::new(
+        session(),
+        ExchangeId::Binance,
+        MarketType::Spot,
+        [banded],
+    ))
+    .unwrap();
+    let log = log();
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let r = Arc::clone(&results);
+    e.add_strategy(
+        session(),
+        Box::new(Recorder::new("s", &log).on_kline(move |ctx, _| {
+            for price in [dec!(14000), dec!(16000)] {
+                let order = SubmitOrder::limit(
+                    btcusdt(),
+                    Side::Buy,
+                    Price::new(price),
+                    Quantity::new(dec!(0.001)),
+                );
+                r.lock().unwrap().push(ctx.submit_order(order).map(|_| ()));
+            }
+            Ok(())
+        })),
+    )
+    .unwrap();
+    e.start().unwrap();
+    // Last price 30000: buys must be at least 15000.
+    e.handle(kline_event(0, Price::new(dec!(30000)), true));
+    let results = results.lock().unwrap();
+    assert!(matches!(
+        results[0],
+        Err(OrderError::MarketRule(
+            MarketRuleViolation::PriceOutOfBand { .. }
+        ))
+    ));
+    assert!(results[1].is_ok());
+    assert_eq!(e.take_commands().len(), 1, "only the in-band order is sent");
+}

@@ -60,7 +60,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連 |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨：簽章 REST、行情 stream、透過 WebSocket API 的帳戶 stream |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨與全倉槓桿：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
 
@@ -150,16 +150,18 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 |---|---|
 | `ARRAKIS_LIVE_ORDERS=1` | 掛一筆遠離市價的只掛單（post-only），在帳戶 stream 上確認後撤銷 |
 | `ARRAKIS_LIVE_FILLS=1` | 以約 1.2 倍最小名目金額市價買入再賣回（會產生手續費與價差成本） |
-| `ARRAKIS_LIVE_SYMBOL` | 上述測試使用的交易對（預設 `BTCUSDT`） |
+| `ARRAKIS_LIVE_SYMBOL` | 現貨測試使用的交易對（預設 `BTCUSDT`） |
+| `ARRAKIS_LIVE_MARGIN_SYMBOL` | 全倉槓桿測試使用的交易對（預設 `BTCUSDC`）；槓桿測試一律不借款 |
 
 ## 路線圖
 
 - [x] 核心型別、交易所抽象、Binance 現貨（REST 與 stream）
+- [x] Binance 全倉槓桿
 - [x] Engine、策略 API、訂單追蹤、部位、tokio runtime
 - [x] 增量指標
 - [ ] TOML 設定檔、策略註冊表、`arrakis` CLI
 - [ ] 第一批策略：emacross、supertrend
-- [ ] Binance 槓桿與 U 本位合約、MAX 交易所
+- [ ] Binance 逐倉槓桿與 U 本位合約、MAX 交易所
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 

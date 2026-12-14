@@ -14,14 +14,22 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::convert;
+use crate::model::ListenKey;
 use crate::model::{
     CombinedMessage, ExecutionReport, OutboundAccountPosition, UserEventType, WsApiMessage,
     WsApiResponse, WsBookTicker, WsKLineEvent, WsTrade,
 };
-use crate::rest::{encode, sign};
+use crate::rest::{RestClient, encode, sign};
 
 /// Binance pings every 20s, so a silent minute means the connection is dead.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The margin user stream pings every 3 minutes.
+const MARGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// A margin listen key lives an hour; each keepalive extends it by an hour.
+const LISTEN_KEY_KEEPALIVE: Duration = Duration::from_secs(30 * 60);
+const LISTEN_KEY_PATH: &str = "/sapi/v2/margin/listen-key";
 
 fn conn_err(connected: bool, message: impl Display) -> StreamError {
     StreamError::Connection {
@@ -243,11 +251,83 @@ async fn handle_user_event(
             Err(e) => tracing::error!(error = %e, message = json, "bad account position"),
         },
         "eventStreamTerminated" => return Err(conn_err(true, "user data stream terminated")),
+        "listenKeyExpired" => return Err(conn_err(true, "listen key expired")),
         // balanceUpdate (deposits/withdrawals) is followed by an
         // outboundAccountPosition with the resulting balances.
         _ => tracing::debug!(event_type, "ignored user event"),
     }
     Ok(())
+}
+
+/// Margin user data: a listen key from `POST /sapi/v2/margin/listen-key`,
+/// streamed from `<ws_base>/<listenKey>` and kept alive with `PUT`. A fresh
+/// key is created on every (re)connect.
+pub(crate) async fn run_margin_user_stream(
+    rest: &RestClient,
+    ws_base: &str,
+    market_type: MarketType,
+    sink: EventSink,
+) {
+    reconnect_loop("binance-margin-user", &sink, || {
+        margin_user_connection(rest, ws_base, market_type, &sink)
+    })
+    .await;
+}
+
+async fn margin_user_connection(
+    rest: &RestClient,
+    ws_base: &str,
+    market_type: MarketType,
+    sink: &EventSink,
+) -> Result<(), StreamError> {
+    let key: ListenKey = rest
+        .signed(reqwest::Method::POST, LISTEN_KEY_PATH, vec![])
+        .await
+        .map_err(|e| conn_err(false, format!("create margin listen key: {e}")))?;
+    let (mut ws, _) = connect_async(format!("{ws_base}/{}", key.listen_key))
+        .await
+        .map_err(|e| conn_err(false, e))?;
+    tracing::info!(session = %sink.session(), "binance margin user data stream connected");
+    sink.connection(ConnectionState::Connected).await?;
+
+    let mut keepalive = tokio::time::interval_at(
+        tokio::time::Instant::now() + LISTEN_KEY_KEEPALIVE,
+        LISTEN_KEY_KEEPALIVE,
+    );
+    loop {
+        let next = tokio::select! {
+            () = sink.closed() => return Err(StreamError::SinkClosed),
+            _ = keepalive.tick() => {
+                let renewed: Result<serde::de::IgnoredAny, _> =
+                    rest.signed(reqwest::Method::PUT, LISTEN_KEY_PATH, vec![]).await;
+                if let Err(e) = renewed {
+                    return Err(conn_err(true, format!("margin listen key keepalive: {e}")));
+                }
+                continue;
+            }
+            next = timeout(MARGIN_IDLE_TIMEOUT, ws.next()) => next,
+        };
+        let msg = match next {
+            Err(_) => return Err(conn_err(true, "idle timeout")),
+            Ok(None) => return Err(conn_err(true, "stream ended")),
+            Ok(Some(Err(e))) => return Err(conn_err(true, e)),
+            Ok(Some(Ok(msg))) => msg,
+        };
+        match msg {
+            // Events arrive bare; accept the WebSocket API wrapper too.
+            Message::Text(text) => {
+                let event = serde_json::from_str::<WsApiMessage<'_>>(text.as_str())
+                    .ok()
+                    .and_then(|m| m.event)
+                    .map_or(text.as_str(), |e| e.get());
+                handle_user_event(event, market_type, sink).await?;
+            }
+            Message::Close(frame) => {
+                return Err(conn_err(true, format!("closed by server: {frame:?}")));
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

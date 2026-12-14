@@ -1,8 +1,10 @@
 //! Binance adapter.
 //!
-//! Spot is implemented. Margin and USDT-M futures will share the REST signing
-//! and stream code but use different endpoints; constructing [`Binance`] for
-//! them currently fails with [`ExchangeError::Unsupported`].
+//! Supported: spot, and cross margin. Both share REST signing, market
+//! streams and conversions; they differ in endpoints (`/api/v3/*` vs
+//! `/sapi/v1/margin/*`) and in the user data stream (spot subscribes over
+//! the WebSocket API; margin uses a margin listen key V2). Isolated margin
+//! and USDT-M futures fail with [`ExchangeError::Unsupported`] for now.
 
 mod convert;
 mod model;
@@ -22,25 +24,49 @@ use crate::rest::{Params, RestClient, UNKNOWN_ORDER, missing_credentials};
 struct Endpoints {
     rest: &'static str,
     market_ws: &'static str,
+    /// Spot user data: WebSocket API.
     ws_api: &'static str,
+    /// Margin user data: `<margin_ws>/<listenKey>`.
+    margin_ws: &'static str,
 }
 
-const SPOT: Endpoints = Endpoints {
+const PRODUCTION: Endpoints = Endpoints {
     rest: "https://api.binance.com",
     market_ws: "wss://stream.binance.com:9443",
     ws_api: "wss://ws-api.binance.com:443/ws-api/v3",
+    margin_ws: "wss://fstream.binance.com/private/ws",
 };
 
 const SPOT_TESTNET: Endpoints = Endpoints {
     rest: "https://testnet.binance.vision",
     market_ws: "wss://stream.testnet.binance.vision",
     ws_api: "wss://ws-api.testnet.binance.vision/ws-api/v3",
+    margin_ws: "",
+};
+
+/// REST paths that differ between spot and margin.
+struct Paths {
+    account: &'static str,
+    order: &'static str,
+    open_orders: &'static str,
+}
+
+const SPOT_PATHS: Paths = Paths {
+    account: "/api/v3/account",
+    order: "/api/v3/order",
+    open_orders: "/api/v3/openOrders",
+};
+
+const MARGIN_PATHS: Paths = Paths {
+    account: "/sapi/v1/margin/account",
+    order: "/sapi/v1/margin/order",
+    open_orders: "/sapi/v1/margin/openOrders",
 };
 
 #[derive(Debug, Clone)]
 pub struct BinanceConfig {
     pub market_type: MarketType,
-    /// Use the spot testnet (testnet.binance.vision).
+    /// Use the spot testnet (testnet.binance.vision). Spot only.
     pub testnet: bool,
     /// Needed for account endpoints and the user data stream.
     pub credentials: Option<Credentials>,
@@ -56,13 +82,25 @@ pub struct Binance {
 
 impl Binance {
     pub fn new(config: BinanceConfig) -> Result<Self> {
-        if !config.market_type.is_spot() {
-            return Err(ExchangeError::Unsupported(format!(
-                "binance {:?} is not implemented yet",
-                config.market_type
-            )));
+        let unsupported = |what: &str| Err(ExchangeError::Unsupported(what.to_owned()));
+        match config.market_type {
+            MarketType::Spot => {}
+            MarketType::Margin { isolated: false } if config.testnet => {
+                return unsupported("binance testnet has no margin trading");
+            }
+            MarketType::Margin { isolated: false } => {}
+            MarketType::Margin { isolated: true } => {
+                return unsupported("binance isolated margin is not implemented yet");
+            }
+            MarketType::UsdtFutures => {
+                return unsupported("binance USDT-M futures is not implemented yet");
+            }
         }
-        let endpoints = if config.testnet { SPOT_TESTNET } else { SPOT };
+        let endpoints = if config.testnet {
+            SPOT_TESTNET
+        } else {
+            PRODUCTION
+        };
         let rest = RestClient::new(endpoints.rest, config.credentials)?;
         Ok(Self {
             market_type: config.market_type,
@@ -70,17 +108,38 @@ impl Binance {
             rest,
         })
     }
-}
 
-impl Binance {
+    fn paths(&self) -> &'static Paths {
+        if self.market_type.is_margin() {
+            &MARGIN_PATHS
+        } else {
+            &SPOT_PATHS
+        }
+    }
+
     /// Has Binance check an order (signature, filters, parameters) without
-    /// placing it, via `POST /api/v3/order/test`. Balance is not checked.
+    /// placing it, via `POST /api/v3/order/test`. Balance is not checked,
+    /// and for margin sessions neither is the margin side effect: Binance
+    /// has no margin test endpoint, but the symbol filters are the same.
     pub async fn validate_order(&self, order: &SubmitOrder) -> Result<()> {
+        let mut params = order_params(order);
+        params.retain(|(k, _)| *k != "sideEffectType");
         let _: serde::de::IgnoredAny = self
             .rest
-            .signed(Method::POST, "/api/v3/order/test", order_params(order))
+            .signed(Method::POST, "/api/v3/order/test", params)
             .await?;
         Ok(())
+    }
+
+    fn submit_params(&self, order: &SubmitOrder) -> Params {
+        let mut params = order_params(order);
+        if self.market_type.is_margin() {
+            params.push((
+                "sideEffectType",
+                convert::side_effect_str(order.margin_side_effect).into(),
+            ));
+        }
+        params
     }
 }
 
@@ -144,15 +203,27 @@ impl ExchangeApi for Binance {
     }
 
     async fn query_balances(&self) -> Result<BalanceMap> {
-        let params = vec![("omitZeroBalances", "true".to_owned())];
-        let account: model::Account = self
-            .rest
-            .signed(Method::GET, "/api/v3/account", params)
-            .await?;
-        Ok(account
-            .balances
+        let balances: Vec<_> = if self.market_type.is_margin() {
+            let account: model::MarginAccount = self
+                .rest
+                .signed(Method::GET, self.paths().account, vec![])
+                .await?;
+            account
+                .user_assets
+                .into_iter()
+                .map(convert::margin_balance)
+                .collect()
+        } else {
+            let params = vec![("omitZeroBalances", "true".to_owned())];
+            let account: model::Account = self
+                .rest
+                .signed(Method::GET, self.paths().account, params)
+                .await?;
+            account.balances.into_iter().map(convert::balance).collect()
+        };
+        Ok(balances
             .into_iter()
-            .map(convert::balance)
+            .filter(|b| !(b.total().is_zero() && b.borrowed.is_zero() && b.interest.is_zero()))
             .map(|b| (b.currency.clone(), b))
             .collect())
     }
@@ -161,7 +232,7 @@ impl ExchangeApi for Binance {
         let params = vec![("symbol", symbol.to_string())];
         let orders: Vec<model::RestOrder> = self
             .rest
-            .signed(Method::GET, "/api/v3/openOrders", params)
+            .signed(Method::GET, self.paths().open_orders, params)
             .await?;
         orders
             .into_iter()
@@ -170,10 +241,9 @@ impl ExchangeApi for Binance {
     }
 
     async fn submit_order(&self, order: &SubmitOrder) -> Result<Order> {
-        let params = order_params(order);
         let created: model::RestOrder = self
             .rest
-            .signed(Method::POST, "/api/v3/order", params)
+            .signed(Method::POST, self.paths().order, self.submit_params(order))
             .await?;
         convert::rest_order(created, self.market_type)
     }
@@ -185,7 +255,7 @@ impl ExchangeApi for Binance {
         ];
         let _: serde::de::IgnoredAny = self
             .rest
-            .signed(Method::DELETE, "/api/v3/order", params)
+            .signed(Method::DELETE, self.paths().order, params)
             .await?;
         Ok(())
     }
@@ -194,7 +264,7 @@ impl ExchangeApi for Binance {
         let params = vec![("symbol", symbol.to_string())];
         let canceled: Vec<serde_json::Value> = match self
             .rest
-            .signed(Method::DELETE, "/api/v3/openOrders", params)
+            .signed(Method::DELETE, self.paths().open_orders, params)
             .await
         {
             Ok(v) => v,
@@ -226,6 +296,17 @@ impl ExchangeApi for Binance {
             tracing::error!(session = %sink.session(), error = %missing_credentials(), "cannot start user data stream");
             return;
         };
-        stream::run_user_stream(self.endpoints.ws_api, credentials, self.market_type, sink).await;
+        if self.market_type.is_margin() {
+            stream::run_margin_user_stream(
+                &self.rest,
+                self.endpoints.margin_ws,
+                self.market_type,
+                sink,
+            )
+            .await;
+        } else {
+            stream::run_user_stream(self.endpoints.ws_api, credentials, self.market_type, sink)
+                .await;
+        }
     }
 }

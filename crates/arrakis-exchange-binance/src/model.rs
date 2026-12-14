@@ -18,6 +18,8 @@ pub(crate) struct SymbolInfo {
     pub status: String,
     pub base_asset: String,
     pub quote_asset: String,
+    #[serde(default)]
+    pub is_margin_trading_allowed: bool,
     pub filters: Vec<Filter>,
 }
 
@@ -40,6 +42,18 @@ pub(crate) enum Filter {
     Notional { min_notional: Amount },
     #[serde(rename = "MIN_NOTIONAL", rename_all = "camelCase")]
     MinNotional { min_notional: Amount },
+    #[serde(rename = "PERCENT_PRICE_BY_SIDE", rename_all = "camelCase")]
+    PercentPriceBySide {
+        bid_multiplier_up: Decimal,
+        bid_multiplier_down: Decimal,
+        ask_multiplier_up: Decimal,
+        ask_multiplier_down: Decimal,
+    },
+    #[serde(rename = "PERCENT_PRICE", rename_all = "camelCase")]
+    PercentPrice {
+        multiplier_up: Decimal,
+        multiplier_down: Decimal,
+    },
     #[serde(other)]
     Other,
 }
@@ -71,6 +85,29 @@ pub(crate) struct AccountBalance {
     pub asset: String,
     pub free: Decimal,
     pub locked: Decimal,
+}
+
+/// `GET /sapi/v1/margin/account` (cross margin).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarginAccount {
+    pub user_assets: Vec<MarginAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct MarginAsset {
+    pub asset: String,
+    pub free: Decimal,
+    pub locked: Decimal,
+    pub borrowed: Decimal,
+    pub interest: Decimal,
+}
+
+/// `POST /sapi/v2/margin/listen-key`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListenKey {
+    pub listen_key: String,
 }
 
 /// An order from `POST /api/v3/order` (RESULT response), `GET openOrders`

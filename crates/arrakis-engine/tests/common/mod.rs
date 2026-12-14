@@ -31,6 +31,7 @@ pub fn market() -> Market {
         max_quantity: Quantity::new(dec!(9000)),
         min_notional: Amount::new(dec!(5)),
         contract_value: Quantity::new(dec!(1)),
+        price_band: None,
     }
 }
 

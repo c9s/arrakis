@@ -38,7 +38,7 @@ quirks, strategy logic), not for structure.
 |---|---|---|
 | `arrakis-types` | done | domain types, `Event` / `Command` |
 | `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop` |
-| `arrakis-exchange-binance` | spot done | Binance spot → margin → USDT-M futures |
+| `arrakis-exchange-binance` | spot + cross margin done | Binance spot, cross margin (listen key V2 user stream); isolated margin and USDT-M futures next |
 | `arrakis-exchange-max` | planned | MAX |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime`; strategy registry pending |
@@ -71,4 +71,6 @@ By default they never place an order on production (reads, `validate_order` via 
 test endpoint, canceling an id that is never ours). Real orders need an explicit opt-in,
 or `BINANCE_TESTNET=true`: `ARRAKIS_LIVE_ORDERS=1` (post-only order, then cancel) and
 `ARRAKIS_LIVE_FILLS=1` (market buy ~1.2× min notional, then sell back). `ARRAKIS_LIVE_SYMBOL`
-picks the symbol. Never print credential values. See also `AGENTS.md`.
+picks the spot symbol, `ARRAKIS_LIVE_MARGIN_SYMBOL` the cross margin one (margin tests use
+`NO_SIDE_EFFECT`, never borrow). Fill tests sell back before asserting, so a failure never
+leaves a position. Never print credential values. See also `AGENTS.md`.

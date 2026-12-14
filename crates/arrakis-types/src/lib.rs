@@ -24,7 +24,7 @@ pub use event::{AccountEvent, ConnectionState, Event, MarketEvent, StreamKind};
 pub use id::{ClientOrderId, Currency, ExchangeId, SessionId, Symbol};
 pub use interval::{Interval, ParseIntervalError};
 pub use kline::KLine;
-pub use market::{Market, MarketRuleViolation, MarketType};
+pub use market::{Market, MarketRuleViolation, MarketType, PriceBand};
 pub use num::{Amount, Price, Quantity};
 pub use order::{
     MarginSideEffect, Order, OrderId, OrderKind, OrderStatus, Side, SubmitOrder, TimeInForce,

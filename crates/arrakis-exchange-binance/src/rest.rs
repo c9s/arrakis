@@ -58,6 +58,9 @@ impl RestClient {
         params.push(("timestamp", Timestamp::now().as_millis().to_string()));
         params.push(("recvWindow", RECV_WINDOW_MS.to_string()));
         let query = encode(&params);
+        // The API key travels in a header and the signature is appended
+        // below, so the query itself carries no secret.
+        tracing::debug!(%method, path, %query, "signed request");
         let signature = sign(creds.secret(), &query);
         let url = format!("{}{path}?{query}&signature={signature}", self.base_url);
         self.send(
@@ -82,6 +85,12 @@ impl RestClient {
         if !status.is_success() {
             return Err(map_error(status, &headers, &body));
         }
+        // Some endpoints (listen key keepalive) answer with an empty body.
+        let body = if body.trim().is_empty() {
+            "null".to_owned()
+        } else {
+            body
+        };
         serde_json::from_str(&body).map_err(|e| {
             ExchangeError::Other(format!("decode response: {e}: {}", truncate(&body, 300)))
         })
