@@ -1,0 +1,33 @@
+# arrakis example: one EMA crossover strategy on Binance spot.
+#
+#   arrakis check -c examples/emacross.toml --online   # validate, read-only
+#   arrakis run   -c examples/emacross.toml
+#
+# Credentials are never written here: each session reads
+# {PREFIX}_API_KEY and {PREFIX}_API_SECRET from the environment or from
+# .env.local / .env in the working directory.
+
+[runtime]
+shutdown_timeout_secs = 10
+
+[sessions.binance]
+exchange = "binance"
+market = "spot"              # spot | cross_margin
+credentials = "BINANCE"      # default: the exchange name in upper case
+
+# A second account view on the same keys, trading with the cross margin
+# wallet (never borrows: emacross sends NO_SIDE_EFFECT orders).
+# [sessions.binance-margin]
+# exchange = "binance"
+# market = "cross_margin"
+# credentials = "BINANCE"
+
+[[strategies]]
+id = "btc-emacross"
+strategy = "emacross"
+session = "binance"
+symbol = "BTCUSDC"
+interval = "15m"
+fast = 9
+slow = 21
+size = { quote = "10" }      # spend 10 USDC per entry; or { base = "0.0001" }

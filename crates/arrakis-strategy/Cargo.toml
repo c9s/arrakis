@@ -1,0 +1,25 @@
+[package]
+name = "arrakis-strategy"
+description = "Strategy registry and built-in strategies for arrakis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-engine.workspace = true
+arrakis-indicator.workspace = true
+arrakis-types.workspace = true
+inventory.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+arrakis-types.workspace = true
+rust_decimal_macros.workspace = true
+
+[lints]
+workspace = true

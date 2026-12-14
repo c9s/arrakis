@@ -63,6 +63,9 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨與全倉槓桿：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
+| [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |
+| [`arrakis-strategy`](crates/arrakis-strategy) | 編譯期策略註冊表與內建策略（`emacross`） |
+| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies` |
 
 ## 寫一個策略
 
@@ -120,12 +123,61 @@ impl Strategy for EmaCross {
 其他可用的 hook：`on_order_update`、`on_trade`、`on_order_rejected`、`on_book_ticker`、
 `on_market_trade`、`on_start`、`on_shutdown`。
 
+要讓設定檔能使用某個策略，替它定義一個 serde 設定型別並註冊。註冊在編譯期透過
+[`inventory`](https://crates.io/crates/inventory) 完成：沒有全域可變狀態，也不動態載入；
+寫在你自己 crate 裡的策略也用同樣方式註冊：
+
+```rust
+impl StrategyFactory for EmaCross {
+    const NAME: &'static str = "emacross";
+    const DESCRIPTION: &'static str = "EMA crossover";
+    type Config = EmaCrossConfig; // #[derive(Deserialize)]，未知欄位一律拒絕
+
+    fn from_config(id: String, config: EmaCrossConfig) -> Result<Self, BoxError> {
+        // 能解析但不合理的設定在這裡擋下，例如 fast >= slow
+    }
+}
+
+arrakis_strategy::register_strategy!(EmaCross);
+```
+
 ## 開始使用
 
 ```sh
 git clone https://github.com/c9s/arrakis && cd arrakis
 cargo test            # 離線：單元測試，加上一次對記憶體內假交易所的完整 runtime 執行
 ```
+
+### 執行策略
+
+用 TOML 描述 session 與策略。API 金鑰絕不寫進設定檔：session 只指定要讀取的環境變數前綴，
+`arrakis` 會自動載入工作目錄下的 `.env.local` 或 `.env`。
+
+```toml
+[sessions.binance]
+exchange = "binance"
+market = "spot"              # 或 "cross_margin"
+credentials = "BINANCE"      # BINANCE_API_KEY / BINANCE_API_SECRET
+
+[[strategies]]
+id = "btc-emacross"
+strategy = "emacross"
+session = "binance"
+symbol = "BTCUSDC"
+interval = "15m"
+fast = 9
+slow = 21
+size = { quote = "10" }      # 每次進場花 10 USDC，或 { base = "0.0001" }
+```
+
+```sh
+cargo run --release -- strategies                                   # 這個版本內建的策略
+cargo run --release -- check -c examples/emacross.toml --online     # 驗證設定；唯讀連線測試
+cargo run --release -- run   -c examples/emacross.toml              # 開始交易；Ctrl-C 會優雅關閉
+```
+
+欄位打錯、session 不存在或 `fast >= slow`，`arrakis` 都會在啟動時停下並指出問題所在。
+第一次 Ctrl-C（或 SIGTERM）會等送出中的訂單與撤單完成；再按一次則立即結束。
 
 ### 對真實交易所測試
 
@@ -153,14 +205,18 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 | `ARRAKIS_LIVE_SYMBOL` | 現貨測試使用的交易對（預設 `BTCUSDT`） |
 | `ARRAKIS_LIVE_MARGIN_SYMBOL` | 全倉槓桿測試使用的交易對（預設 `BTCUSDC`）；槓桿測試一律不借款 |
 
+`cargo test -p arrakis --test live -- --ignored` 是端到端測試：開啟 `ARRAKIS_LIVE_FILLS=1` 後，
+一個策略會經由 engine、runtime 與 Binance 實際交易；任何一步失敗時，關閉 hook 會把剩餘部位賣掉。
+
 ## 路線圖
 
 - [x] 核心型別、交易所抽象、Binance 現貨（REST 與 stream）
 - [x] Binance 全倉槓桿
 - [x] Engine、策略 API、訂單追蹤、部位、tokio runtime
 - [x] 增量指標
-- [ ] TOML 設定檔、策略註冊表、`arrakis` CLI
-- [ ] 第一批策略：emacross、supertrend
+- [x] TOML 設定檔、策略註冊表、`arrakis` CLI
+- [x] 第一個策略：emacross
+- [ ] 更多策略：supertrend、grid
 - [ ] Binance 逐倉槓桿與 U 本位合約、MAX 交易所
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態

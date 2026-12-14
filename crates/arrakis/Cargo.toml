@@ -1,0 +1,28 @@
+[package]
+name = "arrakis"
+description = "arrakis command line: run strategies from a TOML config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arrakis-config.workspace = true
+arrakis-engine.workspace = true
+arrakis-exchange.workspace = true
+arrakis-exchange-binance.workspace = true
+arrakis-strategy.workspace = true
+arrakis-types.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rust_decimal.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }

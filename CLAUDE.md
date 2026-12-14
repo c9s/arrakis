@@ -16,8 +16,9 @@ quirks, strategy logic), not for structure.
   swaps the I/O layer for a simulated exchange + historical clock; engine and strategy code
   stay the same.
 - **Strategies** implement `arrakis_engine::Strategy` (hooks get `&mut self` + `&mut Context`)
-  and will register at compile time (`inventory`); their config is a serde struct. No dynamic
-  plugins.
+  plus `arrakis_strategy::StrategyFactory`, and register at compile time with
+  `register_strategy!` (`inventory`); their config is a serde struct with `deny_unknown_fields`.
+  No dynamic plugins.
 - **Engine vs runtime.** `Engine` is synchronous and deterministic: `handle(Event)` then
   `take_commands()`. Test it directly with `ManualClock` (see `crates/arrakis-engine/tests/`).
   `Runtime` is the tokio wrapper: bootstrap, kline warmup, streams, command execution, shutdown.
@@ -41,10 +42,10 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-binance` | spot + cross margin done | Binance spot, cross margin (listen key V2 user stream); isolated margin and USDT-M futures next |
 | `arrakis-exchange-max` | planned | MAX |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
-| `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime`; strategy registry pending |
-| `arrakis-strategy` | planned | built-in strategies (first: emacross, then supertrend) |
-| `arrakis-config` | planned | TOML config |
-| `arrakis` (bin) | planned | CLI |
+| `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
+| `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |
+| `arrakis-config` | done | TOML config (`deny_unknown_fields`, validated on load; secrets only via env prefix) |
+| `arrakis` (bin) | done | clap CLI: `run`, `check [--online]`, `strategies`; current-thread tokio |
 
 Post-MVP: backtest, sqlx persistence of trades/orders, strategy state persistence.
 Out of scope for now: coin-M futures, notifications, metrics, gRPC/web UI.
@@ -65,6 +66,7 @@ gitignored symlink to `../bbgo/.env.local`).
 
 ```sh
 cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
+cargo test -p arrakis --test live -- --ignored   # end to end through Runtime; needs ARRAKIS_LIVE_FILLS=1
 ```
 
 By default they never place an order on production (reads, `validate_order` via Binance's

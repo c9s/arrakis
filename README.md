@@ -72,6 +72,9 @@ shape:
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot and cross margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
+| [`arrakis-config`](crates/arrakis-config) | The TOML config: sessions, strategy instances, runtime settings; validated on load |
+| [`arrakis-strategy`](crates/arrakis-strategy) | The compile-time strategy registry and the built-in strategies (`emacross`) |
+| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies` |
 
 ## Writing a strategy
 
@@ -132,12 +135,64 @@ resyncs the account when the user stream reconnects. Other hooks:
 `on_order_update`, `on_trade`, `on_order_rejected`, `on_book_ticker`,
 `on_market_trade`, `on_start` and `on_shutdown`.
 
+To make a strategy available to the config file, give it a serde config type
+and register it. Registration happens at compile time with
+[`inventory`](https://crates.io/crates/inventory): no global mutable state and
+no dynamic loading, and a strategy in your own crate registers the same way:
+
+```rust
+impl StrategyFactory for EmaCross {
+    const NAME: &'static str = "emacross";
+    const DESCRIPTION: &'static str = "EMA crossover";
+    type Config = EmaCrossConfig; // #[derive(Deserialize)], unknown keys rejected
+
+    fn from_config(id: String, config: EmaCrossConfig) -> Result<Self, BoxError> {
+        // reject settings that parse but make no sense, e.g. fast >= slow
+    }
+}
+
+arrakis_strategy::register_strategy!(EmaCross);
+```
+
 ## Getting started
 
 ```sh
 git clone https://github.com/c9s/arrakis && cd arrakis
 cargo test            # offline: unit tests and a full runtime run against an in-memory exchange
 ```
+
+### Running a strategy
+
+Describe sessions and strategies in TOML. API keys never go in the file: a
+session names the environment variable prefix to read them from, and
+`arrakis` loads `.env.local` or `.env` from the working directory.
+
+```toml
+[sessions.binance]
+exchange = "binance"
+market = "spot"              # or "cross_margin"
+credentials = "BINANCE"      # BINANCE_API_KEY / BINANCE_API_SECRET
+
+[[strategies]]
+id = "btc-emacross"
+strategy = "emacross"
+session = "binance"
+symbol = "BTCUSDC"
+interval = "15m"
+fast = 9
+slow = 21
+size = { quote = "10" }      # 10 USDC per entry, or { base = "0.0001" }
+```
+
+```sh
+cargo run --release -- strategies                                   # what this build can run
+cargo run --release -- check -c examples/emacross.toml --online     # validate; read-only connection test
+cargo run --release -- run   -c examples/emacross.toml              # trade; Ctrl-C shuts down gracefully
+```
+
+A typo in a key, a missing session or `fast >= slow` stops `arrakis` at
+startup with a message that says which. The first Ctrl-C (or SIGTERM) lets
+in-flight orders and cancels finish; a second one exits at once.
 
 ### Testing against a real exchange
 
@@ -167,14 +222,19 @@ Placing real orders takes an explicit opt-in:
 | `ARRAKIS_LIVE_SYMBOL` | Spot symbol for those tests (default `BTCUSDT`) |
 | `ARRAKIS_LIVE_MARGIN_SYMBOL` | Cross margin symbol (default `BTCUSDC`); margin tests never borrow |
 
+`cargo test -p arrakis --test live -- --ignored` goes end to end: a strategy
+trades through the engine, runtime and Binance with `ARRAKIS_LIVE_FILLS=1`,
+and its shutdown hook sells whatever it still holds if a step fails.
+
 ## Roadmap
 
 - [x] Core types, exchange abstraction, Binance spot (REST + streams)
 - [x] Binance cross margin
 - [x] Engine, strategy API, order tracking, positions, tokio runtime
 - [x] Incremental indicators
-- [ ] TOML config, strategy registry, `arrakis` CLI
-- [ ] First strategies: emacross, supertrend
+- [x] TOML config, strategy registry, `arrakis` CLI
+- [x] First strategy: emacross
+- [ ] More strategies: supertrend, grid
 - [ ] Binance isolated margin and USDT-M futures, MAX exchange
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
