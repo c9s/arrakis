@@ -9,6 +9,7 @@ use arrakis_config::{Config, SessionConfig};
 use arrakis_engine::{Runtime, Strategy};
 use arrakis_exchange::{Credentials, ExchangeApi};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
+use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_types::{ExchangeId, SessionId, Subscription, Symbol};
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
@@ -112,6 +113,14 @@ fn credentials(name: &str, session: &SessionConfig) -> anyhow::Result<Credential
     })
 }
 
+fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
+    if session.testnet {
+        bail!("session {name:?}: MAX has no testnet");
+    }
+    let config = MaxConfig::new(session.market_type(), Some(credentials(name, session)?));
+    Max::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn binance(name: &str, session: &SessionConfig) -> anyhow::Result<Binance> {
     Binance::new(BinanceConfig {
         market_type: session.market_type(),
@@ -140,6 +149,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
         let id = SessionId::new(name);
         match session.exchange {
             ExchangeId::Binance => runtime.add_session(id, binance(name, session)?),
+            ExchangeId::Max => runtime.add_session(id, max(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -214,6 +224,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
             .collect();
         match session.exchange {
             ExchangeId::Binance => probe(name, &binance(name, session)?, &symbols).await?,
+            ExchangeId::Max => probe(name, &max(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }

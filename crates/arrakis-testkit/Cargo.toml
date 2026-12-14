@@ -1,0 +1,22 @@
+[package]
+name = "arrakis-testkit"
+description = "Test helpers for arrakis exchange adapters: replay recorded HTTP exchanges"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync"] }
+
+[dev-dependencies]
+reqwest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

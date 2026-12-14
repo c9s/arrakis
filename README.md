@@ -70,6 +70,8 @@ shape:
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
 | [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot and cross margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
+| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket |
+| [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | The TOML config: sessions, strategy instances, runtime settings; validated on load |
@@ -235,7 +237,9 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] TOML config, strategy registry, `arrakis` CLI
 - [x] First strategy: emacross
 - [ ] More strategies: supertrend, grid
-- [ ] Binance isolated margin and USDT-M futures, MAX exchange
+- [x] MAX spot and margin
+- [ ] Binance isolated margin and USDT-M futures
+- [ ] OKX, Bybit, Bitget, KuCoin, Coinbase, Bitfinex, Backpack
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

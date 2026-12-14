@@ -38,9 +38,10 @@ quirks, strategy logic), not for structure.
 | crate | status | purpose |
 |---|---|---|
 | `arrakis-types` | done | domain types, `Event` / `Command` |
-| `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop` |
+| `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop`; shared `ws` (WsConnection), `http` (HttpClient), `auth` (HMAC) for adapters |
 | `arrakis-exchange-binance` | spot + cross margin done | Binance spot, cross margin (listen key V2 user stream); isolated margin and USDT-M futures next |
-| `arrakis-exchange-max` | planned | MAX |
+| `arrakis-exchange-max` | spot + M wallet done | MAX API v3; private endpoints verified by replay tests only (no MAX key yet) |
+| `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
 | `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |
@@ -49,6 +50,25 @@ quirks, strategy logic), not for structure.
 
 Post-MVP: backtest, sqlx persistence of trades/orders, strategy state persistence.
 Out of scope for now: coin-M futures, notifications, metrics, gRPC/web UI.
+
+## Adding an exchange
+
+One crate per exchange, `crates/arrakis-exchange-<name>`, laid out like `arrakis-exchange-max`:
+
+- `rest.rs`: signing and the exchange's error codes, on `arrakis_exchange::{HttpClient, auth}`.
+  Check `HttpResponse::transport_error()` first (429, 5xx), then parse the exchange's error body.
+- `model.rs`: wire structs only. `convert.rs`: pure functions wire <-> arrakis types, unit-tested.
+- `stream.rs`: `WsConnection` inside `reconnect_loop`; parsing in pure functions
+  (`parse_*_message(text) -> Parsed`) so it is tested without a socket.
+- `lib.rs`: `<Name>Config` (market type, credentials, overridable URLs) and `impl ExchangeApi`.
+  Refuse unsupported market types and order kinds with `ExchangeError::Unsupported`, never
+  approximate them.
+- `tests/replay.rs`: bbgo's recorded HTTP exchanges (`pkg/exchange/<name>/**/testdata`, copied
+  to `tests/testdata/` with a README naming the source) served by `arrakis-testkit`; assert both
+  the parsed result and what was sent (signature headers, body).
+- `tests/live.rs`: `#[ignore]`d; public endpoints and the market stream always, private ones only
+  with `<NAME>_API_KEY`. Never places orders unless an `ARRAKIS_LIVE_*` opt-in says so.
+- Register it in the `arrakis` binary (`run` and `check`) and in the README crate table.
 
 ## Commands
 
