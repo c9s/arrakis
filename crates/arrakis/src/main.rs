@@ -8,6 +8,7 @@ use anyhow::{Context as _, bail};
 use arrakis_config::{Config, SessionConfig};
 use arrakis_engine::{Runtime, Strategy};
 use arrakis_exchange::{Credentials, ExchangeApi};
+use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
@@ -161,6 +162,14 @@ fn bitget(name: &str, session: &SessionConfig) -> anyhow::Result<Bitget> {
     Bitget::new(config).with_context(|| format!("session {name:?}"))
 }
 
+fn backpack(name: &str, session: &SessionConfig) -> anyhow::Result<Backpack> {
+    if session.testnet {
+        bail!("session {name:?}: Backpack has no testnet");
+    }
+    let config = BackpackConfig::new(session.market_type(), Some(credentials(name, session)?));
+    Backpack::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
     if session.testnet {
         bail!("session {name:?}: MAX has no testnet");
@@ -213,6 +222,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
             ExchangeId::Kucoin => runtime.add_session(id, kucoin(name, session)?),
             ExchangeId::Okx => runtime.add_session(id, okx(name, session)?),
             ExchangeId::Bitget => runtime.add_session(id, bitget(name, session)?),
+            ExchangeId::Backpack => runtime.add_session(id, backpack(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -292,6 +302,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
             ExchangeId::Kucoin => probe(name, &kucoin(name, session)?, &symbols).await?,
             ExchangeId::Okx => probe(name, &okx(name, session)?, &symbols).await?,
             ExchangeId::Bitget => probe(name, &bitget(name, session)?, &symbols).await?,
+            ExchangeId::Backpack => probe(name, &backpack(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }

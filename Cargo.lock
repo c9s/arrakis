@@ -75,6 +75,7 @@ dependencies = [
  "arrakis-config",
  "arrakis-engine",
  "arrakis-exchange",
+ "arrakis-exchange-backpack",
  "arrakis-exchange-binance",
  "arrakis-exchange-bitget",
  "arrakis-exchange-bybit",

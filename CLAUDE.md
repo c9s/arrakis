@@ -45,6 +45,7 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-kucoin` | spot done | KuCoin classic spot API; fees on fills not yet fetched; private endpoints replay-tested only |
 | `arrakis-exchange-okx` | spot + cross margin done | OKX API v5; algo orders and USDT swaps next; private endpoints replay-tested only |
 | `arrakis-exchange-bitget` | spot done | Bitget API v2; market buys need a quote-quantity order kind; private endpoints replay-tested only |
+| `arrakis-exchange-backpack` | spot done | Backpack, ED25519 signing; numeric client ids mapped by hash; private endpoints replay-tested only |
 | `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
