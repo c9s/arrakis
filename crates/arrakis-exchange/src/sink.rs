@@ -30,6 +30,13 @@ impl EventSink {
         self.tx.is_closed()
     }
 
+    /// Completes once the receiving side is gone. Stream tasks should
+    /// `select!` on this while waiting for data, since a quiet stream may
+    /// never try to send and so never notice the engine left.
+    pub async fn closed(&self) {
+        self.tx.closed().await;
+    }
+
     pub async fn send(&self, event: Event) -> Result<(), SinkClosed> {
         self.tx.send(event).await.map_err(|_| SinkClosed)
     }

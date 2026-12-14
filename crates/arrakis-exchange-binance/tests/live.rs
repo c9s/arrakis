@@ -188,7 +188,7 @@ async fn market_stream_delivers_data() {
 
     // Dropping the receiver must stop the stream task.
     drop(rx);
-    timeout(Duration::from_secs(10), task)
+    timeout(Duration::from_secs(5), task)
         .await
         .expect("stream stops when sink closes")
         .unwrap();
@@ -228,7 +228,7 @@ async fn user_stream_subscribes() {
     })
     .await;
     drop(rx);
-    timeout(Duration::from_secs(70), task)
+    timeout(Duration::from_secs(5), task)
         .await
         .expect("stream stops when sink closes")
         .unwrap();
@@ -324,5 +324,8 @@ async fn testnet_order_roundtrip() {
     assert!(!leftover.contains(&id), "{leftover:?}");
 
     drop(rx);
-    let _ = timeout(Duration::from_secs(70), stream_task).await;
+    timeout(Duration::from_secs(5), stream_task)
+        .await
+        .expect("stream stops when sink closes")
+        .unwrap();
 }

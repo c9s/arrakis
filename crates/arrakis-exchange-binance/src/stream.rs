@@ -53,7 +53,11 @@ async fn market_connection(url: &str, sink: &EventSink) -> Result<(), StreamErro
     tracing::info!(session = %sink.session(), "binance market stream connected");
     sink.connection(ConnectionState::Connected).await?;
     loop {
-        let msg = match timeout(IDLE_TIMEOUT, ws.next()).await {
+        let next = tokio::select! {
+            () = sink.closed() => return Err(StreamError::SinkClosed),
+            next = timeout(IDLE_TIMEOUT, ws.next()) => next,
+        };
+        let msg = match next {
             Err(_) => return Err(conn_err(true, "idle timeout")),
             Ok(None) => return Err(conn_err(true, "stream ended")),
             Ok(Some(Err(e))) => return Err(conn_err(true, e)),
@@ -159,7 +163,11 @@ async fn user_connection(
         .map_err(|e| conn_err(false, e))?;
     let mut connected = false;
     loop {
-        let msg = match timeout(IDLE_TIMEOUT, ws.next()).await {
+        let next = tokio::select! {
+            () = sink.closed() => return Err(StreamError::SinkClosed),
+            next = timeout(IDLE_TIMEOUT, ws.next()) => next,
+        };
+        let msg = match next {
             Err(_) => return Err(conn_err(connected, "idle timeout")),
             Ok(None) => return Err(conn_err(connected, "stream ended")),
             Ok(Some(Err(e))) => return Err(conn_err(connected, e)),
