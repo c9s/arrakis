@@ -1,0 +1,21 @@
+[package]
+name = "arrakis-types"
+description = "Core domain types for arrakis: markets, orders, trades, klines, events and commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+smol_str.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rust_decimal_macros.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

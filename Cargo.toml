@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0"
+rust-version = "1.88"
+
+[workspace.dependencies]
+arrakis-types = { path = "crates/arrakis-types" }
+arrakis-exchange = { path = "crates/arrakis-exchange" }
+arrakis-exchange-binance = { path = "crates/arrakis-exchange-binance" }
+
+dotenvy = "0.15"
+form_urlencoded = "1.2"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hex = "0.4"
+hmac = "0.13"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query"] }
+sha2 = "0.11"
+tokio = { version = "1.54", features = ["rt", "macros", "time", "sync"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+rust_decimal = { version = "1", features = ["serde"] }
+rust_decimal_macros = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol_str = { version = "0.3", features = ["serde"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

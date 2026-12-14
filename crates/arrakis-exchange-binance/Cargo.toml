@@ -1,0 +1,32 @@
+[package]
+name = "arrakis-exchange-binance"
+description = "Binance adapter for arrakis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-exchange.workspace = true
+arrakis-types.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+dotenvy.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

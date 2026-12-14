@@ -1,0 +1,455 @@
+//! Conversions between Binance wire formats and arrakis types.
+
+use arrakis_types::{
+    Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine, Market,
+    MarketType, Order, OrderId, OrderKind, OrderStatus, Price, Quantity, Side, Symbol, TimeInForce,
+    Timestamp, Trade, TradeId,
+};
+
+use crate::model::{
+    AccountBalance, ExecutionReport, Filter, KLineRow, RestOrder, SymbolInfo, WsBalance, WsKLine,
+};
+use crate::rest::Params;
+
+type Result<T> = std::result::Result<T, ExchangeError>;
+
+fn decode_error(what: &str, value: &str) -> ExchangeError {
+    ExchangeError::Other(format!("unexpected {what} from Binance: {value:?}"))
+}
+
+/// `None` for symbols that are not currently trading.
+pub(crate) fn market(info: SymbolInfo, market_type: MarketType) -> Option<Market> {
+    if info.status != "TRADING" {
+        return None;
+    }
+    let mut m = Market {
+        exchange: ExchangeId::Binance,
+        market_type,
+        symbol: Symbol::new(&info.symbol),
+        local_symbol: info.symbol,
+        base_currency: Currency::new(&info.base_asset),
+        quote_currency: Currency::new(&info.quote_asset),
+        tick_size: Price::ZERO,
+        step_size: Quantity::ZERO,
+        min_price: Price::ZERO,
+        max_price: Price::ZERO,
+        min_quantity: Quantity::ZERO,
+        max_quantity: Quantity::ZERO,
+        min_notional: Amount::ZERO,
+        contract_value: Quantity::new(1.into()),
+    };
+    for filter in info.filters {
+        match filter {
+            Filter::Price {
+                min_price,
+                max_price,
+                tick_size,
+            } => {
+                (m.min_price, m.max_price, m.tick_size) = (min_price, max_price, tick_size);
+            }
+            Filter::LotSize {
+                min_qty,
+                max_qty,
+                step_size,
+            } => {
+                (m.min_quantity, m.max_quantity, m.step_size) = (min_qty, max_qty, step_size);
+            }
+            Filter::Notional { min_notional } | Filter::MinNotional { min_notional } => {
+                m.min_notional = min_notional;
+            }
+            Filter::Other => {}
+        }
+    }
+    Some(m)
+}
+
+pub(crate) fn kline(row: KLineRow, symbol: &Symbol, interval: Interval, now: Timestamp) -> KLine {
+    let KLineRow(start, open, high, low, close, volume, end, quote_volume, trade_count, ..) = row;
+    let end_time = Timestamp::from_millis(end);
+    KLine {
+        exchange: ExchangeId::Binance,
+        symbol: symbol.clone(),
+        interval,
+        start_time: Timestamp::from_millis(start),
+        end_time,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        quote_volume,
+        trade_count,
+        closed: end_time < now,
+    }
+}
+
+pub(crate) fn ws_kline(k: WsKLine) -> Result<KLine> {
+    let interval = k
+        .interval
+        .parse()
+        .map_err(|_| decode_error("kline interval", &k.interval))?;
+    Ok(KLine {
+        exchange: ExchangeId::Binance,
+        symbol: Symbol::new(&k.symbol),
+        interval,
+        start_time: Timestamp::from_millis(k.start_time),
+        end_time: Timestamp::from_millis(k.end_time),
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
+        quote_volume: k.quote_volume,
+        trade_count: k.trade_count,
+        closed: k.closed,
+    })
+}
+
+pub(crate) fn balance(b: AccountBalance) -> Balance {
+    let mut out = Balance::new(Currency::new(&b.asset), b.free);
+    out.locked = b.locked;
+    out
+}
+
+pub(crate) fn ws_balance(b: WsBalance) -> Balance {
+    let mut out = Balance::new(Currency::new(&b.asset), b.free);
+    out.locked = b.locked;
+    out
+}
+
+pub(crate) fn side_str(side: Side) -> &'static str {
+    match side {
+        Side::Buy => "BUY",
+        Side::Sell => "SELL",
+    }
+}
+
+fn side(s: &str) -> Result<Side> {
+    match s {
+        "BUY" => Ok(Side::Buy),
+        "SELL" => Ok(Side::Sell),
+        _ => Err(decode_error("side", s)),
+    }
+}
+
+fn tif_str(tif: TimeInForce) -> &'static str {
+    match tif {
+        TimeInForce::Gtc => "GTC",
+        TimeInForce::Ioc => "IOC",
+        TimeInForce::Fok => "FOK",
+    }
+}
+
+fn tif(s: Option<&str>) -> TimeInForce {
+    match s {
+        Some("IOC") => TimeInForce::Ioc,
+        Some("FOK") => TimeInForce::Fok,
+        _ => TimeInForce::Gtc,
+    }
+}
+
+/// Request parameters (`type`, `price`, `stopPrice`, `timeInForce`) for a
+/// spot order kind.
+pub(crate) fn order_kind_params(kind: &OrderKind) -> Params {
+    let mut p: Params = Vec::with_capacity(4);
+    match *kind {
+        OrderKind::Market => p.push(("type", "MARKET".into())),
+        OrderKind::Limit {
+            price,
+            post_only: true,
+            ..
+        } => {
+            p.push(("type", "LIMIT_MAKER".into()));
+            p.push(("price", price.to_string()));
+        }
+        OrderKind::Limit {
+            price,
+            time_in_force,
+            post_only: false,
+        } => {
+            p.push(("type", "LIMIT".into()));
+            p.push(("price", price.to_string()));
+            p.push(("timeInForce", tif_str(time_in_force).into()));
+        }
+        OrderKind::StopMarket { stop_price } => {
+            p.push(("type", "STOP_LOSS".into()));
+            p.push(("stopPrice", stop_price.to_string()));
+        }
+        OrderKind::StopLimit {
+            stop_price,
+            price,
+            time_in_force,
+        } => {
+            p.push(("type", "STOP_LOSS_LIMIT".into()));
+            p.push(("price", price.to_string()));
+            p.push(("stopPrice", stop_price.to_string()));
+            p.push(("timeInForce", tif_str(time_in_force).into()));
+        }
+        OrderKind::TakeProfitMarket { stop_price } => {
+            p.push(("type", "TAKE_PROFIT".into()));
+            p.push(("stopPrice", stop_price.to_string()));
+        }
+        OrderKind::TakeProfitLimit {
+            stop_price,
+            price,
+            time_in_force,
+        } => {
+            p.push(("type", "TAKE_PROFIT_LIMIT".into()));
+            p.push(("price", price.to_string()));
+            p.push(("stopPrice", stop_price.to_string()));
+            p.push(("timeInForce", tif_str(time_in_force).into()));
+        }
+    }
+    p
+}
+
+fn order_kind(
+    order_type: &str,
+    price: Price,
+    stop_price: Price,
+    time_in_force: Option<&str>,
+) -> Result<OrderKind> {
+    let time_in_force = tif(time_in_force);
+    Ok(match order_type {
+        "MARKET" => OrderKind::Market,
+        "LIMIT" => OrderKind::Limit {
+            price,
+            time_in_force,
+            post_only: false,
+        },
+        "LIMIT_MAKER" => OrderKind::Limit {
+            price,
+            time_in_force,
+            post_only: true,
+        },
+        "STOP_LOSS" => OrderKind::StopMarket { stop_price },
+        "STOP_LOSS_LIMIT" => OrderKind::StopLimit {
+            stop_price,
+            price,
+            time_in_force,
+        },
+        "TAKE_PROFIT" => OrderKind::TakeProfitMarket { stop_price },
+        "TAKE_PROFIT_LIMIT" => OrderKind::TakeProfitLimit {
+            stop_price,
+            price,
+            time_in_force,
+        },
+        other => return Err(decode_error("order type", other)),
+    })
+}
+
+fn order_status(s: &str) -> Result<OrderStatus> {
+    Ok(match s {
+        "NEW" | "PENDING_NEW" => OrderStatus::New,
+        "PARTIALLY_FILLED" => OrderStatus::PartiallyFilled,
+        "FILLED" => OrderStatus::Filled,
+        "CANCELED" | "PENDING_CANCEL" => OrderStatus::Canceled,
+        "REJECTED" => OrderStatus::Rejected,
+        "EXPIRED" | "EXPIRED_IN_MATCH" => OrderStatus::Expired,
+        other => return Err(decode_error("order status", other)),
+    })
+}
+
+fn client_order_id(id: &str) -> Option<ClientOrderId> {
+    (!id.is_empty()).then(|| ClientOrderId::new(id))
+}
+
+pub(crate) fn rest_order(o: RestOrder, market_type: MarketType) -> Result<Order> {
+    let created = o.time.or(o.transact_time).unwrap_or_default();
+    let updated = o.update_time.or(o.transact_time).unwrap_or(created);
+    Ok(Order {
+        exchange: ExchangeId::Binance,
+        market_type,
+        order_id: OrderId(o.order_id),
+        client_order_id: client_order_id(&o.client_order_id),
+        symbol: Symbol::new(&o.symbol),
+        side: side(&o.side)?,
+        kind: order_kind(
+            &o.order_type,
+            o.price,
+            o.stop_price.unwrap_or_default(),
+            o.time_in_force.as_deref(),
+        )?,
+        quantity: o.orig_qty,
+        executed_quantity: o.executed_qty,
+        status: order_status(&o.status)?,
+        reduce_only: false,
+        created_at: Timestamp::from_millis(created),
+        updated_at: Timestamp::from_millis(updated),
+    })
+}
+
+/// The order update in an execution report, plus the fill if it reports one.
+pub(crate) fn execution_report(
+    r: ExecutionReport,
+    market_type: MarketType,
+) -> Result<(Order, Option<Trade>)> {
+    let side = side(&r.side)?;
+    let symbol = Symbol::new(&r.symbol);
+    let client_id = if r.orig_client_order_id.is_empty() {
+        &r.client_order_id
+    } else {
+        &r.orig_client_order_id
+    };
+    let order = Order {
+        exchange: ExchangeId::Binance,
+        market_type,
+        order_id: OrderId(r.order_id),
+        client_order_id: client_order_id(client_id),
+        symbol: symbol.clone(),
+        side,
+        kind: order_kind(&r.order_type, r.price, r.stop_price, Some(&r.time_in_force))?,
+        quantity: r.quantity,
+        executed_quantity: r.cumulative_qty,
+        status: order_status(&r.status)?,
+        reduce_only: false,
+        created_at: Timestamp::from_millis(r.creation_time),
+        updated_at: Timestamp::from_millis(r.transaction_time),
+    };
+    let trade = match (r.execution_type.as_str(), u64::try_from(r.trade_id)) {
+        ("TRADE", Ok(trade_id)) => Some(Trade {
+            exchange: ExchangeId::Binance,
+            market_type,
+            trade_id: TradeId(trade_id),
+            order_id: OrderId(r.order_id),
+            symbol,
+            side,
+            price: r.last_price,
+            quantity: r.last_qty,
+            quote_quantity: r.last_quote_qty,
+            is_maker: r.is_maker,
+            fee: r.commission.unwrap_or_default(),
+            fee_currency: Currency::new(r.commission_asset.as_deref().unwrap_or_default()),
+            traded_at: Timestamp::from_millis(r.transaction_time),
+        }),
+        _ => None,
+    };
+    Ok((order, trade))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ExchangeInfo;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn exchange_info_to_market() {
+        let json = r#"{"symbols":[{
+            "symbol":"BTCUSDT","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT",
+            "filters":[
+              {"filterType":"PRICE_FILTER","minPrice":"0.01000000","maxPrice":"1000000.00000000","tickSize":"0.01000000"},
+              {"filterType":"LOT_SIZE","minQty":"0.00001000","maxQty":"9000.00000000","stepSize":"0.00001000"},
+              {"filterType":"ICEBERG_PARTS","limit":10},
+              {"filterType":"NOTIONAL","minNotional":"5.00000000","applyMinToMarket":true,"maxNotional":"9000000.00000000","applyMaxToMarket":false,"avgPriceMins":5}
+            ]},
+            {"symbol":"OLDUSDT","status":"BREAK","baseAsset":"OLD","quoteAsset":"USDT","filters":[]}]}"#;
+        let info: ExchangeInfo = serde_json::from_str(json).unwrap();
+        let markets: Vec<_> = info
+            .symbols
+            .into_iter()
+            .filter_map(|s| market(s, MarketType::Spot))
+            .collect();
+        assert_eq!(markets.len(), 1);
+        let m = &markets[0];
+        assert_eq!(m.tick_size, Price::new(dec!(0.01)));
+        assert_eq!(m.step_size, Quantity::new(dec!(0.00001)));
+        assert_eq!(m.min_notional, Amount::new(dec!(5)));
+        assert_eq!(m.base_currency.as_str(), "BTC");
+    }
+
+    #[test]
+    fn kline_row() {
+        let json = r#"[1700000000000,"36000.01","36100.00","35900.00","36050.50","12.5",1700000059999,"450000.1",321,"6.1","220000","0"]"#;
+        let row: KLineRow = serde_json::from_str(json).unwrap();
+        let k = kline(
+            row,
+            &Symbol::new("BTCUSDT"),
+            Interval::M1,
+            Timestamp::from_millis(1_700_000_060_000),
+        );
+        assert_eq!(k.close, Price::new(dec!(36050.50)));
+        assert_eq!(k.trade_count, 321);
+        assert!(k.closed);
+    }
+
+    #[test]
+    fn order_kind_roundtrip() {
+        let kinds = [
+            OrderKind::Market,
+            OrderKind::Limit {
+                price: Price::new(dec!(1)),
+                time_in_force: TimeInForce::Ioc,
+                post_only: false,
+            },
+            OrderKind::Limit {
+                price: Price::new(dec!(1)),
+                time_in_force: TimeInForce::Gtc,
+                post_only: true,
+            },
+            OrderKind::StopMarket {
+                stop_price: Price::new(dec!(2)),
+            },
+            OrderKind::StopLimit {
+                stop_price: Price::new(dec!(2)),
+                price: Price::new(dec!(1.9)),
+                time_in_force: TimeInForce::Gtc,
+            },
+            OrderKind::TakeProfitMarket {
+                stop_price: Price::new(dec!(3)),
+            },
+            OrderKind::TakeProfitLimit {
+                stop_price: Price::new(dec!(3)),
+                price: Price::new(dec!(3.1)),
+                time_in_force: TimeInForce::Fok,
+            },
+        ];
+        for kind in kinds {
+            let p = order_kind_params(&kind);
+            let get = |k: &str| p.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+            let price = get("price").map(|v| v.parse().unwrap()).unwrap_or_default();
+            let stop = get("stopPrice")
+                .map(|v| v.parse().unwrap())
+                .unwrap_or_default();
+            let back = order_kind(
+                &get("type").unwrap(),
+                price,
+                stop,
+                get("timeInForce").as_deref(),
+            )
+            .unwrap();
+            assert_eq!(back, kind);
+        }
+    }
+
+    #[test]
+    fn execution_report_with_fill() {
+        let json = r#"{"e":"executionReport","E":1700000000100,"s":"BTCUSDT","c":"arrakis-1","S":"BUY","o":"LIMIT","f":"GTC",
+            "q":"0.01000000","p":"36000.00000000","P":"0.00000000","F":"0.00000000","g":-1,"C":"","x":"TRADE","X":"PARTIALLY_FILLED",
+            "r":"NONE","i":4293153,"l":"0.00400000","z":"0.00400000","L":"36000.00000000","n":"0.00000400","N":"BTC",
+            "T":1700000000099,"t":987,"I":8641984,"w":false,"m":true,"M":true,"O":1700000000000,"Z":"144.00000000",
+            "Y":"144.00000000","Q":"0.00000000","W":1700000000000,"V":"EXPIRE_MAKER"}"#;
+        let r: ExecutionReport = serde_json::from_str(json).unwrap();
+        let (order, trade) = execution_report(r, MarketType::Spot).unwrap();
+        assert_eq!(order.status, OrderStatus::PartiallyFilled);
+        assert_eq!(order.client_order_id, Some(ClientOrderId::new("arrakis-1")));
+        assert_eq!(order.remaining_quantity(), Quantity::new(dec!(0.006)));
+        let trade = trade.unwrap();
+        assert_eq!(trade.trade_id, TradeId(987));
+        assert_eq!(trade.quote_quantity, Amount::new(dec!(144)));
+        assert_eq!(trade.fee, dec!(0.000004));
+        assert!(trade.is_maker);
+    }
+
+    #[test]
+    fn execution_report_cancel_uses_original_client_id() {
+        let json = r#"{"e":"executionReport","E":1,"s":"BTCUSDT","c":"cancel-xyz","S":"SELL","o":"LIMIT_MAKER","f":"GTC",
+            "q":"1","p":"2","P":"0","C":"arrakis-2","x":"CANCELED","X":"CANCELED","i":5,"l":"0","z":"0","L":"0",
+            "n":"0","N":null,"T":3,"t":-1,"m":false,"O":1,"Y":"0"}"#;
+        let r: ExecutionReport = serde_json::from_str(json).unwrap();
+        let (order, trade) = execution_report(r, MarketType::Spot).unwrap();
+        assert_eq!(order.client_order_id, Some(ClientOrderId::new("arrakis-2")));
+        assert_eq!(order.status, OrderStatus::Canceled);
+        assert!(trade.is_none());
+    }
+}

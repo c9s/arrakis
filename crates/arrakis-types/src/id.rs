@@ -1,0 +1,96 @@
+//! Small string identifiers. They are cheap to clone (inline up to 23 bytes)
+//! and distinct types so a symbol cannot be passed where a currency is
+//! expected.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use smol_str::SmolStr;
+
+macro_rules! string_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(SmolStr);
+
+        impl $name {
+            pub fn new(value: impl AsRef<str>) -> Self {
+                Self(SmolStr::new(value))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self::new(value)
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(SmolStr::from(value))
+            }
+        }
+    };
+}
+
+string_id!(
+    /// A normalized market symbol such as `BTCUSDT`. Exchange adapters map it
+    /// to and from their own local symbol.
+    Symbol
+);
+string_id!(
+    /// A currency or asset code such as `BTC` or `USDT`.
+    Currency
+);
+string_id!(
+    /// The name of a configured session (one exchange account in one market
+    /// type), as written in the config file.
+    SessionId
+);
+
+string_id!(
+    /// A client-assigned order id, used to match exchange order updates back to
+    /// the strategy that submitted the order.
+    ClientOrderId
+);
+
+/// Exchanges arrakis knows how to talk to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ExchangeId {
+    Binance,
+    Max,
+}
+
+impl ExchangeId {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Binance => "binance",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl fmt::Display for ExchangeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
