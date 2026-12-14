@@ -56,6 +56,8 @@ Out of scope for now: coin-M futures, notifications, metrics, gRPC/web UI.
 cargo fmt --all
 cargo clippy --all-targets
 cargo test                      # offline unit tests only
+RUSTDOCFLAGS=-D\ warnings cargo doc --workspace --no-deps
+cargo deny check                # advisories, licenses, sources (deny.toml)
 ```
 
 ## Integration tests

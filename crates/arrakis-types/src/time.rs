@@ -2,7 +2,6 @@ use std::fmt;
 use std::ops::{Add, Sub};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Milliseconds since the Unix epoch, UTC.
@@ -28,11 +27,13 @@ impl Timestamp {
 
     /// Wall-clock time. Only the live clock should call this.
     pub fn now() -> Self {
-        Self(Utc::now().timestamp_millis())
+        Self(jiff::Timestamp::now().as_millisecond())
     }
 
-    pub fn to_datetime(self) -> Option<DateTime<Utc>> {
-        DateTime::from_timestamp_millis(self.0)
+    /// As a [`jiff::Timestamp`], for calendar math and formatting. `None`
+    /// outside jiff's range (years -9999..=9999).
+    pub fn to_jiff(self) -> Option<jiff::Timestamp> {
+        jiff::Timestamp::from_millisecond(self.0).ok()
     }
 
     /// Time elapsed since `earlier`, or zero if `earlier` is later.
@@ -41,9 +42,9 @@ impl Timestamp {
     }
 }
 
-impl From<DateTime<Utc>> for Timestamp {
-    fn from(value: DateTime<Utc>) -> Self {
-        Self(value.timestamp_millis())
+impl From<jiff::Timestamp> for Timestamp {
+    fn from(value: jiff::Timestamp) -> Self {
+        Self(value.as_millisecond())
     }
 }
 
@@ -63,8 +64,8 @@ impl Sub<Duration> for Timestamp {
 
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_datetime() {
-            Some(dt) => write!(f, "{}", dt.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+        match self.to_jiff() {
+            Some(ts) => write!(f, "{ts:.3}"),
             None => write!(f, "{}ms", self.0),
         }
     }
@@ -81,5 +82,12 @@ mod tests {
         let later = t + Duration::from_secs(60);
         assert_eq!(later.saturating_since(t), Duration::from_secs(60));
         assert_eq!(t.saturating_since(later), Duration::ZERO);
+        // Always three fractional digits, so log lines line up.
+        assert_eq!(
+            Timestamp::from_millis(1_700_000_000_000).to_string(),
+            "2023-11-14T22:13:20.000Z"
+        );
+        let parsed: jiff::Timestamp = "2023-11-14T22:13:20.123Z".parse().unwrap();
+        assert_eq!(Timestamp::from(parsed), t);
     }
 }

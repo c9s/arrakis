@@ -10,6 +10,7 @@ to this repository. Architecture and design decisions are in
 cargo fmt --all
 cargo clippy --all-targets      # must be warning-free; CI runs it with -D warnings
 cargo test                      # offline; must pass
+cargo deny check                # RustSec advisories and licenses; CI runs it too
 ```
 
 CI also checks that the workspace builds on the MSRV (`rust-version` in
