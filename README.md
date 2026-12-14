@@ -69,7 +69,7 @@ shape:
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
 | [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot and cross margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
@@ -176,7 +176,7 @@ session names the environment variable prefix to read them from, and
 ```toml
 [sessions.binance]
 exchange = "binance"
-market = "spot"              # or "cross_margin"
+market = "spot"              # or "cross_margin", or "isolated_margin" with isolated_symbol = "BTCUSDC"
 credentials = "BINANCE"      # BINANCE_API_KEY / BINANCE_API_SECRET
 
 [[strategies]]
@@ -242,7 +242,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] First strategy: emacross
 - [ ] More strategies: supertrend, grid
 - [x] MAX spot and margin
-- [ ] Binance isolated margin and USDT-M futures
+- [x] Binance isolated margin
+- [ ] Binance USDT-M futures
 - [x] Bybit spot
 - [x] KuCoin spot
 - [x] OKX spot and cross margin, Bitget spot

@@ -1,10 +1,17 @@
 //! Binance adapter.
 //!
-//! Supported: spot, and cross margin. Both share REST signing, market
-//! streams and conversions; they differ in endpoints (`/api/v3/*` vs
-//! `/sapi/v1/margin/*`) and in the user data stream (spot subscribes over
-//! the WebSocket API; margin uses a margin listen key V2). Isolated margin
-//! and USDT-M futures fail with [`ExchangeError::Unsupported`] for now.
+//! Supported: spot, cross margin, and isolated margin on one pair per
+//! session. They share REST signing, market streams and conversions; they
+//! differ in endpoints (`/api/v3/*` vs `/sapi/v1/margin/*`, isolated adding
+//! `isIsolated=TRUE`) and in the user data stream (spot subscribes over
+//! the WebSocket API; margin uses a margin listen key V2). USDT-M futures
+//! fail with [`ExchangeError::Unsupported`] for now.
+//!
+//! The margin listen key V2 is account-wide: it carries cross and every
+//! isolated pair. An isolated session keeps only its own pair's execution
+//! reports, and since balance pushes do not say which account they belong
+//! to, it reloads its pair's balances over REST after each of its reports
+//! instead of trusting them.
 
 mod convert;
 mod model;
@@ -70,6 +77,20 @@ pub struct BinanceConfig {
     pub testnet: bool,
     /// Needed for account endpoints and the user data stream.
     pub credentials: Option<Credentials>,
+    /// The pair of an isolated margin session: required for
+    /// `Margin { isolated: true }`, refused for anything else.
+    pub isolated_symbol: Option<Symbol>,
+}
+
+impl BinanceConfig {
+    pub fn new(market_type: MarketType, credentials: Option<Credentials>) -> Self {
+        Self {
+            market_type,
+            testnet: false,
+            credentials,
+            isolated_symbol: None,
+        }
+    }
 }
 
 /// One Binance account in one market type.
@@ -78,6 +99,8 @@ pub struct Binance {
     market_type: MarketType,
     endpoints: Endpoints,
     rest: RestClient,
+    /// Set exactly for isolated margin sessions.
+    isolated: Option<Symbol>,
 }
 
 impl Binance {
@@ -85,16 +108,25 @@ impl Binance {
         let unsupported = |what: &str| Err(ExchangeError::Unsupported(what.to_owned()));
         match config.market_type {
             MarketType::Spot => {}
-            MarketType::Margin { isolated: false } if config.testnet => {
+            MarketType::Margin { .. } if config.testnet => {
                 return unsupported("binance testnet has no margin trading");
             }
             MarketType::Margin { isolated: false } => {}
-            MarketType::Margin { isolated: true } => {
-                return unsupported("binance isolated margin is not implemented yet");
+            MarketType::Margin { isolated: true } if config.isolated_symbol.is_none() => {
+                return Err(ExchangeError::Other(
+                    "binance isolated margin needs isolated_symbol".into(),
+                ));
             }
+            MarketType::Margin { isolated: true } => {}
             MarketType::UsdtFutures => {
                 return unsupported("binance USDT-M futures is not implemented yet");
             }
+        }
+        let isolated = config.market_type.is_isolated_margin();
+        if !isolated && config.isolated_symbol.is_some() {
+            return Err(ExchangeError::Other(
+                "isolated_symbol is only for isolated margin sessions".into(),
+            ));
         }
         let endpoints = if config.testnet {
             SPOT_TESTNET
@@ -106,7 +138,22 @@ impl Binance {
             market_type: config.market_type,
             endpoints,
             rest,
+            isolated: config.isolated_symbol,
         })
+    }
+
+    /// Margin endpoints take `isIsolated=TRUE` for isolated pairs; an
+    /// isolated session refuses any other symbol.
+    fn scope(&self, symbol: &Symbol, mut params: Params) -> Result<Params> {
+        if let Some(pair) = &self.isolated {
+            if pair != symbol {
+                return Err(ExchangeError::Unsupported(format!(
+                    "this isolated margin session trades {pair} only, not {symbol}"
+                )));
+            }
+            params.push(("isIsolated", "TRUE".to_owned()));
+        }
+        Ok(params)
     }
 
     fn paths(&self) -> &'static Paths {
@@ -123,7 +170,7 @@ impl Binance {
     /// has no margin test endpoint, but the symbol filters are the same.
     pub async fn validate_order(&self, order: &SubmitOrder) -> Result<()> {
         let mut params = order_params(order);
-        params.retain(|(k, _)| *k != "sideEffectType");
+        params.retain(|(k, _)| *k != "sideEffectType" && *k != "isIsolated");
         let _: serde::de::IgnoredAny = self
             .rest
             .signed(Method::POST, "/api/v3/order/test", params)
@@ -131,7 +178,7 @@ impl Binance {
         Ok(())
     }
 
-    fn submit_params(&self, order: &SubmitOrder) -> Params {
+    fn submit_params(&self, order: &SubmitOrder) -> Result<Params> {
         let mut params = order_params(order);
         if self.market_type.is_margin() {
             params.push((
@@ -139,8 +186,34 @@ impl Binance {
                 convert::side_effect_str(order.margin_side_effect).into(),
             ));
         }
-        params
+        self.scope(&order.symbol, params)
     }
+}
+
+/// The balances of one isolated pair: its base and quote assets.
+pub(crate) async fn isolated_balances(
+    rest: &RestClient,
+    pair: &Symbol,
+) -> Result<Vec<arrakis_types::Balance>> {
+    let account: model::IsolatedAccount = rest
+        .signed(
+            Method::GET,
+            "/sapi/v1/margin/isolated/account",
+            vec![("symbols", pair.to_string())],
+        )
+        .await?;
+    let pair_account = account
+        .assets
+        .into_iter()
+        .find(|a| a.symbol == pair.as_str())
+        .ok_or_else(|| ExchangeError::Rejected {
+            code: None,
+            message: format!("no isolated margin account for {pair}"),
+        })?;
+    Ok([pair_account.base_asset, pair_account.quote_asset]
+        .into_iter()
+        .map(convert::margin_balance)
+        .collect())
 }
 
 fn order_params(order: &SubmitOrder) -> Params {
@@ -172,6 +245,7 @@ impl ExchangeApi for Binance {
             .symbols
             .into_iter()
             .filter_map(|s| convert::market(s, self.market_type))
+            .filter(|m| self.isolated.as_ref().is_none_or(|pair| *pair == m.symbol))
             .collect())
     }
 
@@ -203,7 +277,9 @@ impl ExchangeApi for Binance {
     }
 
     async fn query_balances(&self) -> Result<BalanceMap> {
-        let balances: Vec<_> = if self.market_type.is_margin() {
+        let balances: Vec<_> = if let Some(pair) = &self.isolated {
+            isolated_balances(&self.rest, pair).await?
+        } else if self.market_type.is_margin() {
             let account: model::MarginAccount = self
                 .rest
                 .signed(Method::GET, self.paths().account, vec![])
@@ -229,7 +305,7 @@ impl ExchangeApi for Binance {
     }
 
     async fn query_open_orders(&self, symbol: &Symbol) -> Result<Vec<Order>> {
-        let params = vec![("symbol", symbol.to_string())];
+        let params = self.scope(symbol, vec![("symbol", symbol.to_string())])?;
         let orders: Vec<model::RestOrder> = self
             .rest
             .signed(Method::GET, self.paths().open_orders, params)
@@ -243,16 +319,19 @@ impl ExchangeApi for Binance {
     async fn submit_order(&self, order: &SubmitOrder) -> Result<Order> {
         let created: model::RestOrder = self
             .rest
-            .signed(Method::POST, self.paths().order, self.submit_params(order))
+            .signed(Method::POST, self.paths().order, self.submit_params(order)?)
             .await?;
         convert::rest_order(created, self.market_type)
     }
 
     async fn cancel_order(&self, symbol: &Symbol, order_id: &OrderId) -> Result<()> {
-        let params = vec![
-            ("symbol", symbol.to_string()),
-            ("orderId", order_id.to_string()),
-        ];
+        let params = self.scope(
+            symbol,
+            vec![
+                ("symbol", symbol.to_string()),
+                ("orderId", order_id.to_string()),
+            ],
+        )?;
         let _: serde::de::IgnoredAny = self
             .rest
             .signed(Method::DELETE, self.paths().order, params)
@@ -261,7 +340,7 @@ impl ExchangeApi for Binance {
     }
 
     async fn cancel_all_orders(&self, symbol: &Symbol) -> Result<Vec<OrderId>> {
-        let params = vec![("symbol", symbol.to_string())];
+        let params = self.scope(symbol, vec![("symbol", symbol.to_string())])?;
         let canceled: Vec<serde_json::Value> = match self
             .rest
             .signed(Method::DELETE, self.paths().open_orders, params)
@@ -301,6 +380,7 @@ impl ExchangeApi for Binance {
                 &self.rest,
                 self.endpoints.margin_ws,
                 self.market_type,
+                self.isolated.as_ref(),
                 sink,
             )
             .await;

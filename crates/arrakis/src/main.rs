@@ -184,6 +184,7 @@ fn binance(name: &str, session: &SessionConfig) -> anyhow::Result<Binance> {
         market_type: session.market_type(),
         testnet: session.testnet,
         credentials: Some(credentials(name, session)?),
+        isolated_symbol: session.isolated_symbol.clone(),
     })
     .with_context(|| format!("session {name:?}"))
 }

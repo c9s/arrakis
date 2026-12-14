@@ -200,6 +200,7 @@ async fn strategy_roundtrip_through_runtime() {
         market_type: MarketType::Spot,
         testnet,
         credentials: Some(credentials),
+        isolated_symbol: None,
     })
     .unwrap();
     let symbol = Symbol::new(

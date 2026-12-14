@@ -56,12 +56,24 @@ fn exchange(credentials: Option<Credentials>) -> Binance {
 }
 
 fn exchange_for(market_type: MarketType, credentials: Option<Credentials>) -> Binance {
+    let isolated_symbol = market_type.is_isolated_margin().then(isolated_symbol);
     Binance::new(BinanceConfig {
         market_type,
         testnet: testnet(),
         credentials,
+        isolated_symbol,
     })
     .unwrap()
+}
+
+/// `ARRAKIS_LIVE_ISOLATED_SYMBOL`, default BTCUSDT: an isolated margin
+/// pair the account has enabled.
+fn isolated_symbol() -> Symbol {
+    Symbol::new(
+        std::env::var("ARRAKIS_LIVE_ISOLATED_SYMBOL")
+            .as_deref()
+            .unwrap_or("BTCUSDT"),
+    )
 }
 
 const CROSS_MARGIN: MarketType = MarketType::Margin { isolated: false };
@@ -292,6 +304,62 @@ async fn margin_balances_markets_and_open_orders() {
 #[ignore = "network, credentials"]
 async fn margin_user_stream_subscribes() {
     let Some(ex) = private_exchange_for(CROSS_MARGIN) else {
+        return;
+    };
+    let (rx, task) = start_user_stream(&ex).await;
+    drop(rx);
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops when sink closes")
+        .unwrap();
+}
+
+const ISOLATED_MARGIN: MarketType = MarketType::Margin { isolated: true };
+
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn isolated_margin_balances_markets_and_open_orders() {
+    let Some(ex) = private_exchange_for(ISOLATED_MARGIN) else {
+        return;
+    };
+    let pair = isolated_symbol();
+    let balances = ex.query_balances().await.unwrap();
+    for b in balances.values() {
+        println!(
+            "isolated {pair} {}: available {} locked {} borrowed {} interest {}",
+            b.currency, b.available, b.locked, b.borrowed, b.interest
+        );
+    }
+    // Only the pair's two assets can appear.
+    let markets = ex.query_markets().await.unwrap();
+    assert_eq!(markets.len(), 1, "an isolated session sees its pair only");
+    let m = &markets[0];
+    assert_eq!((&m.symbol, m.market_type), (&pair, ISOLATED_MARGIN));
+    assert!(
+        balances
+            .keys()
+            .all(|c| *c == m.base_currency || *c == m.quote_currency)
+    );
+    let orders = ex.query_open_orders(&pair).await.unwrap();
+    assert!(orders.iter().all(|o| o.market_type == ISOLATED_MARGIN));
+    println!("{} open isolated {pair} orders", orders.len());
+
+    // Other pairs are refused before anything is sent.
+    let other = Symbol::new(if pair.as_str() == "ETHUSDT" {
+        "BNBUSDT"
+    } else {
+        "ETHUSDT"
+    });
+    assert!(matches!(
+        ex.query_open_orders(&other).await,
+        Err(ExchangeError::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
+#[ignore = "network, credentials"]
+async fn isolated_margin_user_stream_subscribes() {
+    let Some(ex) = private_exchange_for(ISOLATED_MARGIN) else {
         return;
     };
     let (rx, task) = start_user_stream(&ex).await;

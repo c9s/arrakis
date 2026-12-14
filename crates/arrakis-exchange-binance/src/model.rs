@@ -103,6 +103,20 @@ pub(crate) struct MarginAsset {
     pub interest: Decimal,
 }
 
+/// `GET /sapi/v1/margin/isolated/account`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct IsolatedAccount {
+    pub assets: Vec<IsolatedPair>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IsolatedPair {
+    pub symbol: String,
+    pub base_asset: MarginAsset,
+    pub quote_asset: MarginAsset,
+}
+
 /// `POST /sapi/v2/margin/listen-key`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

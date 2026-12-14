@@ -27,6 +27,10 @@ impl MarketType {
         matches!(self, Self::Margin { .. })
     }
 
+    pub const fn is_isolated_margin(self) -> bool {
+        matches!(self, Self::Margin { isolated: true })
+    }
+
     pub const fn is_futures(self) -> bool {
         matches!(self, Self::UsdtFutures)
     }

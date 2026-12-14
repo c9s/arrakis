@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use arrakis_types::{ExchangeId, MarketType, SessionId};
+use arrakis_types::{ExchangeId, MarketType, SessionId, Symbol};
 use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -106,6 +106,11 @@ pub struct SessionConfig {
     pub credentials: Option<String>,
     #[serde(default)]
     pub testnet: bool,
+    /// The pair of an `isolated_margin` session, e.g. `"BTCUSDT"`: an
+    /// isolated margin account holds one pair. Required for that market,
+    /// refused for the others.
+    #[serde(default)]
+    pub isolated_symbol: Option<Symbol>,
 }
 
 impl SessionConfig {
@@ -180,6 +185,19 @@ impl Config {
             if session.testnet && session.market != Market::Spot {
                 return invalid(format!("session {name:?}: testnet supports spot only"));
             }
+            match (session.market, &session.isolated_symbol) {
+                (Market::IsolatedMargin, None) => {
+                    return invalid(format!(
+                        "session {name:?}: isolated_margin needs isolated_symbol (the pair)"
+                    ));
+                }
+                (Market::IsolatedMargin, Some(_)) | (_, None) => {}
+                (_, Some(_)) => {
+                    return invalid(format!(
+                        "session {name:?}: isolated_symbol is only for isolated_margin"
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -251,5 +269,28 @@ mod tests {
 
         let bad_market = EXAMPLE.replace("\"cross_margin\"", "\"margin\"");
         assert!(Config::from_toml(&bad_market).is_err());
+    }
+
+    #[test]
+    fn isolated_margin_names_its_pair() {
+        let isolated = EXAMPLE.replace("\"cross_margin\"", "\"isolated_margin\"");
+        let err = Config::from_toml(&isolated).unwrap_err().to_string();
+        assert!(err.contains("needs isolated_symbol"), "{err}");
+
+        let with_pair = isolated.replace(
+            "credentials = \"BINANCE_MARGIN\"",
+            "credentials = \"BINANCE_MARGIN\"\nisolated_symbol = \"BTCUSDT\"",
+        );
+        let config = Config::from_toml(&with_pair).unwrap();
+        let session = &config.sessions["margin"];
+        assert_eq!(session.market_type(), MarketType::Margin { isolated: true });
+        assert_eq!(session.isolated_symbol, Some(Symbol::new("BTCUSDT")));
+
+        let stray = EXAMPLE.replace(
+            "credentials = \"BINANCE_MARGIN\"",
+            "credentials = \"BINANCE_MARGIN\"\nisolated_symbol = \"BTCUSDT\"",
+        );
+        let err = Config::from_toml(&stray).unwrap_err().to_string();
+        assert!(err.contains("only for isolated_margin"), "{err}");
     }
 }

@@ -223,18 +223,53 @@ pub(crate) async fn run_margin_user_stream(
     rest: &RestClient,
     ws_base: &str,
     market_type: MarketType,
+    isolated: Option<&Symbol>,
     sink: EventSink,
 ) {
     reconnect_loop("binance-margin-user", &sink, || {
-        margin_user_connection(rest, ws_base, market_type, &sink)
+        margin_user_connection(rest, ws_base, market_type, isolated, &sink)
     })
     .await;
+}
+
+/// What an isolated session does with an event of the account-wide stream.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum IsolatedAction {
+    /// Another account's order, or a balance push of unknown account.
+    Skip,
+    Forward,
+    /// Our pair's execution report: forward it, then reload the balances.
+    ForwardAndRefresh,
+}
+
+pub(crate) fn isolated_action(json: &str, pair: &Symbol) -> IsolatedAction {
+    #[derive(serde::Deserialize)]
+    struct Peek<'a> {
+        #[serde(rename = "e")]
+        event_type: &'a str,
+        #[serde(rename = "s", default)]
+        symbol: Option<&'a str>,
+    }
+    match serde_json::from_str::<Peek<'_>>(json) {
+        Ok(Peek {
+            event_type: "executionReport",
+            symbol,
+        }) if symbol == Some(pair.as_str()) => IsolatedAction::ForwardAndRefresh,
+        Ok(Peek {
+            event_type: "executionReport" | "outboundAccountPosition" | "balanceUpdate",
+            ..
+        }) => IsolatedAction::Skip,
+        // Stream control (termination, expiry) and anything unparsable is
+        // handled as usual.
+        _ => IsolatedAction::Forward,
+    }
 }
 
 async fn margin_user_connection(
     rest: &RestClient,
     ws_base: &str,
     market_type: MarketType,
+    isolated: Option<&Symbol>,
     sink: &EventSink,
 ) -> Result<(), StreamError> {
     let key: ListenKey = rest
@@ -267,7 +302,21 @@ async fn margin_user_connection(
             .ok()
             .and_then(|m| m.event)
             .map_or(text.as_str(), |e| e.get());
-        handle_user_event(event, market_type, sink).await?;
+        let Some(pair) = isolated else {
+            handle_user_event(event, market_type, sink).await?;
+            continue;
+        };
+        match isolated_action(event, pair) {
+            IsolatedAction::Skip => {}
+            IsolatedAction::Forward => handle_user_event(event, market_type, sink).await?,
+            IsolatedAction::ForwardAndRefresh => {
+                handle_user_event(event, market_type, sink).await?;
+                match crate::isolated_balances(rest, pair).await {
+                    Ok(balances) => sink.account(AccountEvent::Balances(balances)).await?,
+                    Err(e) => tracing::warn!(error = %e, %pair, "reload isolated balances"),
+                }
+            }
+        }
     }
 }
 
@@ -290,6 +339,30 @@ mod tests {
         assert_eq!(
             stream_name(&Subscription::BookTicker { symbol: s }),
             "btcusdt@bookTicker"
+        );
+    }
+
+    #[test]
+    fn isolated_sessions_keep_their_own_pair() {
+        let pair = Symbol::new("BTCUSDT");
+        let report = |s: &str| format!(r#"{{"e":"executionReport","E":1,"s":"{s}","c":"x"}}"#);
+        assert_eq!(
+            isolated_action(&report("BTCUSDT"), &pair),
+            IsolatedAction::ForwardAndRefresh
+        );
+        assert_eq!(
+            isolated_action(&report("ETHUSDT"), &pair),
+            IsolatedAction::Skip
+        );
+        for skipped in [
+            r#"{"e":"outboundAccountPosition","E":1,"B":[]}"#,
+            r#"{"e":"balanceUpdate","E":1,"a":"USDT","d":"1"}"#,
+        ] {
+            assert_eq!(isolated_action(skipped, &pair), IsolatedAction::Skip);
+        }
+        assert_eq!(
+            isolated_action(r#"{"e":"listenKeyExpired","E":1}"#, &pair),
+            IsolatedAction::Forward
         );
     }
 

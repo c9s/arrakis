@@ -39,7 +39,7 @@ quirks, strategy logic), not for structure.
 |---|---|---|
 | `arrakis-types` | done | domain types, `Event` / `Command` |
 | `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop`; shared `ws` (WsConnection), `http` (HttpClient), `auth` (HMAC) for adapters |
-| `arrakis-exchange-binance` | spot + cross margin done | Binance spot, cross margin (listen key V2 user stream); isolated margin and USDT-M futures next |
+| `arrakis-exchange-binance` | spot + cross/isolated margin done | Binance spot, cross and isolated margin (account-wide listen key V2; isolated sessions filter by pair); USDT-M futures next |
 | `arrakis-exchange-max` | spot + M wallet done | MAX API v3; private endpoints verified by replay tests only (no MAX key yet) |
 | `arrakis-exchange-bybit` | spot done | Bybit API v5 unified account; linear perpetuals next; private endpoints replay-tested only |
 | `arrakis-exchange-kucoin` | spot done | KuCoin classic spot API; fees on fills not yet fetched; private endpoints replay-tested only |
