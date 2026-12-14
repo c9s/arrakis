@@ -11,9 +11,12 @@
 //! The trait uses `impl Future` returns rather than `dyn`: each session's I/O
 //! task is generic over its concrete exchange type, so no boxing is needed.
 
+pub mod auth;
 mod backoff;
 mod credentials;
+pub mod http;
 mod sink;
+pub mod ws;
 
 use std::future::Future;
 
@@ -24,7 +27,9 @@ use arrakis_types::{
 };
 pub use backoff::Backoff;
 pub use credentials::Credentials;
+pub use http::{HttpClient, HttpResponse};
 pub use sink::{EventSink, SinkClosed, StreamError, reconnect_loop};
+pub use ws::{Heartbeat, WsConnection, WsOptions};
 
 pub type Result<T, E = ExchangeError> = std::result::Result<T, E>;
 

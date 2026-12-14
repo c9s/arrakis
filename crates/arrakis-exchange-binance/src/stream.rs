@@ -1,17 +1,15 @@
 //! Market data (combined stream) and user data (WebSocket API) streams.
 
-use std::fmt::Display;
 use std::time::Duration;
 
-use arrakis_exchange::{Credentials, EventSink, StreamError, reconnect_loop};
-use arrakis_types::{
-    AccountEvent, BookTicker, ConnectionState, MarketEvent, MarketType, PriceLevel, PublicTrade,
-    Side, Subscription, Symbol, Timestamp, TradeId,
+use arrakis_exchange::ws::connection_error;
+use arrakis_exchange::{
+    Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
-use futures_util::{SinkExt, StreamExt};
-use tokio::time::timeout;
-use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::Message;
+use arrakis_types::{
+    AccountEvent, BookTicker, MarketEvent, MarketType, PriceLevel, PublicTrade, Side, Subscription,
+    Symbol, Timestamp, TradeId,
+};
 
 use crate::convert;
 use crate::model::ListenKey;
@@ -30,13 +28,6 @@ const MARGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// A margin listen key lives an hour; each keepalive extends it by an hour.
 const LISTEN_KEY_KEEPALIVE: Duration = Duration::from_secs(30 * 60);
 const LISTEN_KEY_PATH: &str = "/sapi/v2/margin/listen-key";
-
-fn conn_err(connected: bool, message: impl Display) -> StreamError {
-    StreamError::Connection {
-        connected,
-        message: message.to_string(),
-    }
-}
 
 pub(crate) fn stream_name(sub: &Subscription) -> String {
     let symbol = sub.symbol().as_str().to_ascii_lowercase();
@@ -57,35 +48,22 @@ pub(crate) async fn run_market_stream(ws_base: &str, subs: Vec<Subscription>, si
 }
 
 async fn market_connection(url: &str, sink: &EventSink) -> Result<(), StreamError> {
-    let (mut ws, _) = connect_async(url).await.map_err(|e| conn_err(false, e))?;
+    let mut ws = WsConnection::connect(url, ws_options(IDLE_TIMEOUT)).await?;
     tracing::info!(session = %sink.session(), "binance market stream connected");
-    sink.connection(ConnectionState::Connected).await?;
+    ws.mark_connected(sink).await?;
     loop {
-        let next = tokio::select! {
-            () = sink.closed() => return Err(StreamError::SinkClosed),
-            next = timeout(IDLE_TIMEOUT, ws.next()) => next,
-        };
-        let msg = match next {
-            Err(_) => return Err(conn_err(true, "idle timeout")),
-            Ok(None) => return Err(conn_err(true, "stream ended")),
-            Ok(Some(Err(e))) => return Err(conn_err(true, e)),
-            Ok(Some(Ok(msg))) => msg,
-        };
-        match msg {
-            Message::Text(text) => match parse_market_message(text.as_str()) {
-                Ok(Some(event)) => sink.market(event).await?,
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, message = %text.as_str(), "bad market message")
-                }
-            },
-            Message::Close(frame) => {
-                return Err(conn_err(true, format!("closed by server: {frame:?}")));
-            }
-            // Pings are answered by tungstenite while we keep reading.
-            _ => {}
+        let text = ws.recv(sink).await?;
+        match parse_market_message(&text) {
+            Ok(Some(event)) => sink.market(event).await?,
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, message = %text, "bad market message"),
         }
     }
+}
+
+/// Binance pings us; tungstenite answers.
+fn ws_options(idle_timeout: Duration) -> WsOptions {
+    WsOptions::new(idle_timeout, Heartbeat::Passive)
 }
 
 pub(crate) fn parse_market_message(text: &str) -> Result<Option<MarketEvent>, String> {
@@ -165,52 +143,29 @@ async fn user_connection(
     market_type: MarketType,
     sink: &EventSink,
 ) -> Result<(), StreamError> {
-    let (mut ws, _) = connect_async(url).await.map_err(|e| conn_err(false, e))?;
-    ws.send(Message::Text(subscribe_request(credentials).into()))
-        .await
-        .map_err(|e| conn_err(false, e))?;
-    let mut connected = false;
+    let mut ws = WsConnection::connect(url, ws_options(IDLE_TIMEOUT)).await?;
+    ws.send_text(subscribe_request(credentials)).await?;
     loop {
-        let next = tokio::select! {
-            () = sink.closed() => return Err(StreamError::SinkClosed),
-            next = timeout(IDLE_TIMEOUT, ws.next()) => next,
-        };
-        let msg = match next {
-            Err(_) => return Err(conn_err(connected, "idle timeout")),
-            Ok(None) => return Err(conn_err(connected, "stream ended")),
-            Ok(Some(Err(e))) => return Err(conn_err(connected, e)),
-            Ok(Some(Ok(msg))) => msg,
-        };
-        let text = match msg {
-            Message::Text(text) => text,
-            Message::Close(frame) => {
-                return Err(conn_err(connected, format!("closed by server: {frame:?}")));
-            }
-            _ => continue,
-        };
-        let parsed: WsApiMessage<'_> = match serde_json::from_str(text.as_str()) {
+        let text = ws.recv(sink).await?;
+        let parsed: WsApiMessage<'_> = match serde_json::from_str(&text) {
             Ok(m) => m,
             Err(e) => {
-                tracing::warn!(error = %e, message = %text.as_str(), "bad user stream message");
+                tracing::warn!(error = %e, message = %text, "bad user stream message");
                 continue;
             }
         };
         if let Some(status) = parsed.status {
             if status != 200 {
-                let detail = serde_json::from_str::<WsApiResponse>(text.as_str())
+                let detail = serde_json::from_str::<WsApiResponse>(&text)
                     .ok()
                     .and_then(|r| r.error)
                     .map(|e| format!("code {}: {}", e.code, e.msg))
-                    .unwrap_or_else(|| text.as_str().to_owned());
-                return Err(conn_err(
-                    connected,
-                    format!("subscribe failed ({status}): {detail}"),
-                ));
+                    .unwrap_or_else(|| text.clone());
+                return Err(ws.error(format!("subscribe failed ({status}): {detail}")));
             }
-            if !connected {
-                connected = true;
+            if !ws.is_connected() {
                 tracing::info!(session = %sink.session(), "binance user data stream subscribed");
-                sink.connection(ConnectionState::Connected).await?;
+                ws.mark_connected(sink).await?;
             }
         }
         if let Some(event) = parsed.event {
@@ -250,8 +205,10 @@ async fn handle_user_event(
             }
             Err(e) => tracing::error!(error = %e, message = json, "bad account position"),
         },
-        "eventStreamTerminated" => return Err(conn_err(true, "user data stream terminated")),
-        "listenKeyExpired" => return Err(conn_err(true, "listen key expired")),
+        "eventStreamTerminated" => {
+            return Err(connection_error(true, "user data stream terminated"));
+        }
+        "listenKeyExpired" => return Err(connection_error(true, "listen key expired")),
         // balanceUpdate (deposits/withdrawals) is followed by an
         // outboundAccountPosition with the resulting balances.
         _ => tracing::debug!(event_type, "ignored user event"),
@@ -283,50 +240,34 @@ async fn margin_user_connection(
     let key: ListenKey = rest
         .signed(reqwest::Method::POST, LISTEN_KEY_PATH, vec![])
         .await
-        .map_err(|e| conn_err(false, format!("create margin listen key: {e}")))?;
-    let (mut ws, _) = connect_async(format!("{ws_base}/{}", key.listen_key))
-        .await
-        .map_err(|e| conn_err(false, e))?;
+        .map_err(|e| connection_error(false, format!("create margin listen key: {e}")))?;
+    let url = format!("{ws_base}/{}", key.listen_key);
+    let mut ws = WsConnection::connect(&url, ws_options(MARGIN_IDLE_TIMEOUT)).await?;
     tracing::info!(session = %sink.session(), "binance margin user data stream connected");
-    sink.connection(ConnectionState::Connected).await?;
+    ws.mark_connected(sink).await?;
 
     let mut keepalive = tokio::time::interval_at(
         tokio::time::Instant::now() + LISTEN_KEY_KEEPALIVE,
         LISTEN_KEY_KEEPALIVE,
     );
     loop {
-        let next = tokio::select! {
-            () = sink.closed() => return Err(StreamError::SinkClosed),
+        let text = tokio::select! {
             _ = keepalive.tick() => {
                 let renewed: Result<serde::de::IgnoredAny, _> =
                     rest.signed(reqwest::Method::PUT, LISTEN_KEY_PATH, vec![]).await;
                 if let Err(e) = renewed {
-                    return Err(conn_err(true, format!("margin listen key keepalive: {e}")));
+                    return Err(ws.error(format!("margin listen key keepalive: {e}")));
                 }
                 continue;
             }
-            next = timeout(MARGIN_IDLE_TIMEOUT, ws.next()) => next,
+            text = ws.recv(sink) => text?,
         };
-        let msg = match next {
-            Err(_) => return Err(conn_err(true, "idle timeout")),
-            Ok(None) => return Err(conn_err(true, "stream ended")),
-            Ok(Some(Err(e))) => return Err(conn_err(true, e)),
-            Ok(Some(Ok(msg))) => msg,
-        };
-        match msg {
-            // Events arrive bare; accept the WebSocket API wrapper too.
-            Message::Text(text) => {
-                let event = serde_json::from_str::<WsApiMessage<'_>>(text.as_str())
-                    .ok()
-                    .and_then(|m| m.event)
-                    .map_or(text.as_str(), |e| e.get());
-                handle_user_event(event, market_type, sink).await?;
-            }
-            Message::Close(frame) => {
-                return Err(conn_err(true, format!("closed by server: {frame:?}")));
-            }
-            _ => {}
-        }
+        // Events arrive bare; accept the WebSocket API wrapper too.
+        let event = serde_json::from_str::<WsApiMessage<'_>>(&text)
+            .ok()
+            .and_then(|m| m.event)
+            .map_or(text.as_str(), |e| e.get());
+        handle_user_event(event, market_type, sink).await?;
     }
 }
 

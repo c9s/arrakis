@@ -114,7 +114,17 @@ name = "arrakis-exchange"
 version = "0.1.0"
 dependencies = [
  "arrakis-types",
+ "base64",
+ "form_urlencoded",
+ "futures-util",
+ "hex",
+ "hmac",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 
@@ -125,18 +135,12 @@ dependencies = [
  "arrakis-exchange",
  "arrakis-types",
  "dotenvy",
- "form_urlencoded",
- "futures-util",
- "hex",
- "hmac",
  "reqwest",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
 ]

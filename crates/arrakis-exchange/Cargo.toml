@@ -1,6 +1,6 @@
 [package]
 name = "arrakis-exchange"
-description = "Exchange abstraction for arrakis: the ExchangeApi trait, event sink and reconnect helpers"
+description = "Exchange abstraction for arrakis: the ExchangeApi trait, event sink, and the WebSocket, HTTP and signing helpers adapters share"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,11 +8,21 @@ rust-version.workspace = true
 
 [dependencies]
 arrakis-types.workspace = true
-tokio = { workspace = true, features = ["time"] }
+base64.workspace = true
+form_urlencoded.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["time", "macros"] }
+tokio-tungstenite.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "test-util", "net"] }
 
 [lints]
 workspace = true
