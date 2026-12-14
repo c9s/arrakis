@@ -225,7 +225,7 @@ docker stop -t 30 arrakis                         # SIGTERM: graceful shutdown
 `docker stop` at least `runtime.shutdown_timeout_secs` so open orders are
 canceled before the container is killed. Tagged releases publish
 `linux/amd64` and `linux/arm64` images to `ghcr.io/c9s/arrakis` and
-[`yoanlin93/arrakis`](https://hub.docker.com/r/yoanlin93/arrakis) on Docker Hub.
+[`yoanlin/arrakis`](https://hub.docker.com/r/yoanlin/arrakis) on Docker Hub.
 
 ### Testing against a real exchange
 

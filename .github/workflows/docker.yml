@@ -4,7 +4,7 @@ name: Docker
 # runner (no QEMU: emulated Rust builds take ages). Pushes to main and pull
 # requests only build; a v* tag (or a manual run naming one) publishes a
 # multi-arch image to ghcr.io/<owner>/arrakis, and to Docker Hub
-# (vars.DOCKERHUB_IMAGE, default yoanlin93/arrakis) when the
+# (vars.DOCKERHUB_IMAGE, default yoanlin/arrakis) when the
 # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets are set.
 on:
   push:
@@ -99,7 +99,7 @@ jobs:
       contents: read
       packages: write
     env:
-      DOCKERHUB_IMAGE: docker.io/${{ vars.DOCKERHUB_IMAGE || 'yoanlin93/arrakis' }}
+      DOCKERHUB_IMAGE: docker.io/${{ vars.DOCKERHUB_IMAGE || 'yoanlin/arrakis' }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/download-artifact@v8
