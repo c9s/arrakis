@@ -76,6 +76,7 @@ shape:
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE` |
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote) |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack spot: ED25519-signed REST (`BACKPACK_API_SECRET` is the base64 seed), public and private WebSocket |
+| [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex spot (API v2, exchange wallet): HMAC-SHA384 REST, public and authenticated WebSocket |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
@@ -249,7 +250,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] KuCoin spot
 - [x] OKX spot and cross margin, Bitget spot
 - [x] Backpack spot
-- [ ] Coinbase, Bitfinex
+- [x] Bitfinex spot
+- [ ] Coinbase
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

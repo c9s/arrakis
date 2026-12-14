@@ -77,6 +77,7 @@ dependencies = [
  "arrakis-exchange",
  "arrakis-exchange-backpack",
  "arrakis-exchange-binance",
+ "arrakis-exchange-bitfinex",
  "arrakis-exchange-bitget",
  "arrakis-exchange-bybit",
  "arrakis-exchange-kucoin",

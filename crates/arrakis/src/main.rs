@@ -10,6 +10,7 @@ use arrakis_engine::{Runtime, Strategy};
 use arrakis_exchange::{Credentials, ExchangeApi};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
+use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
@@ -170,6 +171,14 @@ fn backpack(name: &str, session: &SessionConfig) -> anyhow::Result<Backpack> {
     Backpack::new(config).with_context(|| format!("session {name:?}"))
 }
 
+fn bitfinex(name: &str, session: &SessionConfig) -> anyhow::Result<Bitfinex> {
+    if session.testnet {
+        bail!("session {name:?}: Bitfinex has no testnet");
+    }
+    let config = BitfinexConfig::new(session.market_type(), Some(credentials(name, session)?));
+    Bitfinex::new(config).with_context(|| format!("session {name:?}"))
+}
+
 fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
     if session.testnet {
         bail!("session {name:?}: MAX has no testnet");
@@ -223,6 +232,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
             ExchangeId::Okx => runtime.add_session(id, okx(name, session)?),
             ExchangeId::Bitget => runtime.add_session(id, bitget(name, session)?),
             ExchangeId::Backpack => runtime.add_session(id, backpack(name, session)?),
+            ExchangeId::Bitfinex => runtime.add_session(id, bitfinex(name, session)?),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
@@ -303,6 +313,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
             ExchangeId::Okx => probe(name, &okx(name, session)?, &symbols).await?,
             ExchangeId::Bitget => probe(name, &bitget(name, session)?, &symbols).await?,
             ExchangeId::Backpack => probe(name, &backpack(name, session)?, &symbols).await?,
+            ExchangeId::Bitfinex => probe(name, &bitfinex(name, session)?, &symbols).await?,
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }
