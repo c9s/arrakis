@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
-use crate::{ClientOrderId, ExchangeId, MarketType, Price, Quantity, Symbol, Timestamp};
+use crate::{ClientOrderId, ExchangeId, MarketType, OrderId, Price, Quantity, Symbol, Timestamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -191,17 +191,6 @@ impl SubmitOrder {
     pub fn with_tag(mut self, tag: impl AsRef<str>) -> Self {
         self.tag = Some(SmolStr::new(tag));
         self
-    }
-}
-
-/// Exchange-assigned order id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct OrderId(pub u64);
-
-impl fmt::Display for OrderId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
     }
 }
 

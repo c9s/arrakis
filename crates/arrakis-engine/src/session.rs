@@ -99,7 +99,8 @@ impl SessionState {
 
     pub(crate) fn apply_order(&mut self, order: &Order) {
         if order.status.is_active() {
-            self.open_orders.insert(order.order_id, order.clone());
+            self.open_orders
+                .insert(order.order_id.clone(), order.clone());
         } else {
             self.open_orders.remove(&order.order_id);
         }

@@ -293,7 +293,7 @@ fn cancel_before_ack_is_sent_once_acknowledged() {
     });
     let cmds = e.take_commands();
     assert!(
-        matches!(cmds.as_slice(), [Command::CancelOrder { order_id, .. }] if order_id.0 == 9),
+        matches!(cmds.as_slice(), [Command::CancelOrder { order_id, .. }] if order_id.as_str() == "9"),
         "{cmds:?}"
     );
     assert!(pending_cancel.lock().unwrap().is_some());

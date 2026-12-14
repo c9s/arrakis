@@ -383,7 +383,7 @@ mod tests {
         let order = |status, executed| Order {
             exchange: ExchangeId::Binance,
             market_type: MarketType::Spot,
-            order_id: OrderId(order_id),
+            order_id: OrderId::from(order_id),
             client_order_id: request.client_order_id.clone(),
             symbol: request.symbol.clone(),
             side: request.side,
@@ -405,8 +405,8 @@ mod tests {
         e.handle(account(AccountEvent::Trade(Trade {
             exchange: ExchangeId::Binance,
             market_type: MarketType::Spot,
-            trade_id: TradeId(order_id),
-            order_id: OrderId(order_id),
+            trade_id: TradeId::from(order_id),
+            order_id: OrderId::from(order_id),
             client_order_id: request.client_order_id.clone(),
             symbol: request.symbol.clone(),
             side: request.side,

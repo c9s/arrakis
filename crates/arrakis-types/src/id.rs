@@ -70,6 +70,27 @@ string_id!(
     /// the strategy that submitted the order.
     ClientOrderId
 );
+string_id!(
+    /// Exchange-assigned order id. A string, since exchanges differ: Binance
+    /// and MAX use integers, Coinbase and Bybit UUIDs, KuCoin hex strings.
+    OrderId
+);
+string_id!(
+    /// Exchange-assigned trade (fill) id. A string for the same reason as
+    /// [`OrderId`].
+    TradeId
+);
+
+macro_rules! from_integer {
+    ($($name:ident),*) => {$(
+        impl From<u64> for $name {
+            fn from(value: u64) -> Self {
+                Self(SmolStr::new(value.to_string()))
+            }
+        }
+    )*};
+}
+from_integer!(OrderId, TradeId);
 
 /// Exchanges arrakis knows how to talk to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -78,6 +99,13 @@ string_id!(
 pub enum ExchangeId {
     Binance,
     Max,
+    Okx,
+    Bybit,
+    Bitget,
+    Kucoin,
+    Coinbase,
+    Bitfinex,
+    Backpack,
 }
 
 impl ExchangeId {
@@ -85,6 +113,13 @@ impl ExchangeId {
         match self {
             Self::Binance => "binance",
             Self::Max => "max",
+            Self::Okx => "okx",
+            Self::Bybit => "bybit",
+            Self::Bitget => "bitget",
+            Self::Kucoin => "kucoin",
+            Self::Coinbase => "coinbase",
+            Self::Bitfinex => "bitfinex",
+            Self::Backpack => "backpack",
         }
     }
 }

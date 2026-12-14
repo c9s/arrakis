@@ -72,7 +72,7 @@ impl ExchangeApi for FakeExchange {
         Ok(new)
     }
 
-    async fn cancel_order(&self, _: &Symbol, _: OrderId) -> Result<()> {
+    async fn cancel_order(&self, _: &Symbol, _: &OrderId) -> Result<()> {
         Ok(())
     }
 

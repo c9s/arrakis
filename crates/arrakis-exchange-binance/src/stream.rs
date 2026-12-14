@@ -113,7 +113,7 @@ pub(crate) fn parse_market_message(text: &str) -> Result<Option<MarketEvent>, St
         let t: WsTrade = serde_json::from_str(data).map_err(|e| e.to_string())?;
         MarketEvent::Trade(PublicTrade {
             symbol: Symbol::new(&t.symbol),
-            trade_id: TradeId(t.trade_id),
+            trade_id: TradeId::from(t.trade_id),
             price: t.price,
             quantity: t.quantity,
             taker_side: if t.buyer_is_maker {

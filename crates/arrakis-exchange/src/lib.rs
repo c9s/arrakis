@@ -66,7 +66,7 @@ pub trait ExchangeApi: Send + Sync + 'static {
     fn cancel_order(
         &self,
         symbol: &Symbol,
-        order_id: OrderId,
+        order_id: &OrderId,
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// Cancels every open order of `symbol` and returns their ids. No open
@@ -101,7 +101,7 @@ pub async fn execute<E: ExchangeApi>(exchange: &E, command: Command) -> Event {
         Command::CancelOrder {
             symbol, order_id, ..
         } => exchange
-            .cancel_order(&symbol, order_id)
+            .cancel_order(&symbol, &order_id)
             .await
             .map(|()| CommandOutput::OrderCanceled(order_id)),
         Command::CancelAllOrders { symbol, .. } => exchange

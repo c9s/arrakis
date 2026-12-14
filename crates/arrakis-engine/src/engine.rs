@@ -320,7 +320,9 @@ impl<C: Clock> Engine<C> {
         if slot.orders.apply(order) != Applied::Changed {
             return;
         }
-        self.dispatch.order_routes.insert(order.order_id, id);
+        self.dispatch
+            .order_routes
+            .insert(order.order_id.clone(), id);
         // A cancel asked for before the exchange knew the order goes out now.
         if let Some(client_id) = slot.orders.resolve(order)
             && let Some(tracked) = slot.orders.get_mut(&client_id)
@@ -328,8 +330,11 @@ impl<C: Clock> Engine<C> {
             && order.status.is_active()
         {
             tracked.cancel = CancelState::Sent;
-            let (session, symbol, order_id) =
-                (slot.session.clone(), order.symbol.clone(), order.order_id);
+            let (session, symbol, order_id) = (
+                slot.session.clone(),
+                order.symbol.clone(),
+                order.order_id.clone(),
+            );
             self.dispatch.send(
                 |request_id| Command::CancelOrder {
                     request_id,
@@ -360,10 +365,15 @@ impl<C: Clock> Engine<C> {
             return;
         };
         let slot = &mut self.slots[id.0];
-        if !slot.seen_trades.insert(&trade.symbol, trade.trade_id) {
+        if !slot
+            .seen_trades
+            .insert(&trade.symbol, trade.trade_id.clone())
+        {
             return;
         }
-        self.dispatch.order_routes.insert(trade.order_id, id);
+        self.dispatch
+            .order_routes
+            .insert(trade.order_id.clone(), id);
         let market = self
             .sessions
             .get(session)
@@ -443,7 +453,9 @@ impl<C: Clock> Engine<C> {
                 if let Some(s) = self.sessions.get_mut(&session) {
                     s.apply_order(&order);
                 }
-                self.dispatch.order_routes.insert(order.order_id, strategy);
+                self.dispatch
+                    .order_routes
+                    .insert(order.order_id.clone(), strategy);
                 self.route_order_update(&order);
             }
             (
@@ -504,7 +516,7 @@ impl<C: Clock> Engine<C> {
         for order in &orders {
             self.route_order_update(order);
         }
-        let open: HashSet<_> = orders.iter().map(|o| o.order_id).collect();
+        let open: HashSet<_> = orders.iter().map(|o| o.order_id.clone()).collect();
         for slot in self.slots.iter().filter(|s| &s.session == session) {
             for t in slot.orders.active_for(symbol) {
                 if let Some(id) = t.order_id().filter(|id| !open.contains(id)) {

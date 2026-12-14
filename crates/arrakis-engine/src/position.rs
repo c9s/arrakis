@@ -144,8 +144,8 @@ mod tests {
         Trade {
             exchange: ExchangeId::Binance,
             market_type: MarketType::Spot,
-            trade_id: TradeId(1),
-            order_id: OrderId(1),
+            trade_id: TradeId::from(1),
+            order_id: OrderId::from(1),
             client_order_id: None,
             symbol: Symbol::new("BTCUSDT"),
             side,

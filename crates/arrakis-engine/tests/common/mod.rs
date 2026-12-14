@@ -65,7 +65,7 @@ pub fn accepted(
     Order {
         exchange: ExchangeId::Binance,
         market_type: MarketType::Spot,
-        order_id: OrderId(order_id),
+        order_id: OrderId::from(order_id),
         client_order_id: request.client_order_id.clone(),
         symbol: request.symbol.clone(),
         side: request.side,
@@ -83,8 +83,8 @@ pub fn fill(order: &Order, trade_id: u64, price: Price, quantity: Quantity) -> T
     Trade {
         exchange: ExchangeId::Binance,
         market_type: MarketType::Spot,
-        trade_id: TradeId(trade_id),
-        order_id: order.order_id,
+        trade_id: TradeId::from(trade_id),
+        order_id: order.order_id.clone(),
         client_order_id: order.client_order_id.clone(),
         symbol: order.symbol.clone(),
         side: order.side,

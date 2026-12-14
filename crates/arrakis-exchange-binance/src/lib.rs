@@ -248,7 +248,7 @@ impl ExchangeApi for Binance {
         convert::rest_order(created, self.market_type)
     }
 
-    async fn cancel_order(&self, symbol: &Symbol, order_id: OrderId) -> Result<()> {
+    async fn cancel_order(&self, symbol: &Symbol, order_id: &OrderId) -> Result<()> {
         let params = vec![
             ("symbol", symbol.to_string()),
             ("orderId", order_id.to_string()),
@@ -280,7 +280,7 @@ impl ExchangeApi for Binance {
             let reports = entry.get("orderReports").and_then(|r| r.as_array());
             for item in reports.map_or_else(|| std::slice::from_ref(entry), Vec::as_slice) {
                 if let Some(id) = item.get("orderId").and_then(serde_json::Value::as_u64) {
-                    ids.push(OrderId(id));
+                    ids.push(OrderId::from(id));
                 }
             }
         }

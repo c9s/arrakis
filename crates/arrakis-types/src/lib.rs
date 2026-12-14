@@ -21,15 +21,13 @@ mod trade;
 pub use balance::{Balance, BalanceMap};
 pub use command::{Command, CommandOutput, ExchangeError, RequestId};
 pub use event::{AccountEvent, ConnectionState, Event, MarketEvent, StreamKind};
-pub use id::{ClientOrderId, Currency, ExchangeId, SessionId, Symbol};
+pub use id::{ClientOrderId, Currency, ExchangeId, OrderId, SessionId, Symbol, TradeId};
 pub use interval::{Interval, ParseIntervalError};
 pub use kline::KLine;
 pub use market::{Market, MarketRuleViolation, MarketType, PriceBand};
 pub use num::{Amount, Price, Quantity};
-pub use order::{
-    MarginSideEffect, Order, OrderId, OrderKind, OrderStatus, Side, SubmitOrder, TimeInForce,
-};
+pub use order::{MarginSideEffect, Order, OrderKind, OrderStatus, Side, SubmitOrder, TimeInForce};
 pub use rust_decimal::Decimal;
 pub use subscription::Subscription;
 pub use time::Timestamp;
-pub use trade::{BookTicker, PriceLevel, PublicTrade, Trade, TradeId};
+pub use trade::{BookTicker, PriceLevel, PublicTrade, Trade};

@@ -1,23 +1,10 @@
-use std::fmt;
-
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Amount, ClientOrderId, Currency, ExchangeId, MarketType, OrderId, Price, Quantity, Side,
-    Symbol, Timestamp,
+    Symbol, Timestamp, TradeId,
 };
-
-/// Exchange-assigned trade id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct TradeId(pub u64);
-
-impl fmt::Display for TradeId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
-    }
-}
 
 /// A fill of one of our own orders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

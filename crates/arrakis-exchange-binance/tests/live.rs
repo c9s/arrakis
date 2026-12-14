@@ -421,7 +421,7 @@ async fn validate_order_checks_filters() {
 #[ignore = "network, credentials"]
 async fn cancel_unknown_order_is_rejected() {
     let Some(ex) = private_exchange() else { return };
-    match ex.cancel_order(&live_symbol(), OrderId(1)).await {
+    match ex.cancel_order(&live_symbol(), &OrderId::from(1)).await {
         Err(ExchangeError::Rejected {
             code: Some(-2011), ..
         }) => {}
@@ -498,7 +498,7 @@ async fn run_order_roundtrip(ex: Binance, symbol: Symbol) {
     })
     .await;
 
-    ex.cancel_order(&symbol, id).await.unwrap();
+    ex.cancel_order(&symbol, &id).await.unwrap();
     wait_for(&mut rx, 10, "order Canceled on user stream", |e| {
         matches!(e, Event::Account { event: AccountEvent::Order(o), .. } if o.order_id == id && o.status == OrderStatus::Canceled)
     })

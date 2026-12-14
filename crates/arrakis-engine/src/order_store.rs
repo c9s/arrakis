@@ -37,7 +37,7 @@ impl TrackedOrder {
     }
 
     pub fn order_id(&self) -> Option<OrderId> {
-        self.order.as_ref().map(|o| o.order_id)
+        self.order.as_ref().map(|o| o.order_id.clone())
     }
 
     pub fn symbol(&self) -> &Symbol {
@@ -151,7 +151,7 @@ impl OrderStore {
                 return Applied::Unchanged;
             }
         }
-        self.by_order_id.insert(order.order_id, key);
+        self.by_order_id.insert(order.order_id.clone(), key);
         tracked.order = Some(order.clone());
         Applied::Changed
     }
@@ -209,7 +209,7 @@ mod tests {
         Order {
             exchange: ExchangeId::Binance,
             market_type: MarketType::Spot,
-            order_id: OrderId(order_id),
+            order_id: OrderId::from(order_id),
             client_order_id: r.client_order_id,
             symbol: r.symbol,
             side: r.side,
@@ -250,7 +250,7 @@ mod tests {
             Applied::Unchanged
         );
         assert_eq!(
-            s.get_by_order_id(OrderId(7)).unwrap().status(),
+            s.get_by_order_id(OrderId::from(7)).unwrap().status(),
             Some(OrderStatus::Filled)
         );
         assert_eq!(

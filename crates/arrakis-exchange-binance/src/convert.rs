@@ -306,7 +306,7 @@ pub(crate) fn rest_order(o: RestOrder, market_type: MarketType) -> Result<Order>
     Ok(Order {
         exchange: ExchangeId::Binance,
         market_type,
-        order_id: OrderId(o.order_id),
+        order_id: OrderId::from(o.order_id),
         client_order_id: client_order_id(&o.client_order_id),
         symbol: Symbol::new(&o.symbol),
         side: side(&o.side)?,
@@ -340,7 +340,7 @@ pub(crate) fn execution_report(
     let order = Order {
         exchange: ExchangeId::Binance,
         market_type,
-        order_id: OrderId(r.order_id),
+        order_id: OrderId::from(r.order_id),
         client_order_id: client_order_id(client_id),
         symbol: symbol.clone(),
         side,
@@ -356,8 +356,8 @@ pub(crate) fn execution_report(
         ("TRADE", Ok(trade_id)) => Some(Trade {
             exchange: ExchangeId::Binance,
             market_type,
-            trade_id: TradeId(trade_id),
-            order_id: OrderId(r.order_id),
+            trade_id: TradeId::from(trade_id),
+            order_id: OrderId::from(r.order_id),
             client_order_id: order.client_order_id.clone(),
             symbol,
             side,
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(order.client_order_id, Some(ClientOrderId::new("arrakis-1")));
         assert_eq!(order.remaining_quantity(), Quantity::new(dec!(0.006)));
         let trade = trade.unwrap();
-        assert_eq!(trade.trade_id, TradeId(987));
+        assert_eq!(trade.trade_id, TradeId::from(987));
         assert_eq!(trade.client_order_id, Some(ClientOrderId::new("arrakis-1")));
         assert_eq!(trade.quote_quantity, Amount::new(dec!(144)));
         assert_eq!(trade.fee, dec!(0.000004));
