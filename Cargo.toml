@@ -45,3 +45,10 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[profile.release]
+# Smaller, faster release binaries. Panics still unwind, so the runtime's
+# shutdown path keeps working.
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
