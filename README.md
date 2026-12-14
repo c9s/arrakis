@@ -72,6 +72,7 @@ shape:
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot and cross margin: signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin) |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
+| [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
@@ -241,7 +242,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] MAX spot and margin
 - [ ] Binance isolated margin and USDT-M futures
 - [x] Bybit spot
-- [ ] OKX, Bitget, KuCoin, Coinbase, Bitfinex, Backpack
+- [x] KuCoin spot
+- [ ] OKX, Bitget, Coinbase, Bitfinex, Backpack
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 
