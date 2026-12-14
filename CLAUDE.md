@@ -15,8 +15,12 @@ quirks, strategy logic), not for structure.
 - **Backtest-ready.** The engine reads time from a clock, never `Timestamp::now()`. A backtest
   swaps the I/O layer for a simulated exchange + historical clock; engine and strategy code
   stay the same.
-- **Strategies** implement a trait and register at compile time (`inventory`); their config is
-  a serde struct. No dynamic plugins.
+- **Strategies** implement `arrakis_engine::Strategy` (hooks get `&mut self` + `&mut Context`)
+  and will register at compile time (`inventory`); their config is a serde struct. No dynamic
+  plugins.
+- **Engine vs runtime.** `Engine` is synchronous and deterministic: `handle(Event)` then
+  `take_commands()`. Test it directly with `ManualClock` (see `crates/arrakis-engine/tests/`).
+  `Runtime` is the tokio wrapper: bootstrap, kline warmup, streams, command execution, shutdown.
 
 ## Conventions
 
@@ -36,8 +40,8 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop` |
 | `arrakis-exchange-binance` | spot done | Binance spot → margin → USDT-M futures |
 | `arrakis-exchange-max` | planned | MAX |
-| `arrakis-indicator` | planned | incremental indicators |
-| `arrakis-engine` | planned | event loop, session state, order executor, strategy registry |
+| `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
+| `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime`; strategy registry pending |
 | `arrakis-strategy` | planned | built-in strategies (first: emacross, then supertrend) |
 | `arrakis-config` | planned | TOML config |
 | `arrakis` (bin) | planned | CLI |
@@ -63,5 +67,8 @@ gitignored symlink to `../bbgo/.env.local`).
 cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 ```
 
-Against production they must stay read-only. Tests that place orders run only with
-`BINANCE_TESTNET=true` (and testnet keys). Never print credential values.
+By default they never place an order on production (reads, `validate_order` via Binance's
+test endpoint, canceling an id that is never ours). Real orders need an explicit opt-in,
+or `BINANCE_TESTNET=true`: `ARRAKIS_LIVE_ORDERS=1` (post-only order, then cancel) and
+`ARRAKIS_LIVE_FILLS=1` (market buy ~1.2× min notional, then sell back). `ARRAKIS_LIVE_SYMBOL`
+picks the symbol. Never print credential values. See also `AGENTS.md`.

@@ -21,6 +21,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrakis-engine"
+version = "0.1.0"
+dependencies = [
+ "arrakis-exchange",
+ "arrakis-types",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "arrakis-exchange"
 version = "0.1.0"
 dependencies = [
@@ -50,6 +63,14 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "arrakis-indicator"
+version = "0.1.0"
+dependencies = [
+ "arrakis-types",
+ "rust_decimal",
 ]
 
 [[package]]

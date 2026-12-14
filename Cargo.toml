@@ -12,6 +12,8 @@ rust-version = "1.88"
 arrakis-types = { path = "crates/arrakis-types" }
 arrakis-exchange = { path = "crates/arrakis-exchange" }
 arrakis-exchange-binance = { path = "crates/arrakis-exchange-binance" }
+arrakis-indicator = { path = "crates/arrakis-indicator" }
+arrakis-engine = { path = "crates/arrakis-engine" }
 
 dotenvy = "0.15"
 form_urlencoded = "1.2"

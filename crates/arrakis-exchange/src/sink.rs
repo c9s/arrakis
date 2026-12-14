@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use arrakis_types::{AccountEvent, ConnectionState, Event, MarketEvent, SessionId};
+use arrakis_types::{AccountEvent, ConnectionState, Event, MarketEvent, SessionId, StreamKind};
 use tokio::sync::mpsc;
 
 use crate::Backoff;
@@ -9,17 +9,22 @@ use crate::Backoff;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SinkClosed;
 
-/// Where a session's stream tasks send their events. Cheap to clone; every
-/// clone tags events with the same session.
+/// Where one of a session's stream tasks sends its events. Cheap to clone;
+/// every clone tags events with the same session and stream kind.
 #[derive(Debug, Clone)]
 pub struct EventSink {
     session: SessionId,
+    stream: StreamKind,
     tx: mpsc::Sender<Event>,
 }
 
 impl EventSink {
-    pub fn new(session: SessionId, tx: mpsc::Sender<Event>) -> Self {
-        Self { session, tx }
+    pub fn new(session: SessionId, stream: StreamKind, tx: mpsc::Sender<Event>) -> Self {
+        Self {
+            session,
+            stream,
+            tx,
+        }
     }
 
     pub fn session(&self) -> &SessionId {
@@ -60,6 +65,7 @@ impl EventSink {
     pub async fn connection(&self, state: ConnectionState) -> Result<(), SinkClosed> {
         self.send(Event::Connection {
             session: self.session.clone(),
+            stream: self.stream,
             state,
         })
         .await
@@ -125,7 +131,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn reconnects_until_sink_closes() {
         let (tx, mut rx) = mpsc::channel(8);
-        let sink = EventSink::new(SessionId::new("s"), tx);
+        let sink = EventSink::new(SessionId::new("s"), StreamKind::Market, tx);
         let mut attempts = 0;
         reconnect_loop("test", &sink, || {
             attempts += 1;

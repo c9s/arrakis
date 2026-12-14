@@ -21,6 +21,7 @@ pub enum Event {
     },
     Connection {
         session: SessionId,
+        stream: StreamKind,
         state: ConnectionState,
     },
     /// The answer to a [`Command`](crate::Command) the engine sent earlier.
@@ -47,6 +48,15 @@ pub enum AccountEvent {
     Trade(Trade),
     /// Changed balances only; currencies not listed are unchanged.
     Balances(Vec<Balance>),
+}
+
+/// Which of a session's streams a connection event is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StreamKind {
+    /// Public market data.
+    Market,
+    /// Private account updates.
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

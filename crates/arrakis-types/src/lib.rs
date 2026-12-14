@@ -20,7 +20,7 @@ mod trade;
 
 pub use balance::{Balance, BalanceMap};
 pub use command::{Command, CommandOutput, ExchangeError, RequestId};
-pub use event::{AccountEvent, ConnectionState, Event, MarketEvent};
+pub use event::{AccountEvent, ConnectionState, Event, MarketEvent, StreamKind};
 pub use id::{ClientOrderId, Currency, ExchangeId, SessionId, Symbol};
 pub use interval::{Interval, ParseIntervalError};
 pub use kline::KLine;

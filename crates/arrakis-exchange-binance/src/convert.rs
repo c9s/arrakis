@@ -312,6 +312,7 @@ pub(crate) fn execution_report(
             market_type,
             trade_id: TradeId(trade_id),
             order_id: OrderId(r.order_id),
+            client_order_id: order.client_order_id.clone(),
             symbol,
             side,
             price: r.last_price,
@@ -436,6 +437,7 @@ mod tests {
         assert_eq!(order.remaining_quantity(), Quantity::new(dec!(0.006)));
         let trade = trade.unwrap();
         assert_eq!(trade.trade_id, TradeId(987));
+        assert_eq!(trade.client_order_id, Some(ClientOrderId::new("arrakis-1")));
         assert_eq!(trade.quote_quantity, Amount::new(dec!(144)));
         assert_eq!(trade.fee, dec!(0.000004));
         assert!(trade.is_maker);

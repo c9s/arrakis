@@ -4,7 +4,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Amount, Currency, ExchangeId, MarketType, OrderId, Price, Quantity, Side, Symbol, Timestamp,
+    Amount, ClientOrderId, Currency, ExchangeId, MarketType, OrderId, Price, Quantity, Side,
+    Symbol, Timestamp,
 };
 
 /// Exchange-assigned trade id.
@@ -25,6 +26,11 @@ pub struct Trade {
     pub market_type: MarketType,
     pub trade_id: TradeId,
     pub order_id: OrderId,
+    /// The client id of the order, when the exchange reports it with the
+    /// fill. Lets the engine route a fill to its strategy even before it
+    /// has learned the exchange order id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_order_id: Option<ClientOrderId>,
     pub symbol: Symbol,
     pub side: Side,
     pub price: Price,
