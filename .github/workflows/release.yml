@@ -24,7 +24,7 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -35,10 +35,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu,  os: ubuntu-latest }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
-          - { target: x86_64-apple-darwin,       os: macos-latest }
-          - { target: aarch64-apple-darwin,      os: macos-latest }
+          - { name: linux-x86_64,  os: ubuntu-latest,    targets: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-gnu }
+          # Both macOS targets on one runner (macOS runners are scarce);
+          # x86_64 is cross-compiled from arm64.
+          - { name: macos, os: macos-latest, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,27 +50,27 @@ jobs:
           test "v$version" = "$TAG" || { echo "tag $TAG != Cargo.toml version $version"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-      - run: cargo build --release --locked -p arrakis --target ${{ matrix.target }}
-      - name: Package
-        id: package
+          key: ${{ matrix.name }}
+      - name: Build and package
         run: |
-          name="arrakis-$TAG-${{ matrix.target }}"
-          mkdir "$name"
-          cp "target/${{ matrix.target }}/release/arrakis" LICENSE README.md "$name/"
-          cp -R examples "$name/"
-          tar czf "$name.tar.gz" "$name"
-          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
-          echo "archive=$name.tar.gz" >> "$GITHUB_OUTPUT"
+          for target in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
+            cargo build --release --locked -p arrakis --target "$target"
+            name="arrakis-$TAG-$target"
+            mkdir "$name"
+            cp "target/$target/release/arrakis" LICENSE README.md "$name/"
+            cp -R examples "$name/"
+            tar czf "$name.tar.gz" "$name"
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          done
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: ${{ steps.package.outputs.archive }}
+          subject-path: arrakis-*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.name }}
           path: arrakis-*.tar.gz*
           if-no-files-found: error
 
