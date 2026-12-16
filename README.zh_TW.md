@@ -16,7 +16,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/c9s/arrakis?style=social)](https://github.com/c9s/arrakis/stargazers)
 
-[English](README.md) · 繁體中文
+[English](README.md) · [日本語](README.ja.md) · 繁體中文
 
 </div>
 
@@ -130,8 +130,9 @@ impl Strategy for EmaCross {
 
 繁瑣的記帳都交給 engine：指派 client order id、過濾重複的成交、維護部位的平均成本與已實現損益、
 在交易所確認之前就提出的撤單會等確認後再送出、帳戶 stream 重連後重新同步。
+策略可以用 `ctx.klines()` 讀取沒有缺口的 K 線歷史，用 `ctx.order_book()` 讀取同步中的 order book。
 其他可用的 hook：`on_order_update`、`on_trade`、`on_order_rejected`、`on_book_ticker`、
-`on_market_trade`、`on_start`、`on_shutdown`。
+`on_market_trade`、`on_order_book`、`on_start`、`on_shutdown`。
 
 要讓設定檔能使用某個策略，替它定義一個 serde 設定型別並註冊。註冊在編譯期透過
 [`inventory`](https://crates.io/crates/inventory) 完成：沒有全域可變狀態，也不動態載入；
@@ -258,6 +259,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Backpack 現貨
 - [x] Bitfinex 現貨
 - [x] Coinbase 現貨
+- [x] 行情核心：自動回補缺口的 K 線序列、order book（Binance）
+- [ ] 行情服務：透過 gRPC 與 WebSocket 的 pub/sub，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 

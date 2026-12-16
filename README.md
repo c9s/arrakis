@@ -16,7 +16,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/c9s/arrakis?style=social)](https://github.com/c9s/arrakis/stargazers)
 
-English · [繁體中文](README.zh_TW.md)
+English · [日本語](README.ja.md) · [繁體中文](README.zh_TW.md)
 
 </div>
 
@@ -141,9 +141,11 @@ impl Strategy for EmaCross {
 The engine does the bookkeeping. It assigns client order ids, deduplicates
 fills, and keeps the position with its average cost and realized PnL. It sends
 a cancel that was asked for before the exchange acknowledged the order, and it
-resyncs the account when the user stream reconnects. Other hooks:
-`on_order_update`, `on_trade`, `on_order_rejected`, `on_book_ticker`,
-`on_market_trade`, `on_start` and `on_shutdown`.
+resyncs the account when the user stream reconnects. Strategies read gap-free
+kline history with `ctx.klines()` and in-sync order books with
+`ctx.order_book()`. Other hooks: `on_order_update`, `on_trade`,
+`on_order_rejected`, `on_book_ticker`, `on_market_trade`, `on_order_book`,
+`on_start` and `on_shutdown`.
 
 To make a strategy available to the config file, give it a serde config type
 and register it. Registration happens at compile time with
@@ -278,6 +280,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Backpack spot
 - [x] Bitfinex spot
 - [x] Coinbase spot
+- [x] Market data core: kline series with gap backfill, order books (Binance)
+- [ ] Market data service: pub/sub over gRPC and WebSocket, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 
