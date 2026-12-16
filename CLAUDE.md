@@ -49,6 +49,7 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-bitfinex` | spot done | Bitfinex API v2 exchange wallet; integer client ids mapped by hash; private endpoints replay-tested only |
 | `arrakis-exchange-coinbase` | spot done | Coinbase Exchange API; klines aggregated from matches; UUID client ids derived from ours; private endpoints replay-tested only |
 | `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
+| `arrakis-marketdata` | klines done | market data core, sync and I/O-free: `Topic` = venue (exchange, product, network) + channel; `KLineSeries` keeps closed klines in order, holds later ones while a gap is backfilled; the engine owns one `MarketData` and strategies read it via `ctx.klines()`. Order books next; later a pubsub service (gRPC, WebSocket) and pricing/feature engines on top |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
 | `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |

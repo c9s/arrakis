@@ -21,8 +21,8 @@ mod stream;
 
 use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
 use arrakis_types::{
-    BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
-    SubmitOrder, Subscription, Symbol, Timestamp,
+    BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network, Order,
+    OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
 };
 use serde_json::json;
 
@@ -50,6 +50,8 @@ pub struct BybitConfig {
     pub market_type: MarketType,
     /// Needed for account endpoints and the user stream.
     pub credentials: Option<Credentials>,
+    /// Set by [`BybitConfig::testnet`]; keep it in step with the URLs.
+    pub network: Network,
     pub rest_url: String,
     pub public_ws_url: String,
     pub private_ws_url: String,
@@ -60,6 +62,7 @@ impl BybitConfig {
         Self {
             market_type,
             credentials,
+            network: Network::Mainnet,
             rest_url: PRODUCTION_REST.into(),
             public_ws_url: PRODUCTION_PUBLIC_WS.into(),
             private_ws_url: PRODUCTION_PRIVATE_WS.into(),
@@ -69,6 +72,7 @@ impl BybitConfig {
     /// The same, against Bybit's testnet.
     pub fn testnet(market_type: MarketType, credentials: Option<Credentials>) -> Self {
         Self {
+            network: Network::Testnet,
             rest_url: TESTNET_REST.into(),
             public_ws_url: TESTNET_PUBLIC_WS.into(),
             private_ws_url: TESTNET_PRIVATE_WS.into(),
@@ -81,6 +85,7 @@ impl BybitConfig {
 #[derive(Debug)]
 pub struct Bybit {
     market_type: MarketType,
+    network: Network,
     rest: RestClient,
     public_ws_url: String,
     private_ws_url: String,
@@ -103,6 +108,7 @@ impl Bybit {
         }
         Ok(Self {
             market_type: config.market_type,
+            network: config.network,
             rest: RestClient::new(&config.rest_url, config.credentials)?,
             public_ws_url: config.public_ws_url,
             private_ws_url: config.private_ws_url,
@@ -129,6 +135,10 @@ impl ExchangeApi for Bybit {
 
     fn market_type(&self) -> MarketType {
         self.market_type
+    }
+
+    fn network(&self) -> Network {
+        self.network
     }
 
     async fn query_markets(&self) -> Result<Vec<Market>> {

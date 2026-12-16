@@ -109,6 +109,7 @@ name = "arrakis-engine"
 version = "0.2.0"
 dependencies = [
  "arrakis-exchange",
+ "arrakis-marketdata",
  "arrakis-types",
  "rust_decimal",
  "rust_decimal_macros",
@@ -304,6 +305,16 @@ version = "0.2.0"
 dependencies = [
  "arrakis-types",
  "rust_decimal",
+]
+
+[[package]]
+name = "arrakis-marketdata"
+version = "0.2.0"
+dependencies = [
+ "arrakis-types",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "tracing",
 ]
 
 [[package]]

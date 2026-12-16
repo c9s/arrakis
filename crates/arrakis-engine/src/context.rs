@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
+use arrakis_marketdata::{KLineSeries, MarketData, Topic};
 use arrakis_types::{
-    Balance, ClientOrderId, Command, Currency, Market, MarketRuleViolation, OrderKind, SessionId,
-    SubmitOrder, Symbol, Timestamp,
+    Balance, ClientOrderId, Command, Currency, Interval, Market, MarketRuleViolation, OrderKind,
+    SessionId, SubmitOrder, Symbol, Timestamp,
 };
 
 use crate::dispatch::{Dispatcher, Pending};
@@ -33,6 +34,7 @@ pub struct Context<'a> {
     pub(crate) orders: &'a mut OrderStore,
     pub(crate) positions: &'a HashMap<Symbol, Position>,
     pub(crate) dispatch: &'a mut Dispatcher,
+    pub(crate) market_data: &'a MarketData,
 }
 
 impl Context<'_> {
@@ -56,6 +58,21 @@ impl Context<'_> {
 
     pub fn market(&self, symbol: &Symbol) -> Option<&Market> {
         self.session.market(symbol)
+    }
+
+    /// Closed klines of a channel some strategy on this venue subscribed
+    /// to, oldest first and without gaps, up to the newest one delivered.
+    /// Keeps as many as the largest [`kline_warmup`] among those strategies
+    /// (at least one). During warmup it grows kline by kline, so it never
+    /// shows a kline the hook has not been called with yet.
+    ///
+    /// [`kline_warmup`]: crate::Strategy::kline_warmup
+    pub fn klines(&self, symbol: &Symbol, interval: Interval) -> Option<&KLineSeries> {
+        self.market_data.klines(&Topic::kline(
+            self.session.venue(),
+            symbol.clone(),
+            interval,
+        ))
     }
 
     pub fn balance(&self, currency: &Currency) -> Option<&Balance> {

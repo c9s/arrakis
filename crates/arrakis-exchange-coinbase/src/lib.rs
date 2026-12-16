@@ -34,8 +34,8 @@ use std::collections::BTreeSet;
 
 use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
 use arrakis_types::{
-    BalanceMap, Currency, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order,
-    OrderId, OrderKind, SubmitOrder, Subscription, Symbol, Timestamp,
+    BalanceMap, Currency, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network,
+    Order, OrderId, OrderKind, SubmitOrder, Subscription, Symbol, Timestamp,
 };
 use reqwest::Method;
 
@@ -67,6 +67,8 @@ pub struct CoinbaseConfig {
     pub passphrase: Option<String>,
     /// Products the user stream follows; empty means every online product.
     pub user_symbols: Vec<Symbol>,
+    /// Set by [`CoinbaseConfig::sandbox`]; keep it in step with the URLs.
+    pub network: Network,
     pub rest_url: String,
     pub ws_url: String,
 }
@@ -82,6 +84,7 @@ impl CoinbaseConfig {
             credentials,
             passphrase,
             user_symbols: Vec::new(),
+            network: Network::Mainnet,
             rest_url: PRODUCTION_REST.into(),
             ws_url: PRODUCTION_WS.into(),
         }
@@ -94,6 +97,7 @@ impl CoinbaseConfig {
         passphrase: Option<String>,
     ) -> Self {
         Self {
+            network: Network::Testnet,
             rest_url: SANDBOX_REST.into(),
             ws_url: SANDBOX_WS.into(),
             ..Self::new(market_type, credentials, passphrase)
@@ -111,6 +115,7 @@ impl std::fmt::Debug for CoinbaseConfig {
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
             )
             .field("user_symbols", &self.user_symbols)
+            .field("network", &self.network)
             .field("rest_url", &self.rest_url)
             .field("ws_url", &self.ws_url)
             .finish()
@@ -121,6 +126,7 @@ impl std::fmt::Debug for CoinbaseConfig {
 #[derive(Debug)]
 pub struct Coinbase {
     market_type: MarketType,
+    network: Network,
     rest: RestClient,
     products: ProductMap,
     submitted: Submitted,
@@ -147,6 +153,7 @@ impl Coinbase {
         };
         Ok(Self {
             market_type: config.market_type,
+            network: config.network,
             rest: RestClient::new(&config.rest_url, auth)?,
             products: ProductMap::default(),
             submitted: Submitted::default(),
@@ -255,6 +262,10 @@ impl ExchangeApi for Coinbase {
 
     fn market_type(&self) -> MarketType {
         self.market_type
+    }
+
+    fn network(&self) -> Network {
+        self.network
     }
 
     async fn query_markets(&self) -> Result<Vec<Market>> {

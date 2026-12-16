@@ -1,8 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+use arrakis_marketdata::{MarketData, Pushed, Topic};
 use arrakis_types::{
     AccountEvent, Command, CommandOutput, ConnectionState, Event, ExchangeError, Interval, KLine,
-    MarketEvent, Order, SessionId, StreamKind, Subscription, Symbol, Trade, TradeId,
+    MarketEvent, Order, SessionId, StreamKind, Subscription, Symbol, Timestamp, Trade, TradeId,
 };
 
 use crate::dispatch::{Dispatcher, Pending};
@@ -35,6 +36,7 @@ struct Slot {
     id: String,
     session: SessionId,
     subscriptions: HashSet<Subscription>,
+    warmup: usize,
     orders: OrderStore,
     positions: HashMap<Symbol, Position>,
     seen_trades: SeenTrades,
@@ -73,6 +75,18 @@ pub struct Engine<C: Clock = LiveClock> {
     sessions: HashMap<SessionId, SessionState>,
     slots: Vec<Slot>,
     dispatch: Dispatcher,
+    market_data: MarketData,
+}
+
+/// Klines to fetch before going live: the newest `limit` closed klines of
+/// one channel, through `session`. One per kline topic that some strategy
+/// warms up from, however many strategies share it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KLineRequest {
+    pub session: SessionId,
+    pub symbol: Symbol,
+    pub interval: Interval,
+    pub limit: usize,
 }
 
 /// Which hook to call; lets one helper own the borrow juggling.
@@ -94,6 +108,7 @@ impl<C: Clock> Engine<C> {
             sessions: HashMap::new(),
             slots: Vec::new(),
             dispatch,
+            market_data: MarketData::new(),
         }
     }
 
@@ -117,12 +132,21 @@ impl<C: Clock> Engine<C> {
         if self.slots.iter().any(|s| s.id == id) {
             return Err(EngineError::DuplicateStrategy(id));
         }
-        let subscriptions = strategy.subscriptions().into_iter().collect();
+        let subscriptions: HashSet<Subscription> = strategy.subscriptions().into_iter().collect();
+        let warmup = strategy.kline_warmup();
+        let venue = self.sessions[&session].venue();
+        for sub in &subscriptions {
+            if let Subscription::KLine { symbol, interval } = sub {
+                self.market_data
+                    .track_klines(venue, symbol.clone(), *interval, warmup);
+            }
+        }
         self.slots.push(Slot {
             strategy,
             id,
             session,
             subscriptions,
+            warmup,
             orders: OrderStore::default(),
             positions: HashMap::new(),
             seen_trades: SeenTrades::default(),
@@ -177,26 +201,80 @@ impl<C: Clock> Engine<C> {
         out
     }
 
-    /// The kline channels a strategy wants replayed, and how many klines.
-    pub fn warmup_plan(&self, id: StrategyId) -> (usize, Vec<(Symbol, Interval)>) {
-        let slot = &self.slots[id.0];
-        let mut channels: Vec<_> = slot
-            .subscriptions
-            .iter()
-            .filter_map(|s| match s {
-                Subscription::KLine { symbol, interval } => Some((symbol.clone(), *interval)),
-                _ => None,
-            })
-            .collect();
-        channels.sort();
-        (slot.strategy.kline_warmup(), channels)
+    /// Market data state shared by every session and strategy.
+    pub fn market_data(&self) -> &MarketData {
+        &self.market_data
     }
 
-    /// Replays historical klines into one strategy, oldest first, with
-    /// orders disabled. Klines that are still forming are skipped.
-    pub fn warmup(&mut self, id: StrategyId, klines: &[KLine]) {
-        for k in klines.iter().filter(|k| k.closed) {
-            self.call(id, false, Hook::KLine(k));
+    /// What to fetch for [`Engine::warmup`]: one request per kline topic,
+    /// sized for the strategy wanting the most history.
+    pub fn warmup_requests(&self) -> Vec<KLineRequest> {
+        let mut wanted: BTreeMap<Topic, KLineRequest> = BTreeMap::new();
+        for slot in self.slots.iter().filter(|s| s.warmup > 0) {
+            let venue = self.sessions[&slot.session].venue();
+            for sub in &slot.subscriptions {
+                let Subscription::KLine { symbol, interval } = sub else {
+                    continue;
+                };
+                wanted
+                    .entry(Topic::new(venue, sub.clone()))
+                    .and_modify(|r| r.limit = r.limit.max(slot.warmup))
+                    .or_insert_with(|| KLineRequest {
+                        session: slot.session.clone(),
+                        symbol: symbol.clone(),
+                        interval: *interval,
+                        limit: slot.warmup,
+                    });
+            }
+        }
+        wanted.into_values().collect()
+    }
+
+    /// Fills the kline series with history and replays it, in time order
+    /// across channels, to the strategies that asked for warmup, with
+    /// orders disabled. Each strategy gets the newest `kline_warmup` closed
+    /// klines of each of its channels. Klines still forming are skipped.
+    pub fn warmup(&mut self, fetched: Vec<(KLineRequest, Vec<KLine>)>) {
+        let mut bars: Vec<(Topic, KLine)> = Vec::new();
+        // Start times per topic, oldest first, to find each strategy's window.
+        let mut starts: HashMap<Topic, Vec<Timestamp>> = HashMap::new();
+        for (request, klines) in fetched {
+            let Some(session) = self.sessions.get(&request.session) else {
+                tracing::warn!(session = %request.session, "warmup klines for unknown session");
+                continue;
+            };
+            let topic = Topic::kline(session.venue(), request.symbol, request.interval);
+            let mut closed: Vec<KLine> = klines
+                .into_iter()
+                .filter(|k| k.closed && k.interval == request.interval)
+                .collect();
+            closed.sort_by_key(|k| k.start_time);
+            closed.dedup_by_key(|k| k.start_time);
+            let skip = closed.len().saturating_sub(request.limit);
+            let kept: Vec<KLine> = closed.into_iter().skip(skip).collect();
+            starts.insert(topic.clone(), kept.iter().map(|k| k.start_time).collect());
+            bars.extend(kept.into_iter().map(|k| (topic.clone(), k)));
+        }
+        // Interleave channels as they would arrive live.
+        bars.sort_by(|(ta, a), (tb, b)| a.end_time.cmp(&b.end_time).then_with(|| ta.cmp(tb)));
+
+        for (topic, kline) in bars {
+            let Some(series) = self.market_data.klines_mut(&topic) else {
+                continue;
+            };
+            if !series.seed(kline.clone()) {
+                continue;
+            }
+            let first = |n: usize| {
+                let s = &starts[&topic];
+                s[s.len().saturating_sub(n)]
+            };
+            for id in self.kline_subscribers(&topic) {
+                let warmup = self.slots[id.0].warmup;
+                if warmup > 0 && kline.start_time >= first(warmup) {
+                    self.call(id, false, Hook::KLine(&kline));
+                }
+            }
         }
     }
 
@@ -256,24 +334,23 @@ impl<C: Clock> Engine<C> {
             tracing::warn!(%session, "market event for unknown session");
             return;
         };
-        let channel = match &event {
+        let channel = match event {
             MarketEvent::KLine(k) => {
                 if !k.closed {
                     return;
                 }
                 state.set_last_price(&k.symbol, k.close);
-                Subscription::KLine {
-                    symbol: k.symbol.clone(),
-                    interval: k.interval,
-                }
+                let topic = Topic::kline(state.venue(), k.symbol.clone(), k.interval);
+                self.on_kline(session, topic, k);
+                return;
             }
-            MarketEvent::BookTicker(t) => {
+            MarketEvent::BookTicker(ref t) => {
                 state.set_book_ticker(t.clone());
                 Subscription::BookTicker {
                     symbol: t.symbol.clone(),
                 }
             }
-            MarketEvent::Trade(t) => {
+            MarketEvent::Trade(ref t) => {
                 state.set_last_price(&t.symbol, t.price);
                 Subscription::Trade {
                     symbol: t.symbol.clone(),
@@ -284,6 +361,57 @@ impl<C: Clock> Engine<C> {
             let slot = &self.slots[i];
             if &slot.session == session && slot.subscriptions.contains(&channel) {
                 self.call(StrategyId(i), true, Hook::Market(&event));
+            }
+        }
+    }
+
+    /// A closed kline from `session`'s stream. It reaches strategies only
+    /// through the topic's series, so repeats (two sessions on one venue,
+    /// reconnects) are dropped and gaps are filled first.
+    fn on_kline(&mut self, session: &SessionId, topic: Topic, kline: KLine) {
+        let Some(series) = self.market_data.klines_mut(&topic) else {
+            return; // nobody subscribed
+        };
+        match series.push(kline.clone()) {
+            Pushed::Appended => self.deliver_klines(&topic, &[kline]),
+            Pushed::Ignored | Pushed::Held => {}
+            Pushed::Gap(gap) => {
+                tracing::info!(%topic, start = %gap.start, end = %gap.end, "kline gap; backfilling");
+                let (session, symbol, interval) = (session.clone(), kline.symbol, kline.interval);
+                self.dispatch.send(
+                    |request_id| Command::QueryKLines {
+                        request_id,
+                        session,
+                        symbol,
+                        interval,
+                        start: gap.start,
+                        end: gap.end,
+                        limit: gap.limit,
+                    },
+                    Pending::KLines { topic },
+                );
+            }
+        }
+    }
+
+    /// Strategies whose session is on the topic's venue and who subscribed
+    /// to its channel.
+    fn kline_subscribers(&self, topic: &Topic) -> Vec<StrategyId> {
+        (0..self.slots.len())
+            .filter(|&i| {
+                let slot = &self.slots[i];
+                slot.subscriptions.contains(&topic.channel)
+                    && self.sessions[&slot.session].venue() == topic.venue
+            })
+            .map(StrategyId)
+            .collect()
+    }
+
+    fn deliver_klines(&mut self, topic: &Topic, klines: &[KLine]) {
+        let targets = self.kline_subscribers(topic);
+        for kline in klines {
+            for &id in &targets {
+                self.call(id, true, Hook::KLine(kline));
             }
         }
     }
@@ -497,6 +625,25 @@ impl<C: Clock> Engine<C> {
                     s.set_balances(balances);
                 }
             }
+            (Pending::KLines { topic }, result) => {
+                let fetched = match result {
+                    Ok(CommandOutput::KLines(klines)) => klines,
+                    Ok(other) => {
+                        tracing::error!(?other, "kline query answered with something else");
+                        Vec::new()
+                    }
+                    Err(error) => {
+                        tracing::warn!(%topic, %error, "kline backfill failed; accepting the gap");
+                        Vec::new()
+                    }
+                };
+                let released = self
+                    .market_data
+                    .klines_mut(&topic)
+                    .map(|s| s.fill(fetched))
+                    .unwrap_or_default();
+                self.deliver_klines(&topic, &released);
+            }
             (Pending::OpenOrders { session, symbol }, Err(error)) => {
                 tracing::warn!(%session, %symbol, %error, "open orders query failed");
             }
@@ -549,11 +696,12 @@ impl<C: Clock> Engine<C> {
             orders: &mut slot.orders,
             positions: &slot.positions,
             dispatch: &mut self.dispatch,
+            market_data: &self.market_data,
         };
         let s = slot.strategy.as_mut();
         match hook {
             Hook::KLine(k) => s.on_kline_closed(&mut ctx, k),
-            Hook::Market(MarketEvent::KLine(k)) => s.on_kline_closed(&mut ctx, k),
+            Hook::Market(MarketEvent::KLine(_)) => Ok(()), // klines go through Hook::KLine
             Hook::Market(MarketEvent::BookTicker(t)) => s.on_book_ticker(&mut ctx, t),
             Hook::Market(MarketEvent::Trade(t)) => s.on_market_trade(&mut ctx, t),
             Hook::OrderUpdate(o) => s.on_order_update(&mut ctx, o),

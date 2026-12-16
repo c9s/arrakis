@@ -502,14 +502,14 @@ mod tests {
             [market()],
         ))
         .unwrap();
-        let id = e
-            .add_strategy(
-                session(),
-                crate::build("emacross", "t".into(), params(CONFIG)).unwrap(),
-            )
-            .unwrap();
-        let (count, channels) = e.warmup_plan(id);
-        assert_eq!((count, channels.len()), (16, 1));
+        e.add_strategy(
+            session(),
+            crate::build("emacross", "t".into(), params(CONFIG)).unwrap(),
+        )
+        .unwrap();
+        let requests = e.warmup_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].limit, 16);
         let history: Vec<KLine> = [100, 99, 98, 97, 96, 95, 120]
             .into_iter()
             .enumerate()
@@ -521,7 +521,7 @@ mod tests {
                 _ => unreachable!(),
             })
             .collect();
-        e.warmup(id, &history);
+        e.warmup(vec![(requests[0].clone(), history)]);
         e.start().unwrap();
         assert!(submitted(&mut e).is_empty());
     }

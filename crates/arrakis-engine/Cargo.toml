@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 arrakis-exchange.workspace = true
+arrakis-marketdata.workspace = true
 arrakis-types.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }

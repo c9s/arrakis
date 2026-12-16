@@ -71,7 +71,8 @@ impl<E: ExchangeApi> SessionDriver for ExchangeSession<E> {
             let ex = &*self.exchange;
             let markets = ex.query_markets().await?;
             let mut state =
-                SessionState::new(self.id.clone(), ex.exchange(), ex.market_type(), markets);
+                SessionState::new(self.id.clone(), ex.exchange(), ex.market_type(), markets)
+                    .with_network(ex.network());
             state.set_balances(ex.query_balances().await?);
             for symbol in &symbols {
                 state.set_open_orders(symbol, ex.query_open_orders(symbol).await?);
@@ -228,31 +229,23 @@ impl Runtime {
             engine.add_strategy(session, strategy)?;
         }
 
-        for id in engine.strategy_ids().collect::<Vec<_>>() {
-            let (count, channels) = engine.warmup_plan(id);
-            if count == 0 || channels.is_empty() {
-                continue;
-            }
-            let d = driver(engine.strategy_session(id)).expect("checked above");
+        let mut fetched = Vec::new();
+        for request in engine.warmup_requests() {
+            let d = driver(&request.session).expect("checked above");
             // One extra: the newest kline is usually still forming.
-            let limit = u16::try_from(count + 1).unwrap_or(u16::MAX).min(1000);
-            let mut klines = Vec::new();
-            for (symbol, interval) in channels {
-                let mut got = d
-                    .query_klines(symbol, interval, limit)
-                    .await
-                    .map_err(|error| RuntimeError::Exchange {
-                        session: d.id().clone(),
-                        error,
-                    })?;
-                got.retain(|k| k.closed);
-                let skip = got.len().saturating_sub(count);
-                klines.extend(got.into_iter().skip(skip));
-            }
-            // Interleave channels in time order, as they would arrive live.
-            klines.sort_by_key(|k| k.end_time);
-            engine.warmup(id, &klines);
+            let limit = u16::try_from(request.limit + 1)
+                .unwrap_or(u16::MAX)
+                .min(1000);
+            let klines = d
+                .query_klines(request.symbol.clone(), request.interval, limit)
+                .await
+                .map_err(|error| RuntimeError::Exchange {
+                    session: d.id().clone(),
+                    error,
+                })?;
+            fetched.push((request, klines));
         }
+        engine.warmup(fetched);
 
         engine.start()?;
 

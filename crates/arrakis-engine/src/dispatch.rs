@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use arrakis_marketdata::Topic;
 use arrakis_types::{ClientOrderId, Command, OrderId, RequestId, SessionId, Symbol, Timestamp};
 
 use crate::StrategyId;
@@ -21,6 +22,10 @@ pub(crate) enum Pending {
     },
     Balances {
         session: SessionId,
+    },
+    /// Klines missing from a series; later ones wait for them.
+    KLines {
+        topic: Topic,
     },
 }
 

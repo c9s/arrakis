@@ -23,7 +23,7 @@ use std::future::Future;
 pub use arrakis_types::ExchangeError;
 use arrakis_types::{
     BalanceMap, Command, CommandOutput, Event, ExchangeId, Interval, KLine, Market, MarketType,
-    Order, OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
+    Network, Order, OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
 };
 pub use backoff::Backoff;
 pub use credentials::Credentials;
@@ -47,6 +47,12 @@ pub trait ExchangeApi: Send + Sync + 'static {
     fn exchange(&self) -> ExchangeId;
 
     fn market_type(&self) -> MarketType;
+
+    /// Production or the exchange's test environment. Market data from the
+    /// two never mixes.
+    fn network(&self) -> Network {
+        Network::Mainnet
+    }
 
     /// Trading rules of every tradable symbol.
     fn query_markets(&self) -> impl Future<Output = Result<Vec<Market>>> + Send;
@@ -119,6 +125,24 @@ pub async fn execute<E: ExchangeApi>(exchange: &E, command: Command) -> Event {
             .map(CommandOutput::OpenOrders),
         Command::QueryBalances { .. } => {
             exchange.query_balances().await.map(CommandOutput::Balances)
+        }
+        Command::QueryKLines {
+            symbol,
+            interval,
+            start,
+            end,
+            limit,
+            ..
+        } => {
+            let query = KLineQuery {
+                start: Some(start),
+                end: Some(end),
+                limit: Some(limit),
+            };
+            exchange
+                .query_klines(&symbol, interval, query)
+                .await
+                .map(CommandOutput::KLines)
         }
     };
     Event::CommandResult { request_id, result }

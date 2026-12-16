@@ -29,8 +29,8 @@ use std::sync::Mutex;
 
 use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
 use arrakis_types::{
-    BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
-    SubmitOrder, Subscription, Symbol,
+    BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network, Order,
+    OrderId, SubmitOrder, Subscription, Symbol,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -131,6 +131,7 @@ impl OkxConfig {
 #[derive(Debug)]
 pub struct Okx {
     market_type: MarketType,
+    network: Network,
     rest: RestClient,
     ws_public_url: String,
     ws_private_url: String,
@@ -168,6 +169,11 @@ impl Okx {
         };
         Ok(Self {
             market_type: config.market_type,
+            network: if config.demo_trading {
+                Network::Testnet
+            } else {
+                Network::Mainnet
+            },
             rest: RestClient::new(&config.rest_url, keys, config.demo_trading)?,
             ws_public_url: config.ws_public_url,
             ws_private_url: config.ws_private_url,
@@ -245,6 +251,10 @@ impl ExchangeApi for Okx {
 
     fn market_type(&self) -> MarketType {
         self.market_type
+    }
+
+    fn network(&self) -> Network {
+        self.network
     }
 
     async fn query_markets(&self) -> Result<Vec<Market>> {

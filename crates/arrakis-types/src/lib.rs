@@ -17,6 +17,7 @@ mod order;
 mod subscription;
 mod time;
 mod trade;
+mod venue;
 
 pub use balance::{Balance, BalanceMap};
 pub use command::{Command, CommandOutput, ExchangeError, RequestId};
@@ -31,3 +32,4 @@ pub use rust_decimal::Decimal;
 pub use subscription::Subscription;
 pub use time::Timestamp;
 pub use trade::{BookTicker, PriceLevel, PublicTrade, Trade};
+pub use venue::{Network, Product, Venue};

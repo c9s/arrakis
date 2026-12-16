@@ -117,16 +117,18 @@ fn warmup_refuses_orders_then_goes_live() {
         Ok(())
     });
     s.warmup = 2;
-    let id = e.add_strategy(session(), Box::new(s)).unwrap();
-    assert_eq!(e.warmup_plan(id).0, 2);
+    e.add_strategy(session(), Box::new(s)).unwrap();
+    let requests = e.warmup_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].limit, 2);
 
-    e.warmup(
-        id,
-        &[
+    e.warmup(vec![(
+        requests[0].clone(),
+        vec![
             kline(0, Price::new(dec!(1)), true),
             kline(1, Price::new(dec!(2)), false),
         ],
-    );
+    )]);
     e.start().unwrap();
     assert_eq!(entries(&log), ["s:kline:1:warmup", "s:start"]);
     assert_eq!(

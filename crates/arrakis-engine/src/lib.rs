@@ -22,9 +22,10 @@ mod runtime;
 mod session;
 mod strategy;
 
+pub use arrakis_marketdata::{KLineSeries, MarketData, Topic};
 pub use clock::{Clock, LiveClock, ManualClock};
 pub use context::{Context, OrderError};
-pub use engine::{Engine, EngineError, StrategyId};
+pub use engine::{Engine, EngineError, KLineRequest, StrategyId};
 pub use order_store::{CancelState, OrderStore, TrackedOrder};
 pub use position::Position;
 pub use runtime::{Runtime, RuntimeError};

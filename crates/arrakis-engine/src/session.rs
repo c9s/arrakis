@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use arrakis_types::{
-    Balance, BalanceMap, BookTicker, Currency, ExchangeId, Market, MarketType, Order, OrderId,
-    Price, SessionId, Symbol,
+    Balance, BalanceMap, BookTicker, Currency, ExchangeId, Market, MarketType, Network, Order,
+    OrderId, Price, SessionId, Symbol, Venue,
 };
 
 /// What the engine knows about one exchange account: trading rules,
@@ -13,6 +13,7 @@ pub struct SessionState {
     pub id: SessionId,
     pub exchange: ExchangeId,
     pub market_type: MarketType,
+    pub network: Network,
     markets: HashMap<Symbol, Market>,
     balances: BalanceMap,
     open_orders: HashMap<OrderId, Order>,
@@ -36,6 +37,7 @@ impl SessionState {
             id,
             exchange,
             market_type,
+            network: Network::Mainnet,
             markets: markets.into_iter().map(|m| (m.symbol.clone(), m)).collect(),
             balances: BalanceMap::new(),
             open_orders: HashMap::new(),
@@ -45,6 +47,17 @@ impl SessionState {
             user_connected: false,
             user_resync_needed: false,
         }
+    }
+
+    /// The same session on the exchange's test network.
+    pub fn with_network(mut self, network: Network) -> Self {
+        self.network = network;
+        self
+    }
+
+    /// Where this session's market data comes from.
+    pub fn venue(&self) -> Venue {
+        Venue::new(self.exchange, self.market_type, self.network)
     }
 
     pub fn market(&self, symbol: &Symbol) -> Option<&Market> {

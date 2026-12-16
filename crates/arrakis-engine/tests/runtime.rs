@@ -157,7 +157,8 @@ async fn bootstrap_warmup_trade_and_shutdown() {
 
     wait_until(&log, "start", |l| l.iter().any(|e| e == "s:start")).await;
     market_tx
-        .send(MarketEvent::KLine(kline(10, Price::new(dec!(30000)), true)))
+        // Minute 3 was still forming during warmup; now it closes.
+        .send(MarketEvent::KLine(kline(3, Price::new(dec!(30000)), true)))
         .await
         .unwrap();
     wait_until(&log, "filled order", |l| {

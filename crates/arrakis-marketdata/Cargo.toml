@@ -1,0 +1,18 @@
+[package]
+name = "arrakis-marketdata"
+description = "Market data core for arrakis: venue-keyed topics and validated kline series, free of I/O so it runs inside the engine or behind a service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-types.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+
+[lints]
+workspace = true

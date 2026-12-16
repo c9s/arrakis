@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BalanceMap, Order, OrderId, SessionId, SubmitOrder, Symbol};
+use crate::{
+    BalanceMap, Interval, KLine, Order, OrderId, SessionId, SubmitOrder, Symbol, Timestamp,
+};
 
 /// Correlates a [`Command`] with its [`Event::CommandResult`](crate::Event::CommandResult).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -46,6 +48,17 @@ pub enum Command {
         request_id: RequestId,
         session: SessionId,
     },
+    /// Klines whose start time is in `start..=end`, oldest first, at most
+    /// `limit`. Used to fill gaps in a live kline series.
+    QueryKLines {
+        request_id: RequestId,
+        session: SessionId,
+        symbol: Symbol,
+        interval: Interval,
+        start: Timestamp,
+        end: Timestamp,
+        limit: u16,
+    },
 }
 
 impl Command {
@@ -55,7 +68,8 @@ impl Command {
             | Self::CancelOrder { request_id, .. }
             | Self::CancelAllOrders { request_id, .. }
             | Self::QueryOpenOrders { request_id, .. }
-            | Self::QueryBalances { request_id, .. } => request_id,
+            | Self::QueryBalances { request_id, .. }
+            | Self::QueryKLines { request_id, .. } => request_id,
         }
     }
 
@@ -65,7 +79,8 @@ impl Command {
             | Self::CancelOrder { session, .. }
             | Self::CancelAllOrders { session, .. }
             | Self::QueryOpenOrders { session, .. }
-            | Self::QueryBalances { session, .. } => session,
+            | Self::QueryBalances { session, .. }
+            | Self::QueryKLines { session, .. } => session,
         }
     }
 }
@@ -78,6 +93,7 @@ pub enum CommandOutput {
     OrdersCanceled(Vec<OrderId>),
     OpenOrders(Vec<Order>),
     Balances(BalanceMap),
+    KLines(Vec<KLine>),
 }
 
 /// A failed exchange request. Cloneable so it can travel inside events.

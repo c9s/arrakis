@@ -30,7 +30,7 @@ mod stream;
 use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery, Result};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, MarginSideEffect, Market, MarketType,
-    Order, OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
+    Network, Order, OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
 };
 use reqwest::Method;
 
@@ -143,6 +143,7 @@ impl BinanceConfig {
 #[derive(Debug, Clone)]
 pub struct Binance {
     market_type: MarketType,
+    network: Network,
     endpoints: Endpoints,
     rest: RestClient,
     /// Set exactly for isolated margin sessions.
@@ -182,6 +183,11 @@ impl Binance {
         let rest = RestClient::new(rest_url, config.credentials)?;
         Ok(Self {
             market_type: config.market_type,
+            network: if config.testnet {
+                Network::Testnet
+            } else {
+                Network::Mainnet
+            },
             endpoints,
             rest,
             isolated: config.isolated_symbol,
@@ -323,6 +329,10 @@ impl ExchangeApi for Binance {
 
     fn market_type(&self) -> MarketType {
         self.market_type
+    }
+
+    fn network(&self) -> Network {
+        self.network
     }
 
     async fn query_markets(&self) -> Result<Vec<Market>> {
