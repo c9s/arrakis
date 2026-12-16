@@ -67,6 +67,9 @@ pub(crate) fn subscribe_message(sub: &Subscription, local: &str) -> Result<Value
             let tf = convert::time_frame(*interval).map_err(|e| e.to_string())?;
             json!({"event": "subscribe", "channel": "candles", "key": format!("trade:{tf}:{local}")})
         }
+        Subscription::Depth { .. } => {
+            return Err("Bitfinex order book depth is not supported yet".into());
+        }
     })
 }
 

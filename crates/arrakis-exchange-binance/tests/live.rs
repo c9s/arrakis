@@ -33,10 +33,11 @@ use std::time::Duration;
 
 use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
+use arrakis_marketdata::{BookApplied, OrderBook};
 use arrakis_types::{
-    AccountEvent, ConnectionState, Currency, Decimal, Event, ExchangeError, Interval, Market,
-    MarketEvent, MarketType, OrderId, OrderKind, OrderStatus, Price, Quantity, SessionId, Side,
-    StreamKind, SubmitOrder, Subscription, Symbol, TimeInForce,
+    AccountEvent, BookUpdate, ConnectionState, Currency, Decimal, Event, ExchangeError, Interval,
+    Market, MarketEvent, MarketType, OrderId, OrderKind, OrderStatus, Price, Quantity, SessionId,
+    Side, StreamKind, SubmitOrder, Subscription, Symbol, TimeInForce,
 };
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -235,6 +236,64 @@ async fn market_stream_delivers_data() {
         .await
         .expect("stream stops when sink closes")
         .unwrap();
+}
+
+/// Streams `symbol`'s depth until the book has had a snapshot and `deltas`
+/// deltas, checking it stays sane throughout.
+async fn run_depth_sync(ex: Binance, symbol: Symbol, deltas: usize) {
+    let (tx, mut rx) = mpsc::channel(4096);
+    let sink = EventSink::new(SessionId::new("binance"), StreamKind::Market, tx);
+    ex.check_subscription(&Subscription::Depth {
+        symbol: symbol.clone(),
+    })
+    .unwrap();
+    let subs = vec![Subscription::Depth {
+        symbol: symbol.clone(),
+    }];
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+
+    let mut book = OrderBook::new(symbol);
+    let (mut snapshots, mut applied) = (0, 0);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while applied < deltas {
+        let ev = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("timed out: {snapshots} snapshots, {applied} deltas"))
+            .unwrap();
+        let Event::Market {
+            event: MarketEvent::Book(update),
+            ..
+        } = ev
+        else {
+            continue;
+        };
+        match &update {
+            BookUpdate::Snapshot(_) => snapshots += 1,
+            BookUpdate::Delta(_) => assert!(book.is_synced(), "delta before snapshot"),
+            BookUpdate::Stale { .. } => panic!("book went stale: {update:?}"),
+        }
+        if book.apply(&update) == BookApplied::Updated && matches!(update, BookUpdate::Delta(_)) {
+            applied += 1;
+        }
+        let (bid, ask) = (book.best_bid().unwrap(), book.best_ask().unwrap());
+        assert!(bid.price < ask.price, "crossed book: {bid:?} / {ask:?}");
+    }
+    assert_eq!(snapshots, 1);
+    let (bids, asks) = book.depth();
+    assert!(bids >= 100 && asks >= 100, "depth {bids}/{asks}");
+
+    drop(rx);
+    timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops when sink closes")
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn depth_stream_keeps_a_book_in_sync() {
+    load_env();
+    run_depth_sync(exchange(None), btcusdt(), 20).await;
 }
 
 #[tokio::test]
@@ -827,6 +886,18 @@ async fn futures_markets_klines_and_market_stream() {
         .await
         .expect("stream stops when sink closes")
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn futures_depth_stream_keeps_a_book_in_sync() {
+    load_env();
+    run_depth_sync(
+        exchange_for(MarketType::UsdtFutures, None),
+        futures_symbol(),
+        20,
+    )
+    .await;
 }
 
 #[tokio::test]

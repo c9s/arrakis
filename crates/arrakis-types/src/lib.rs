@@ -6,6 +6,7 @@
 //! [`Command`]).
 
 mod balance;
+mod book;
 mod command;
 mod event;
 mod id;
@@ -20,6 +21,7 @@ mod trade;
 mod venue;
 
 pub use balance::{Balance, BalanceMap};
+pub use book::{BookLevels, BookUpdate};
 pub use command::{Command, CommandOutput, ExchangeError, RequestId};
 pub use event::{AccountEvent, ConnectionState, Event, MarketEvent, StreamKind};
 pub use id::{ClientOrderId, Currency, ExchangeId, OrderId, SessionId, Symbol, TradeId};

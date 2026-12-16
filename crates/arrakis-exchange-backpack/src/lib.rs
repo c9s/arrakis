@@ -301,8 +301,13 @@ impl ExchangeApi for Backpack {
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         let mut streams = Vec::with_capacity(subscriptions.len());
         for sub in &subscriptions {
-            match self.local_symbol(sub.symbol()).await {
-                Ok(local) => streams.push(stream::stream_name(sub, &local)),
+            match self
+                .local_symbol(sub.symbol())
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|local| stream::stream_name(sub, &local))
+            {
+                Ok(name) => streams.push(name),
                 Err(error) => {
                     tracing::error!(session = %sink.session(), symbol = %sub.symbol(), %error, "Backpack subscription skipped");
                 }

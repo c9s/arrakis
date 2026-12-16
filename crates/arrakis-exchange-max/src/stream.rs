@@ -32,9 +32,9 @@ fn options() -> WsOptions {
 pub(crate) fn subscribe_message(subs: &[Subscription]) -> Value {
     let subscriptions: Vec<Value> = subs
         .iter()
-        .map(|sub| {
+        .filter_map(|sub| {
             let market = convert::local_symbol(sub.symbol());
-            match sub {
+            Some(match sub {
                 Subscription::KLine { interval, .. } => {
                     json!({"channel": "kline", "market": market, "resolution": interval.as_str()})
                 }
@@ -42,7 +42,11 @@ pub(crate) fn subscribe_message(subs: &[Subscription]) -> Value {
                     json!({"channel": "book", "market": market, "depth": 1})
                 }
                 Subscription::Trade { .. } => json!({"channel": "trade", "market": market}),
-            }
+                Subscription::Depth { .. } => {
+                    tracing::error!(%market, "MAX order book depth is not supported yet; skipped");
+                    return None;
+                }
+            })
         })
         .collect();
     json!({"action": "sub", "subscriptions": subscriptions, "id": "arrakis"})

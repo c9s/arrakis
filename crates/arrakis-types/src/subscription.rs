@@ -7,17 +7,29 @@ use crate::{Interval, Symbol};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "channel", rename_all = "snake_case")]
 pub enum Subscription {
-    KLine { symbol: Symbol, interval: Interval },
-    BookTicker { symbol: Symbol },
-    Trade { symbol: Symbol },
+    KLine {
+        symbol: Symbol,
+        interval: Interval,
+    },
+    BookTicker {
+        symbol: Symbol,
+    },
+    Trade {
+        symbol: Symbol,
+    },
+    /// The full order book, kept in sync from a snapshot plus deltas.
+    Depth {
+        symbol: Symbol,
+    },
 }
 
 impl Subscription {
     pub fn symbol(&self) -> &Symbol {
         match self {
-            Self::KLine { symbol, .. } | Self::BookTicker { symbol } | Self::Trade { symbol } => {
-                symbol
-            }
+            Self::KLine { symbol, .. }
+            | Self::BookTicker { symbol }
+            | Self::Trade { symbol }
+            | Self::Depth { symbol } => symbol,
         }
     }
 }

@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use arrakis_marketdata::{MarketData, Pushed, Topic};
+use arrakis_marketdata::{BookApplied, MarketData, Pushed, Topic};
 use arrakis_types::{
-    AccountEvent, Command, CommandOutput, ConnectionState, Event, ExchangeError, Interval, KLine,
-    MarketEvent, Order, SessionId, StreamKind, Subscription, Symbol, Timestamp, Trade, TradeId,
+    AccountEvent, BookTicker, BookUpdate, Command, CommandOutput, ConnectionState, Event,
+    ExchangeError, Interval, KLine, MarketEvent, Order, SessionId, StreamKind, Subscription,
+    Symbol, Timestamp, Trade, TradeId,
 };
 
 use crate::dispatch::{Dispatcher, Pending};
@@ -76,6 +77,10 @@ pub struct Engine<C: Clock = LiveClock> {
     slots: Vec<Slot>,
     dispatch: Dispatcher,
     market_data: MarketData,
+    /// The session whose stream feeds each order book. Book deltas are not
+    /// idempotent across streams, so one session per venue streams a book
+    /// and the others' strategies read it.
+    book_owners: HashMap<Topic, SessionId>,
 }
 
 /// Klines to fetch before going live: the newest `limit` closed klines of
@@ -93,6 +98,7 @@ pub struct KLineRequest {
 enum Hook<'e> {
     KLine(&'e KLine),
     Market(&'e MarketEvent),
+    Book(&'e Topic),
     OrderUpdate(&'e Order),
     Rejected(&'e arrakis_types::SubmitOrder, &'e ExchangeError),
     Trade(&'e Trade),
@@ -109,6 +115,7 @@ impl<C: Clock> Engine<C> {
             slots: Vec::new(),
             dispatch,
             market_data: MarketData::new(),
+            book_owners: HashMap::new(),
         }
     }
 
@@ -136,9 +143,16 @@ impl<C: Clock> Engine<C> {
         let warmup = strategy.kline_warmup();
         let venue = self.sessions[&session].venue();
         for sub in &subscriptions {
-            if let Subscription::KLine { symbol, interval } = sub {
-                self.market_data
-                    .track_klines(venue, symbol.clone(), *interval, warmup);
+            match sub {
+                Subscription::KLine { symbol, interval } => {
+                    self.market_data
+                        .track_klines(venue, symbol.clone(), *interval, warmup);
+                }
+                Subscription::Depth { symbol } => {
+                    let topic = self.market_data.track_book(venue, symbol.clone());
+                    self.book_owners.entry(topic).or_insert(session.clone());
+                }
+                Subscription::BookTicker { .. } | Subscription::Trade { .. } => {}
             }
         }
         self.slots.push(Slot {
@@ -178,12 +192,23 @@ impl<C: Clock> Engine<C> {
         self.slots[id.0].positions.get(symbol)
     }
 
-    /// Every market data channel any strategy on `session` needs.
+    /// Every market data channel `session`'s stream must carry: what its
+    /// strategies subscribed to, except order books another session on the
+    /// venue streams already.
     pub fn subscriptions(&self, session: &SessionId) -> BTreeSet<Subscription> {
+        let Some(venue) = self.sessions.get(session).map(SessionState::venue) else {
+            return BTreeSet::new();
+        };
         self.slots
             .iter()
             .filter(|s| &s.session == session)
             .flat_map(|s| s.subscriptions.iter().cloned())
+            .filter(|sub| match sub {
+                Subscription::Depth { .. } => {
+                    self.book_owners.get(&Topic::new(venue, sub.clone())) == Some(session)
+                }
+                _ => true,
+            })
             .collect()
     }
 
@@ -269,7 +294,7 @@ impl<C: Clock> Engine<C> {
                 let s = &starts[&topic];
                 s[s.len().saturating_sub(n)]
             };
-            for id in self.kline_subscribers(&topic) {
+            for id in self.subscribers(&topic) {
                 let warmup = self.slots[id.0].warmup;
                 if warmup > 0 && kline.start_time >= first(warmup) {
                     self.call(id, false, Hook::KLine(&kline));
@@ -356,6 +381,13 @@ impl<C: Clock> Engine<C> {
                     symbol: t.symbol.clone(),
                 }
             }
+            MarketEvent::Book(update) => {
+                let topic = Topic::depth(state.venue(), update.symbol().clone());
+                if self.book_owners.get(&topic) == Some(session) {
+                    self.on_book(&topic, &update);
+                }
+                return;
+            }
         };
         for i in 0..self.slots.len() {
             let slot = &self.slots[i];
@@ -394,9 +426,50 @@ impl<C: Clock> Engine<C> {
         }
     }
 
+    fn on_book(&mut self, topic: &Topic, update: &BookUpdate) {
+        let Some(book) = self.market_data.book_mut(topic) else {
+            return;
+        };
+        match book.apply(update) {
+            BookApplied::Updated => {
+                // Keep the top of book current for reference prices.
+                if let (Some(bid), Some(ask)) = (book.best_bid(), book.best_ask()) {
+                    let ticker = BookTicker {
+                        symbol: book.symbol().clone(),
+                        bid,
+                        ask,
+                        updated_at: book.updated_at(),
+                    };
+                    for state in self.sessions.values_mut() {
+                        if state.venue() == topic.venue {
+                            state.set_book_ticker(ticker.clone());
+                        }
+                    }
+                }
+                for id in self.subscribers(topic) {
+                    self.call(id, true, Hook::Book(topic));
+                }
+            }
+            BookApplied::Stale => tracing::warn!(%topic, "order book out of sync"),
+            BookApplied::Ignored => {}
+        }
+    }
+
+    /// Marks the books `session` streams out of sync.
+    fn invalidate_books(&mut self, session: &SessionId) {
+        for (topic, owner) in &self.book_owners {
+            if owner == session
+                && let Some(book) = self.market_data.book_mut(topic)
+                && book.invalidate() == BookApplied::Stale
+            {
+                tracing::warn!(%topic, "order book stream disconnected");
+            }
+        }
+    }
+
     /// Strategies whose session is on the topic's venue and who subscribed
     /// to its channel.
-    fn kline_subscribers(&self, topic: &Topic) -> Vec<StrategyId> {
+    fn subscribers(&self, topic: &Topic) -> Vec<StrategyId> {
         (0..self.slots.len())
             .filter(|&i| {
                 let slot = &self.slots[i];
@@ -408,7 +481,7 @@ impl<C: Clock> Engine<C> {
     }
 
     fn deliver_klines(&mut self, topic: &Topic, klines: &[KLine]) {
-        let targets = self.kline_subscribers(topic);
+        let targets = self.subscribers(topic);
         for kline in klines {
             for &id in &targets {
                 self.call(id, true, Hook::KLine(kline));
@@ -527,7 +600,12 @@ impl<C: Clock> Engine<C> {
             return;
         };
         match stream {
-            StreamKind::Market => s.market_connected = connected,
+            StreamKind::Market => {
+                s.market_connected = connected;
+                if !connected {
+                    self.invalidate_books(session);
+                }
+            }
             StreamKind::User if !connected => {
                 s.user_connected = false;
                 s.user_resync_needed = true;
@@ -701,7 +779,12 @@ impl<C: Clock> Engine<C> {
         let s = slot.strategy.as_mut();
         match hook {
             Hook::KLine(k) => s.on_kline_closed(&mut ctx, k),
-            Hook::Market(MarketEvent::KLine(_)) => Ok(()), // klines go through Hook::KLine
+            // Klines and books go through their own hooks, from market data.
+            Hook::Market(MarketEvent::KLine(_) | MarketEvent::Book(_)) => Ok(()),
+            Hook::Book(topic) => match self.market_data.book(topic) {
+                Some(book) => s.on_order_book(&mut ctx, book),
+                None => Ok(()),
+            },
             Hook::Market(MarketEvent::BookTicker(t)) => s.on_book_ticker(&mut ctx, t),
             Hook::Market(MarketEvent::Trade(t)) => s.on_market_trade(&mut ctx, t),
             Hook::OrderUpdate(o) => s.on_order_update(&mut ctx, o),

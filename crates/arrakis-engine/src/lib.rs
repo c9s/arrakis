@@ -22,7 +22,7 @@ mod runtime;
 mod session;
 mod strategy;
 
-pub use arrakis_marketdata::{KLineSeries, MarketData, Topic};
+pub use arrakis_marketdata::{KLineSeries, MarketData, OrderBook, Topic};
 pub use clock::{Clock, LiveClock, ManualClock};
 pub use context::{Context, OrderError};
 pub use engine::{Engine, EngineError, KLineRequest, StrategyId};

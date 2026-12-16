@@ -33,6 +33,8 @@ pub enum RuntimeError {
 trait SessionDriver: Send + Sync {
     fn id(&self) -> &SessionId;
 
+    fn check_subscription(&self, subscription: &Subscription) -> Result<(), ExchangeError>;
+
     /// Markets, balances, and open orders of `symbols`.
     fn bootstrap(&self, symbols: Vec<Symbol>)
     -> BoxFuture<'_, Result<SessionState, ExchangeError>>;
@@ -61,6 +63,10 @@ struct ExchangeSession<E> {
 impl<E: ExchangeApi> SessionDriver for ExchangeSession<E> {
     fn id(&self) -> &SessionId {
         &self.id
+    }
+
+    fn check_subscription(&self, subscription: &Subscription) -> Result<(), ExchangeError> {
+        self.exchange.check_subscription(subscription)
     }
 
     fn bootstrap(
@@ -200,8 +206,15 @@ impl Runtime {
 
         let mut symbols: HashMap<SessionId, BTreeSet<Symbol>> = HashMap::new();
         for (session, strategy) in &strategies {
-            if driver(session).is_none() {
+            let Some(d) = driver(session) else {
                 return Err(EngineError::UnknownSession(session.clone()).into());
+            };
+            for subscription in strategy.subscriptions() {
+                d.check_subscription(&subscription)
+                    .map_err(|error| RuntimeError::Exchange {
+                        session: session.clone(),
+                        error,
+                    })?;
             }
             symbols
                 .entry(session.clone())

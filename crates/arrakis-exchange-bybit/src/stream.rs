@@ -46,6 +46,9 @@ pub(crate) fn topic(sub: &Subscription) -> Result<String, String> {
         ),
         Subscription::BookTicker { .. } => format!("orderbook.1.{symbol}"),
         Subscription::Trade { .. } => format!("publicTrade.{symbol}"),
+        Subscription::Depth { .. } => {
+            return Err("Bybit order book depth is not supported yet".into());
+        }
     })
 }
 

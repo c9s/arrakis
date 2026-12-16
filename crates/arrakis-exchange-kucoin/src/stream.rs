@@ -88,6 +88,9 @@ pub(crate) fn market_topics(
             }
             Subscription::BookTicker { .. } => tickers.push(symbol),
             Subscription::Trade { .. } => matches.push(symbol),
+            Subscription::Depth { .. } => {
+                return Err("KuCoin order book depth is not supported yet".into());
+            }
         }
     }
     for (prefix, mut symbols) in [("/market/ticker:", tickers), ("/market/match:", matches)] {

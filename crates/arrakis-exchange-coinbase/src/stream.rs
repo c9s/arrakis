@@ -197,6 +197,9 @@ async fn plan(cb: &Coinbase, subs: &[Subscription]) -> Result<Plan, StreamError>
             Subscription::KLine { symbol, interval } => {
                 plan.klines.push((product, symbol.clone(), *interval));
             }
+            Subscription::Depth { .. } => {
+                tracing::error!(%product, "Coinbase order book depth is not supported yet; skipped");
+            }
         }
     }
     Ok(plan)

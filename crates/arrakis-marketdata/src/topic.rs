@@ -20,6 +20,10 @@ impl Topic {
         Self::new(venue, Subscription::KLine { symbol, interval })
     }
 
+    pub fn depth(venue: Venue, symbol: Symbol) -> Self {
+        Self::new(venue, Subscription::Depth { symbol })
+    }
+
     pub fn symbol(&self) -> &Symbol {
         self.channel.symbol()
     }
@@ -33,6 +37,7 @@ impl fmt::Display for Topic {
             Subscription::KLine { symbol, interval } => write!(f, "kline:{symbol}:{interval}"),
             Subscription::BookTicker { symbol } => write!(f, "book_ticker:{symbol}"),
             Subscription::Trade { symbol } => write!(f, "trade:{symbol}"),
+            Subscription::Depth { symbol } => write!(f, "depth:{symbol}"),
         }
     }
 }

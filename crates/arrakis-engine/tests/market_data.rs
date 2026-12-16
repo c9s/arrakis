@@ -1,5 +1,6 @@
-//! Klines through the engine's market data: shared per venue, delivered in
-//! order, gaps backfilled before later klines reach strategies.
+//! Market data through the engine: klines shared per venue, delivered in
+//! order, gaps backfilled first; order books streamed by one session per
+//! venue and readable only while in sync.
 
 mod common;
 
@@ -7,11 +8,13 @@ use std::sync::{Arc, Mutex};
 
 use arrakis_engine::{Engine, ManualClock, SessionState, Topic};
 use arrakis_types::{
-    Command, CommandOutput, Event, ExchangeError, ExchangeId, Interval, KLine, MarketEvent,
-    MarketType, Network, Price, RequestId, SessionId, Timestamp, Venue,
+    BookLevels, BookUpdate, Command, CommandOutput, ConnectionState, Event, ExchangeError,
+    ExchangeId, Interval, KLine, MarketEvent, MarketType, Network, Price, PriceLevel, Quantity,
+    RequestId, SessionId, StreamKind, Subscription, Timestamp, Venue,
 };
 use common::*;
 use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 
 fn engine(sessions: &[(&str, Network)]) -> Engine<ManualClock> {
     let mut e = Engine::new(ManualClock::new(Timestamp::from_millis(1_700_000_000_000)));
@@ -212,4 +215,156 @@ fn warmup_is_fetched_once_per_topic_and_never_shows_the_future() {
     e.handle(from("a", k(4)));
     assert!(e.take_commands().is_empty());
     assert_eq!(entries(&log), ["long:kline:4:live", "short:kline:4:live"]);
+}
+
+fn depth() -> Subscription {
+    Subscription::Depth { symbol: btcusdt() }
+}
+
+fn book_levels(id: u64, bid: Decimal, ask: Decimal) -> BookLevels {
+    BookLevels {
+        symbol: btcusdt(),
+        bids: vec![PriceLevel {
+            price: Price::new(bid),
+            quantity: Quantity::new(Decimal::ONE),
+        }],
+        asks: vec![PriceLevel {
+            price: Price::new(ask),
+            quantity: Quantity::new(Decimal::ONE),
+        }],
+        update_id: id,
+        event_time: Timestamp::from_millis(i64::try_from(id).unwrap()),
+    }
+}
+
+fn book(session: &str, update: BookUpdate) -> Event {
+    Event::Market {
+        session: SessionId::new(session),
+        event: MarketEvent::Book(update),
+    }
+}
+
+fn depth_recorder(id: &str, log: &Log) -> Recorder {
+    let mut r = Recorder::new(id, log);
+    r.subscriptions = vec![depth()];
+    r
+}
+
+#[test]
+fn order_book_reaches_strategies_only_while_in_sync() {
+    let mut e = engine(&[("a", Network::Mainnet)]);
+    let log = log();
+    let tops = Arc::new(Mutex::new(Vec::new()));
+    let t = Arc::clone(&tops);
+    let mut probe = Recorder::new("probe", &log).on_kline(move |ctx, _| {
+        t.lock()
+            .unwrap()
+            .push(ctx.order_book(&btcusdt()).and_then(|b| b.best_bid()));
+        Ok(())
+    });
+    probe.subscriptions = vec![
+        depth(),
+        Subscription::KLine {
+            symbol: btcusdt(),
+            interval: Interval::M1,
+        },
+    ];
+    e.add_strategy(SessionId::new("a"), Box::new(probe))
+        .unwrap();
+    e.start().unwrap();
+    entries(&log);
+
+    // Deltas before a snapshot are meaningless.
+    e.handle(book(
+        "a",
+        BookUpdate::Delta(book_levels(1, Decimal::from(90), Decimal::from(91))),
+    ));
+    assert!(entries(&log).is_empty());
+    e.handle(from("a", k(0)));
+    assert_eq!(*tops.lock().unwrap(), [None]);
+    entries(&log);
+
+    e.handle(book(
+        "a",
+        BookUpdate::Snapshot(book_levels(10, Decimal::from(100), Decimal::from(101))),
+    ));
+    e.handle(book(
+        "a",
+        BookUpdate::Delta(book_levels(11, dec!(100.5), Decimal::from(101))),
+    ));
+    assert_eq!(
+        entries(&log),
+        ["probe:book:100:live", "probe:book:100.5:live"]
+    );
+    // The session's top of book follows the order book.
+    let ticker = e
+        .session(&SessionId::new("a"))
+        .unwrap()
+        .book_ticker(&btcusdt())
+        .unwrap();
+    assert_eq!(ticker.bid.price, Price::new(dec!(100.5)));
+
+    e.handle(book("a", BookUpdate::Stale { symbol: btcusdt() }));
+    e.handle(from("a", k(1)));
+    entries(&log);
+    let tops = tops.lock().unwrap();
+    assert_eq!(tops[1], None, "a stale book is not readable");
+}
+
+#[test]
+fn market_stream_drop_invalidates_its_books() {
+    let mut e = engine(&[("a", Network::Mainnet)]);
+    let log = log();
+    e.add_strategy(SessionId::new("a"), Box::new(depth_recorder("s", &log)))
+        .unwrap();
+    e.start().unwrap();
+    e.handle(book(
+        "a",
+        BookUpdate::Snapshot(book_levels(10, Decimal::from(100), Decimal::from(101))),
+    ));
+    entries(&log);
+    e.handle(Event::Connection {
+        session: SessionId::new("a"),
+        stream: StreamKind::Market,
+        state: ConnectionState::Disconnected,
+    });
+    // Deltas stay ignored until the reconnected stream sends a snapshot.
+    e.handle(book(
+        "a",
+        BookUpdate::Delta(book_levels(11, Decimal::from(99), Decimal::from(101))),
+    ));
+    assert!(entries(&log).is_empty());
+    e.handle(book(
+        "a",
+        BookUpdate::Snapshot(book_levels(20, Decimal::from(98), Decimal::from(101))),
+    ));
+    assert_eq!(entries(&log), ["s:book:98:live"]);
+}
+
+#[test]
+fn one_session_per_venue_streams_a_book() {
+    let mut e = engine(&[("a", Network::Mainnet), ("b", Network::Mainnet)]);
+    let log = log();
+    e.add_strategy(SessionId::new("a"), Box::new(depth_recorder("x", &log)))
+        .unwrap();
+    e.add_strategy(SessionId::new("b"), Box::new(depth_recorder("y", &log)))
+        .unwrap();
+    e.start().unwrap();
+    entries(&log);
+    assert!(e.subscriptions(&SessionId::new("a")).contains(&depth()));
+    assert!(
+        !e.subscriptions(&SessionId::new("b")).contains(&depth()),
+        "b reads a's book instead of streaming its own"
+    );
+
+    e.handle(book(
+        "b",
+        BookUpdate::Snapshot(book_levels(10, Decimal::from(1), Decimal::from(2))),
+    ));
+    assert!(entries(&log).is_empty(), "not the owner's stream");
+    e.handle(book(
+        "a",
+        BookUpdate::Snapshot(book_levels(10, Decimal::from(100), Decimal::from(101))),
+    ));
+    assert_eq!(entries(&log), ["x:book:100:live", "y:book:100:live"]);
 }

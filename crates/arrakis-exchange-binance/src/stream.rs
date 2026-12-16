@@ -1,5 +1,6 @@
 //! Market data (combined stream) and user data (WebSocket API) streams.
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use arrakis_exchange::ws::connection_error;
@@ -7,11 +8,15 @@ use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, MarketEvent, MarketType, PriceLevel, PublicTrade, Side, Subscription,
-    Symbol, Timestamp, TradeId,
+    AccountEvent, BookTicker, BookUpdate, MarketEvent, MarketType, PriceLevel, PublicTrade, Side,
+    Subscription, Symbol, Timestamp, TradeId,
 };
 
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+
 use crate::convert;
+use crate::depth::{DepthSource, DepthSync, OnDiff, OnSnapshot, parse_depth_message};
 use crate::model::ListenKey;
 use crate::model::{
     CombinedMessage, ExecutionReport, FuturesOrderUpdate, OutboundAccountPosition, UserEventType,
@@ -41,17 +46,23 @@ pub(crate) fn stream_name(sub: &Subscription, futures: bool) -> String {
         Subscription::BookTicker { .. } => format!("{symbol}@bookTicker"),
         Subscription::Trade { .. } if futures => format!("{symbol}@aggTrade"),
         Subscription::Trade { .. } => format!("{symbol}@trade"),
+        Subscription::Depth { .. } => format!("{symbol}@depth@100ms"),
     }
 }
 
-pub(crate) async fn run_market_stream(ws_base: &str, subs: Vec<Subscription>, sink: EventSink) {
+pub(crate) async fn run_market_stream(
+    ws_base: &str,
+    depth: DepthSource<'_>,
+    subs: Vec<Subscription>,
+    sink: EventSink,
+) {
     if subs.is_empty() {
         return;
     }
     let names: Vec<String> = subs.iter().map(|s| stream_name(s, false)).collect();
     let url = combined_url(ws_base, &names);
     reconnect_loop("binance-market", &sink, || {
-        market_connection(&url, IDLE_TIMEOUT, &sink)
+        market_connection(&url, IDLE_TIMEOUT, depth, &sink)
     })
     .await;
 }
@@ -61,12 +72,16 @@ fn combined_url(base: &str, names: &[String]) -> String {
 }
 
 /// Futures market data lives on two hosts: `<base>/public` for book
-/// tickers (high frequency) and `<base>/market` for trades and klines.
+/// tickers and depth (high frequency) and `<base>/market` for trades and
+/// klines.
 /// Returns the URLs to connect, one per host in use.
 pub(crate) fn futures_market_urls(base: &str, subs: &[Subscription]) -> Vec<String> {
-    let (public, market): (Vec<_>, Vec<_>) = subs
-        .iter()
-        .partition(|s| matches!(s, Subscription::BookTicker { .. }));
+    let (public, market): (Vec<_>, Vec<_>) = subs.iter().partition(|s| {
+        matches!(
+            s,
+            Subscription::BookTicker { .. } | Subscription::Depth { .. }
+        )
+    });
     [("public", public), ("market", market)]
         .into_iter()
         .filter(|(_, subs)| !subs.is_empty())
@@ -82,6 +97,7 @@ pub(crate) fn futures_market_urls(base: &str, subs: &[Subscription]) -> Vec<Stri
 /// events; a drop on either marks the market stream disconnected.
 pub(crate) async fn run_futures_market_stream(
     ws_base: &str,
+    depth: DepthSource<'_>,
     subs: Vec<Subscription>,
     sink: EventSink,
 ) {
@@ -90,7 +106,7 @@ pub(crate) async fn run_futures_market_stream(
         let sink = sink.clone();
         async move {
             reconnect_loop("binance-futures-market", &sink, || {
-                market_connection(url, FUTURES_IDLE_TIMEOUT, &sink)
+                market_connection(url, FUTURES_IDLE_TIMEOUT, depth, &sink)
             })
             .await;
         }
@@ -98,16 +114,88 @@ pub(crate) async fn run_futures_market_stream(
     futures_util::future::join_all(streams).await;
 }
 
-async fn market_connection(url: &str, idle: Duration, sink: &EventSink) -> Result<(), StreamError> {
+/// Pause before fetching a depth snapshot again after a failure.
+const SNAPSHOT_RETRY: Duration = Duration::from_secs(1);
+
+async fn market_connection(
+    url: &str,
+    idle: Duration,
+    depth: DepthSource<'_>,
+    sink: &EventSink,
+) -> Result<(), StreamError> {
     let mut ws = WsConnection::connect(url, ws_options(idle)).await?;
     tracing::info!(session = %sink.session(), "binance market stream connected");
     ws.mark_connected(sink).await?;
+    // Order books start over on every connection: diffs from before it
+    // cannot be bridged.
+    let mut books: HashMap<Symbol, DepthSync> = HashMap::new();
+    let mut fetching: HashSet<Symbol> = HashSet::new();
+    let mut snapshots = FuturesUnordered::new();
     loop {
-        let text = ws.recv(sink).await?;
-        match parse_market_message(&text) {
-            Ok(Some(event)) => sink.market(event).await?,
-            Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, message = %text, "bad market message"),
+        tokio::select! {
+            text = ws.recv(sink) => {
+                let text = text?;
+                let diff = match parse_depth_message(&text) {
+                    Ok(Some(diff)) => diff,
+                    Ok(None) => {
+                        match parse_market_message(&text) {
+                            Ok(Some(event)) => sink.market(event).await?,
+                            Ok(None) => {}
+                            Err(e) => tracing::warn!(error = %e, message = %text, "bad market message"),
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, message = %text, "bad depth message");
+                        continue;
+                    }
+                };
+                let symbol = diff.levels.symbol.clone();
+                let book = books
+                    .entry(symbol.clone())
+                    .or_insert_with(|| DepthSync::new(depth.futures));
+                match book.on_diff(diff) {
+                    OnDiff::Update(update) => sink.market(MarketEvent::Book(update)).await?,
+                    OnDiff::Ignored => {}
+                    OnDiff::NeedSnapshot { stale } => {
+                        if stale {
+                            let update = BookUpdate::Stale { symbol: symbol.clone() };
+                            sink.market(MarketEvent::Book(update)).await?;
+                        }
+                        if fetching.insert(symbol.clone()) {
+                            snapshots.push(depth.fetch(symbol, Duration::ZERO));
+                        }
+                    }
+                }
+            }
+            Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
+                let snapshot = match result {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        tracing::warn!(%symbol, %error, "binance depth snapshot failed; retrying");
+                        snapshots.push(depth.fetch(symbol, SNAPSHOT_RETRY));
+                        continue;
+                    }
+                };
+                let Some(book) = books.get_mut(&symbol) else {
+                    continue;
+                };
+                match book.on_snapshot(snapshot) {
+                    OnSnapshot::Synced(updates) => {
+                        fetching.remove(&symbol);
+                        if !updates.is_empty() {
+                            tracing::info!(%symbol, "binance order book in sync");
+                        }
+                        for update in updates {
+                            sink.market(MarketEvent::Book(update)).await?;
+                        }
+                    }
+                    OnSnapshot::Retry => {
+                        tracing::debug!(%symbol, "binance depth snapshot older than the stream; retrying");
+                        snapshots.push(depth.fetch(symbol, SNAPSHOT_RETRY));
+                    }
+                }
+            }
         }
     }
 }

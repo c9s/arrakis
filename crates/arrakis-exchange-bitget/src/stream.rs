@@ -42,6 +42,9 @@ pub(crate) fn channel_arg(sub: &Subscription) -> Result<Value, String> {
         // `books1` is the top of book, pushed as a fresh snapshot each time.
         Subscription::BookTicker { .. } => "books1",
         Subscription::Trade { .. } => "trade",
+        Subscription::Depth { .. } => {
+            return Err("Bitget order book depth is not supported yet".into());
+        }
     };
     Ok(json!({
         "instType": "SPOT",

@@ -70,7 +70,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現貨（API v2，exchange 錢包）：HMAC-SHA384 REST、公開與驗證 WebSocket |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
-| [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列；engine 與日後的行情服務共用 |
+| [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與日後的行情服務共用 |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |

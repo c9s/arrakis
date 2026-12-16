@@ -160,6 +160,7 @@ name = "arrakis-exchange-binance"
 version = "0.2.0"
 dependencies = [
  "arrakis-exchange",
+ "arrakis-marketdata",
  "arrakis-testkit",
  "arrakis-types",
  "dotenvy",

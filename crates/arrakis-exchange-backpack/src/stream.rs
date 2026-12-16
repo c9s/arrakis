@@ -37,14 +37,17 @@ fn options() -> WsOptions {
 
 /// The stream name of a subscription, for a symbol already in Backpack's
 /// form (`SOL_USDC`).
-pub(crate) fn stream_name(sub: &Subscription, local_symbol: &str) -> String {
-    match sub {
+pub(crate) fn stream_name(sub: &Subscription, local_symbol: &str) -> Result<String, String> {
+    Ok(match sub {
         Subscription::BookTicker { .. } => format!("bookTicker.{local_symbol}"),
         Subscription::Trade { .. } => format!("trade.{local_symbol}"),
         Subscription::KLine { interval, .. } => {
             format!("kline.{}.{local_symbol}", interval.as_str())
         }
-    }
+        Subscription::Depth { .. } => {
+            return Err("Backpack order book depth is not supported yet".into());
+        }
+    })
 }
 
 pub(crate) fn subscribe_message(streams: &[String], signature: Option<[String; 4]>) -> Value {
@@ -285,7 +288,10 @@ mod tests {
                 interval: Interval::M5,
             },
         ];
-        let names: Vec<_> = subs.iter().map(|s| stream_name(s, "SOL_USDC")).collect();
+        let names: Vec<_> = subs
+            .iter()
+            .map(|s| stream_name(s, "SOL_USDC").unwrap())
+            .collect();
         assert_eq!(
             names,
             ["bookTicker.SOL_USDC", "trade.SOL_USDC", "kline.5m.SOL_USDC"]
@@ -318,6 +324,7 @@ mod tests {
                         assert_eq!(k.interval, Interval::M1);
                         klines += 1;
                     }
+                    MarketEvent::Book(_) => panic!("Backpack streams no depth"),
                 },
                 Parsed::Ignored => ignored += 1,
                 Parsed::Error(e) => panic!("{e}"),

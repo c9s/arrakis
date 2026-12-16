@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use arrakis_engine::{Context, HookResult, Strategy};
+use arrakis_engine::{Context, HookResult, OrderBook, Strategy};
 use arrakis_types::{
     Amount, Currency, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order,
     OrderId, OrderKind, OrderStatus, Price, Quantity, Side, SubmitOrder, Subscription, Symbol,
@@ -162,6 +162,16 @@ impl Strategy for Recorder {
             Some(f) => f(ctx, kline),
             None => Ok(()),
         }
+    }
+
+    fn on_order_book(&mut self, ctx: &mut Context<'_>, book: &OrderBook) -> HookResult {
+        let mode = if ctx.is_live() { "live" } else { "warmup" };
+        let bid = book
+            .best_bid()
+            .map(|l| l.price.to_string())
+            .unwrap_or_default();
+        self.push(format!("{}:book:{bid}:{mode}", self.id));
+        Ok(())
     }
 
     fn on_order_update(&mut self, _ctx: &mut Context<'_>, order: &Order) -> HookResult {

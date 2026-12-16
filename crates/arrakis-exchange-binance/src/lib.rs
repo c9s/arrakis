@@ -23,6 +23,7 @@
 //! instead of trusting them.
 
 mod convert;
+mod depth;
 mod model;
 mod rest;
 mod stream;
@@ -482,11 +483,26 @@ impl ExchangeApi for Binance {
         Ok(ids)
     }
 
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        if self.market_type.is_futures() {
-            stream::run_futures_market_stream(self.endpoints.market_ws, subscriptions, sink).await;
+        let futures = self.market_type.is_futures();
+        let depth = depth::DepthSource {
+            rest: &self.rest,
+            path: if futures {
+                "/fapi/v1/depth"
+            } else {
+                "/api/v3/depth"
+            },
+            futures,
+        };
+        if futures {
+            stream::run_futures_market_stream(self.endpoints.market_ws, depth, subscriptions, sink)
+                .await;
         } else {
-            stream::run_market_stream(self.endpoints.market_ws, subscriptions, sink).await;
+            stream::run_market_stream(self.endpoints.market_ws, depth, subscriptions, sink).await;
         }
     }
 

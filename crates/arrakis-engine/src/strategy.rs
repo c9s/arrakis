@@ -2,7 +2,7 @@ use arrakis_types::{
     BookTicker, ExchangeError, KLine, Order, PublicTrade, SubmitOrder, Subscription, Trade,
 };
 
-use crate::Context;
+use crate::{Context, OrderBook};
 
 /// Error type strategies return from their hooks.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -48,6 +48,13 @@ pub trait Strategy: Send + 'static {
     }
 
     fn on_market_trade(&mut self, _ctx: &mut Context<'_>, _trade: &PublicTrade) -> HookResult {
+        Ok(())
+    }
+
+    /// A subscribed order book changed. Called only while the book is in
+    /// sync; between a gap or disconnect and the next snapshot,
+    /// [`Context::order_book`] returns `None` and this is not called.
+    fn on_order_book(&mut self, _ctx: &mut Context<'_>, _book: &OrderBook) -> HookResult {
         Ok(())
     }
 

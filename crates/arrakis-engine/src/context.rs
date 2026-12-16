@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use arrakis_marketdata::{KLineSeries, MarketData, Topic};
+use arrakis_marketdata::{KLineSeries, MarketData, OrderBook, Topic};
 use arrakis_types::{
     Balance, ClientOrderId, Command, Currency, Interval, Market, MarketRuleViolation, OrderKind,
     SessionId, SubmitOrder, Symbol, Timestamp,
@@ -73,6 +73,16 @@ impl Context<'_> {
             symbol.clone(),
             interval,
         ))
+    }
+
+    /// The order book of a symbol some strategy on this venue subscribed
+    /// to with [`Subscription::Depth`], while it is in sync.
+    ///
+    /// [`Subscription::Depth`]: arrakis_types::Subscription::Depth
+    pub fn order_book(&self, symbol: &Symbol) -> Option<&OrderBook> {
+        self.market_data
+            .book(&Topic::depth(self.session.venue(), symbol.clone()))
+            .filter(|b| b.is_synced())
     }
 
     pub fn balance(&self, currency: &Currency) -> Option<&Balance> {

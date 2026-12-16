@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Balance, BookTicker, CommandOutput, ExchangeError, KLine, Order, PublicTrade, RequestId,
-    SessionId, Timestamp, Trade,
+    Balance, BookTicker, BookUpdate, CommandOutput, ExchangeError, KLine, Order, PublicTrade,
+    RequestId, SessionId, Timestamp, Trade,
 };
 
 /// Everything the engine reacts to. The I/O layer (websocket streams, REST
@@ -39,6 +39,8 @@ pub enum MarketEvent {
     KLine(KLine),
     BookTicker(BookTicker),
     Trade(PublicTrade),
+    /// Order book depth; see [`Subscription::Depth`](crate::Subscription::Depth).
+    Book(BookUpdate),
 }
 
 /// Private updates about our own account.

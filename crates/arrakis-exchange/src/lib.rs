@@ -87,6 +87,19 @@ pub trait ExchangeApi: Send + Sync + 'static {
         symbol: &Symbol,
     ) -> impl Future<Output = Result<Vec<OrderId>>> + Send;
 
+    /// Refuses a market data channel this adapter cannot stream, so the
+    /// runtime fails at startup instead of a strategy silently getting no
+    /// data. By default every channel but order book depth is supported.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        match subscription {
+            Subscription::Depth { symbol } => Err(ExchangeError::Unsupported(format!(
+                "{} order book depth ({symbol}) is not implemented yet",
+                self.exchange().as_str()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     /// Streams public market data into `sink` until the sink is closed,
     /// reconnecting on its own and reporting each connect and disconnect.
     fn run_market_stream(

@@ -310,15 +310,10 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
     }
 
     for (name, session) in &config.sessions {
-        let symbols: BTreeSet<Symbol> = built
+        let symbols: BTreeSet<Subscription> = built
             .iter()
             .filter(|(s, _)| s.as_str() == name)
             .flat_map(|(_, strategy)| strategy.subscriptions())
-            .map(|sub| match sub {
-                Subscription::KLine { symbol, .. }
-                | Subscription::BookTicker { symbol }
-                | Subscription::Trade { symbol } => symbol,
-            })
             .collect();
         match session.exchange {
             ExchangeId::Binance => probe(name, &binance(name, session)?, &symbols).await?,
@@ -341,13 +336,19 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
 async fn probe<E: ExchangeApi>(
     name: &str,
     exchange: &E,
-    symbols: &BTreeSet<Symbol>,
+    subscriptions: &BTreeSet<Subscription>,
 ) -> anyhow::Result<()> {
+    for sub in subscriptions {
+        exchange
+            .check_subscription(sub)
+            .with_context(|| format!("session {name:?}"))?;
+    }
+    let symbols: BTreeSet<&Symbol> = subscriptions.iter().map(Subscription::symbol).collect();
     let markets = exchange
         .query_markets()
         .await
         .with_context(|| format!("session {name:?}: loading markets"))?;
-    for symbol in symbols {
+    for &symbol in &symbols {
         if !markets.iter().any(|m| &m.symbol == symbol) {
             bail!("session {name:?}: {symbol} is not traded in this market");
         }
@@ -362,7 +363,7 @@ async fn probe<E: ExchangeApi>(
         balances.len(),
         symbols
             .iter()
-            .map(Symbol::as_str)
+            .map(|s| s.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     );

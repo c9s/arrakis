@@ -39,7 +39,7 @@ quirks, strategy logic), not for structure.
 |---|---|---|
 | `arrakis-types` | done | domain types, `Event` / `Command` |
 | `arrakis-exchange` | done | `ExchangeApi` trait, `execute`, `EventSink`, `reconnect_loop`; shared `ws` (WsConnection), `http` (HttpClient), `auth` (HMAC) for adapters |
-| `arrakis-exchange-binance` | spot, margin, USDT-M futures done | Binance spot, cross and isolated margin (account-wide listen key V2; isolated sessions filter by pair), USDT-M perpetuals (one-way mode; split `/public` `/market` `/private` stream hosts); exchange positions not reported yet |
+| `arrakis-exchange-binance` | spot, margin, USDT-M futures done | Binance spot, cross and isolated margin (account-wide listen key V2; isolated sessions filter by pair), USDT-M perpetuals (one-way mode; split `/public` `/market` `/private` stream hosts); order book depth (diff stream + REST snapshot, `depth.rs`); exchange positions not reported yet |
 | `arrakis-exchange-max` | spot + M wallet done | MAX API v3; private endpoints verified by replay tests only (no MAX key yet) |
 | `arrakis-exchange-bybit` | spot done | Bybit API v5 unified account; linear perpetuals next; private endpoints replay-tested only |
 | `arrakis-exchange-kucoin` | spot done | KuCoin classic spot API; fees on fills not yet fetched; private endpoints replay-tested only |
@@ -49,7 +49,7 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-bitfinex` | spot done | Bitfinex API v2 exchange wallet; integer client ids mapped by hash; private endpoints replay-tested only |
 | `arrakis-exchange-coinbase` | spot done | Coinbase Exchange API; klines aggregated from matches; UUID client ids derived from ours; private endpoints replay-tested only |
 | `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
-| `arrakis-marketdata` | klines done | market data core, sync and I/O-free: `Topic` = venue (exchange, product, network) + channel; `KLineSeries` keeps closed klines in order, holds later ones while a gap is backfilled; the engine owns one `MarketData` and strategies read it via `ctx.klines()`. Order books next; later a pubsub service (gRPC, WebSocket) and pricing/feature engines on top |
+| `arrakis-marketdata` | klines + order books done | market data core, sync and I/O-free: `Topic` = venue (exchange, product, network) + channel; `KLineSeries` keeps closed klines in order, holds later ones while a gap is backfilled; `OrderBook` is built from adapter-checked `BookUpdate`s (snapshot, delta, stale) and readable only while in sync. The engine owns one `MarketData`; strategies read it via `ctx.klines()` / `ctx.order_book()`. Next: a pubsub service (gRPC, WebSocket), then pricing/feature engines on top |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
 | `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |
@@ -68,6 +68,10 @@ One crate per exchange, `crates/arrakis-exchange-<name>`, laid out like `arrakis
 - `model.rs`: wire structs only. `convert.rs`: pure functions wire <-> arrakis types, unit-tested.
 - `stream.rs`: `WsConnection` inside `reconnect_loop`; parsing in pure functions
   (`parse_*_message(text) -> Parsed`) so it is tested without a socket.
+- Order book depth (`Subscription::Depth`): the adapter owns the exchange's sync protocol
+  (sequence ids, checksums, snapshots) as a pure state machine (see Binance `depth.rs`) and
+  emits `BookUpdate::{Snapshot, Delta, Stale}`; the engine never sees a gap. Until an adapter
+  implements it, the default `ExchangeApi::check_subscription` refuses depth at startup.
 - `lib.rs`: `<Name>Config` (market type, credentials, overridable URLs) and `impl ExchangeApi`.
   Refuse unsupported market types and order kinds with `ExchangeError::Unsupported`, never
   approximate them.

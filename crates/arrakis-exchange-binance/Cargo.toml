@@ -17,6 +17,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+arrakis-marketdata.workspace = true
 arrakis-testkit.workspace = true
 dotenvy.workspace = true
 rust_decimal.workspace = true
