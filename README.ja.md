@@ -72,7 +72,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-testkit`](crates/arrakis-testkit) | テスト専用：記録した HTTP リクエストとレスポンス（bbgo testdata 形式）を再生し、adapter をオフラインでエンドツーエンドにテスト |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | マーケットデータの中核：venue をキーにした topic、順序どおりに保持し欠損を自動で埋めるローソク足系列、板（現在は Binance の depth に対応）。engine とマーケットデータサービスで共有 |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | マーケットデータサービスの protobuf スキーマと gRPC スタブ（protox でコンパイルするため `protoc` は不要） |
-| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | マーケットデータのサービス化：取引所の stream を受け、gRPC の pub/sub で配信（まず snapshot、続いて連番付きの更新。読むのが遅い購読者は再同期され、他を待たせない） |
+| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | マーケットデータのサービス化：取引所の stream を受け、gRPC と WebSocket の pub/sub で同じポートから配信（まず snapshot、続いて連番付きの更新。読むのが遅い購読者は再同期され、他を待たせない） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | インクリメンタル指標：SMA、EMA、RMA、ATR、クロス検出 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、注文追跡、ポジション、そして tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定ファイル：session、戦略インスタンス、runtime 設定。読み込み時に検証 |
@@ -217,7 +217,7 @@ docker stop -t 30 arrakis                         # SIGTERM：穏やかに終了
 ### マーケットデータを配信する
 
 `arrakis marketdata serve` は設定ファイルの `[marketdata]` セクションに従い、
-ローソク足と板を gRPC で配信します。公開データだけを読むので API キーは不要
+ローソク足と板を gRPC と WebSocket で配信します。公開データだけを読むので API キーは不要
 です。1 つのプロセスで 1 つの取引所でも複数の取引所でも配信できます。どの
 topic にも venue が含まれます（例：`binance:spot:kline:BTCUSDT:1m`、
 `binance-testnet:usdt_futures:depth:BTCUSDT`）。
@@ -248,6 +248,21 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 送る前に REST で埋めます。スキーマは [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto) です。
 サーバーは gRPC reflection に対応しているので、このファイルがなくても
 `grpcurl` や `grpcui` が使えます。
+
+同じポートで `/ws` の WebSocket（JSON、ブラウザやスクリプト向け）と
+`/healthz` も提供します。1 本の接続で任意の数の topic をいつでも購読・
+購読解除でき、更新のルールは gRPC と同じです：
+
+```json
+→ {"op": "subscribe", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "subscribed", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "book_snapshot", "topic": "binance:spot:depth:BTCUSDT", "seq": 41, "bids": [["45709.75", "0.95"], ...], "asks": [...], "update_id": 105649994058, "event_time": 1766131200000}
+← {"type": "book_delta", "topic": "binance:spot:depth:BTCUSDT", "seq": 42, "bids": [["45709.75", "0"]], "asks": [], ...}
+```
+
+その他のリクエスト：`unsubscribe`、`topics`、`klines`（`topic`、`limit`）、
+`book`（`topic`、`depth`）、`ping`。プロトコルの詳細は
+[`ws` モジュールのドキュメント](crates/arrakis-marketdata-service/src/ws.rs)を参照してください。
 
 ### 本物の取引所でテストする
 
@@ -298,7 +313,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Coinbase 現物
 - [x] マーケットデータの中核：欠損を埋めるローソク足系列、板（Binance）
 - [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
-- [ ] マーケットデータサービス：WebSocket、約定とティッカー、戦略からの購読、その上に pricing／feature engine
+- [x] WebSocket のマーケットデータサービス（JSON、同じポート）
+- [ ] マーケットデータサービス：約定とティッカー、戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ
 

@@ -71,7 +71,7 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum MarketdataCommand {
-    /// Publish the topics under [marketdata] over gRPC until Ctrl-C or
+    /// Publish the topics under [marketdata] over gRPC and WebSocket (/ws) until Ctrl-C or
     /// SIGTERM. Public data: no API keys needed.
     Serve {
         /// Listen address; overrides `marketdata.listen`.

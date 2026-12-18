@@ -5,12 +5,11 @@ use std::collections::BTreeSet;
 use arrakis_marketdata::Topic;
 use arrakis_marketdata_proto::v1 as pb;
 use tokio::sync::mpsc;
-use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
-use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
-use tokio_stream::{StreamExt as _, StreamMap};
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::hub::{HubError, HubHandle, Subscribed};
+use crate::subscriptions::{Next, Subscriptions};
 
 pub(crate) struct Grpc {
     pub hub: HubHandle,
@@ -120,39 +119,26 @@ async fn forward(
     kline_history: usize,
     out: mpsc::Sender<Result<pb::Update, Status>>,
 ) {
-    let mut topics = Vec::with_capacity(subscribed.len());
-    let mut streams = StreamMap::new();
-    for (i, s) in subscribed.into_iter().enumerate() {
-        if out.send(Ok(s.snapshot)).await.is_err() {
+    let mut subscriptions = Subscriptions::new(hub, kline_history);
+    for s in subscribed {
+        let snapshot = subscriptions.insert(s);
+        if out.send(Ok(snapshot)).await.is_err() {
             return;
         }
-        streams.insert(i, BroadcastStream::new(s.updates));
-        topics.push(s.topic);
     }
     loop {
         let next = tokio::select! {
             () = out.closed() => return,
-            next = streams.next() => next,
+            next = subscriptions.next() => next,
         };
-        // No streams left: the hub stopped.
-        let Some((i, item)) = next else { return };
-        let update = match item {
-            Ok(update) => std::sync::Arc::unwrap_or_clone(update),
-            Err(BroadcastStreamRecvError::Lagged(missed)) => {
-                tracing::debug!(topic = %topics[i], missed, "subscriber fell behind; resyncing");
-                // A resync needs at least the newest kline to carry on from.
-                match hub
-                    .subscribe(vec![topics[i].clone()], kline_history.max(1))
-                    .await
-                {
-                    Ok(mut fresh) => {
-                        let s = fresh.pop().expect("one topic asked, one returned");
-                        streams.insert(i, BroadcastStream::new(s.updates));
-                        s.snapshot
-                    }
-                    Err(_) => return,
-                }
-            }
+        let update = match next {
+            Some(Next::Update(published)) => published.update.clone(),
+            Some(Next::Lagged(topic)) => match subscriptions.resync(topic).await {
+                Ok(snapshot) => snapshot,
+                Err(_) => return,
+            },
+            // No topics left: the hub stopped.
+            None => return,
         };
         if out.send(Ok(update)).await.is_err() {
             return;

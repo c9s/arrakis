@@ -1,7 +1,7 @@
 //! The hub: one task that owns the market data state.
 //!
 //! Like the engine, it handles one thing at a time: exchange events,
-//! finished backfills, and requests from gRPC handlers. Being the only
+//! finished backfills, and requests from subscribers (gRPC and WebSocket). Being the only
 //! writer is what makes a snapshot and the start of a subscriber's updates
 //! line up exactly: both are taken in the same step, so nothing is missed
 //! or repeated in between.
@@ -24,9 +24,16 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::source::Source;
 
-/// One update as every subscriber of its topic receives it. Encoded to the
-/// wire type once, shared by reference.
-pub(crate) type Published = Arc<pb::Update>;
+/// One update as every subscriber of its topic receives it, shared by
+/// reference: built once, and encoded for each transport at most once.
+pub(crate) struct Published {
+    pub update: pb::Update,
+    /// The topic's text form, which WebSocket messages name it by.
+    pub key: Arc<str>,
+    /// The WebSocket (JSON) encoding, made by the first subscriber that
+    /// needs it.
+    pub(crate) json: std::sync::OnceLock<crate::ws::Frame>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum HubError {
@@ -42,7 +49,7 @@ pub(crate) enum HubError {
 pub(crate) struct Subscribed {
     pub topic: Topic,
     pub snapshot: pb::Update,
-    pub updates: broadcast::Receiver<Published>,
+    pub updates: broadcast::Receiver<Arc<Published>>,
 }
 
 pub(crate) enum Request {
@@ -66,7 +73,7 @@ pub(crate) enum Request {
     },
 }
 
-/// How gRPC handlers talk to the hub.
+/// How subscribers (gRPC and WebSocket handlers) talk to the hub.
 #[derive(Clone)]
 pub(crate) struct HubHandle {
     tx: mpsc::Sender<Request>,
@@ -130,9 +137,10 @@ impl HubHandle {
 /// A published topic's fan-out state.
 struct Channel {
     wire: pb::Topic,
+    key: Arc<str>,
     /// The seq of the last update published (0: none yet).
     seq: u64,
-    tx: broadcast::Sender<Published>,
+    tx: broadcast::Sender<Arc<Published>>,
     /// The source streaming this topic. Only its events count: two
     /// sessions on one venue would otherwise publish everything twice, and
     /// book deltas cannot be applied twice.
@@ -165,6 +173,7 @@ impl Hub {
                 let (tx, _) = broadcast::channel(broadcast_capacity.max(1));
                 let channel = Channel {
                     wire,
+                    key: topic.to_string().into(),
                     seq: 0,
                     tx,
                     owner,
@@ -311,10 +320,14 @@ impl Hub {
             .get_mut(topic)
             .expect("published topics exist");
         ch.seq += 1;
-        let update = Arc::new(pb::Update {
-            topic: Some(ch.wire.clone()),
-            seq: ch.seq,
-            payload: Some(payload),
+        let update = Arc::new(Published {
+            update: pb::Update {
+                topic: Some(ch.wire.clone()),
+                seq: ch.seq,
+                payload: Some(payload),
+            },
+            key: Arc::clone(&ch.key),
+            json: std::sync::OnceLock::new(),
         });
         // An error only means nobody is subscribed right now.
         let _ = ch.tx.send(update);

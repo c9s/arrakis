@@ -2,8 +2,10 @@
 //!
 //! Exchange adapters stream into one hub task that keeps the market data
 //! core ([`arrakis_marketdata`]) up to date; subscribers get it over gRPC
-//! (schema: `arrakis-marketdata-proto`). One process can serve one exchange
-//! or several: every topic carries its venue.
+//! (schema: `arrakis-marketdata-proto`) or WebSocket (JSON at `/ws`, same
+//! port; see the `ws` module docs for the protocol). `/healthz` answers
+//! `ok`. One process can serve one exchange or several: every topic
+//! carries its venue.
 //!
 //! ```ignore
 //! let mut service = MarketDataService::new();
@@ -20,6 +22,8 @@
 mod grpc;
 mod hub;
 mod source;
+mod subscriptions;
+mod ws;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -31,12 +35,12 @@ use arrakis_marketdata::{MarketData, Topic};
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_types::{ExchangeError, SessionId, Subscription};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
-use tokio_stream::wrappers::TcpListenerStream;
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::grpc::Grpc;
 use crate::hub::{Hub, HubHandle};
 use crate::source::{ExchangeSource, Source};
+use crate::ws::WsState;
 
 /// Most klines one REST request returns on most exchanges.
 const MAX_KLINE_PAGE: usize = 1000;
@@ -49,8 +53,13 @@ pub struct ServiceOptions {
     /// Updates buffered per topic for subscribers. One that falls further
     /// behind is resynced with a snapshot.
     pub broadcast_capacity: usize,
-    /// Updates queued per subscriber connection.
+    /// Updates queued per gRPC subscription.
     pub subscriber_buffer: usize,
+    /// Most topics one WebSocket connection may subscribe to.
+    pub ws_max_topics: usize,
+    /// Longest wait for a WebSocket client to take one frame before it is
+    /// disconnected.
+    pub ws_send_timeout: std::time::Duration,
     /// Exchange events queued for the hub.
     pub event_buffer: usize,
 }
@@ -61,6 +70,8 @@ impl Default for ServiceOptions {
             kline_capacity: 1000,
             broadcast_capacity: 1024,
             subscriber_buffer: 256,
+            ws_max_topics: 256,
+            ws_send_timeout: std::time::Duration::from_secs(10),
             event_buffer: 4096,
         }
     }
@@ -87,13 +98,13 @@ pub enum ServiceError {
     },
     #[error("cannot listen: {0}")]
     Bind(#[from] std::io::Error),
-    #[error(transparent)]
-    Transport(#[from] tonic::transport::Error),
+    #[error("server: {0}")]
+    Serve(std::io::Error),
     #[error("gRPC reflection: {0}")]
     Reflection(String),
 }
 
-/// Publishes market data from exchanges over gRPC.
+/// Publishes market data from exchanges over gRPC and WebSocket.
 pub struct MarketDataService {
     sources: Vec<Arc<dyn Source>>,
     topics: Vec<(SessionId, Subscription)>,
@@ -133,7 +144,7 @@ impl MarketDataService {
     pub async fn serve(
         self,
         addr: SocketAddr,
-        shutdown: impl Future<Output = ()> + Send,
+        shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let listener = TcpListener::bind(addr).await?;
         self.serve_with_listener(listener, shutdown).await
@@ -148,7 +159,7 @@ impl MarketDataService {
     pub async fn serve_with_listener(
         self,
         listener: TcpListener,
-        shutdown: impl Future<Output = ()> + Send,
+        shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let options = self.options.clone();
         let plan = self.plan()?;
@@ -180,33 +191,57 @@ impl MarketDataService {
         let (stop_tx, stop_rx) = oneshot::channel();
         let hub_task = tokio::spawn(hub.run(event_rx, request_rx, stop_rx));
 
+        let hub_handle = HubHandle::new(request_tx);
         let grpc = Grpc {
-            hub: HubHandle::new(request_tx),
+            hub: hub_handle.clone(),
             subscriber_buffer: options.subscriber_buffer,
         };
         let reflection = tonic_reflection::server::Builder::configure()
             .register_encoded_file_descriptor_set(pb::FILE_DESCRIPTOR_SET)
             .build_v1()
             .map_err(|e| ServiceError::Reflection(e.to_string()))?;
+        let (ws_shutdown, ws_shutdown_rx) = watch::channel(());
+        let (alive, mut alive_rx) = mpsc::channel::<()>(1);
+        let web = axum::Router::new()
+            .route("/ws", axum::routing::get(ws::upgrade))
+            .route("/healthz", axum::routing::get(|| async { "ok" }))
+            .with_state(WsState {
+                hub: hub_handle,
+                max_topics: options.ws_max_topics.max(1),
+                send_timeout: options.ws_send_timeout,
+                shutdown: ws_shutdown_rx,
+                alive,
+            });
+        let app = tonic::service::Routes::new(pb::market_data_server::MarketDataServer::new(grpc))
+            .add_service(reflection)
+            .into_axum_router()
+            .merge(web);
 
         tracing::info!(
             addr = %listener.local_addr()?,
             topics = topic_count,
-            "market data service listening"
+            "market data service listening (gRPC, WebSocket at /ws)"
         );
-        // Stopping the hub first ends the subscription streams, which
-        // graceful shutdown would otherwise wait on forever.
+        // Stopping the hub first ends the gRPC subscription streams, which
+        // graceful shutdown would otherwise wait on forever. WebSocket
+        // connections are told to close.
         let shutdown = async move {
             shutdown.await;
             let _ = stop_tx.send(());
+            drop(ws_shutdown);
         };
-        let served = tonic::transport::Server::builder()
-            .add_service(pb::market_data_server::MarketDataServer::new(grpc))
-            .add_service(reflection)
-            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown)
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
             .await;
 
         let _ = hub_task.await;
+        // Every connection holds an `alive` sender; all dropped: all closed.
+        if tokio::time::timeout(std::time::Duration::from_secs(5), alive_rx.recv())
+            .await
+            .is_err()
+        {
+            tracing::warn!("websocket connections did not close in time");
+        }
         for stream in streams {
             if tokio::time::timeout(std::time::Duration::from_secs(5), stream)
                 .await
@@ -215,7 +250,7 @@ impl MarketDataService {
                 tracing::warn!("an exchange stream did not stop in time");
             }
         }
-        served.map_err(Into::into)
+        served.map_err(ServiceError::Serve)
     }
 
     /// Resolves each topic to its venue and owner, and checks it.

@@ -7,7 +7,7 @@
 #     --env-file .env.local arrakis            # = arrakis run
 #   docker run --rm ... arrakis check --online
 #   docker run --rm -p 50051:50051 -v "$PWD/arrakis.toml:/etc/arrakis/arrakis.toml:ro" \
-#     arrakis marketdata serve                  # gRPC market data, no keys needed
+#     arrakis marketdata serve                  # gRPC + WebSocket (/ws), no keys needed
 #
 # Credentials come from the environment (-e / --env-file), never the image.
 
@@ -37,7 +37,7 @@ COPY examples /etc/arrakis/examples
 # arrakis looks for .env.local / .env if you mount one instead of --env-file.
 WORKDIR /etc/arrakis
 ENV ARRAKIS_CONFIG=/etc/arrakis/arrakis.toml
-# `arrakis marketdata serve` (gRPC), at the default [marketdata] listen port.
+# `arrakis marketdata serve` (gRPC and WebSocket), at the default [marketdata] listen port.
 EXPOSE 50051
 # SIGTERM (docker stop) shuts down gracefully: open orders are canceled
 # within runtime.shutdown_timeout_secs; give docker stop at least that long.

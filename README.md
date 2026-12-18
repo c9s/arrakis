@@ -81,7 +81,7 @@ shape:
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | Market data core: venue-keyed topics, kline series kept in order with gap backfill, order books (Binance depth today); shared by the engine and the market data service |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | The market data service's protobuf schema and gRPC stubs (compiled with protox: no `protoc` needed) |
-| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | Market data as a service: exchange streams in, gRPC pub/sub out (snapshot then sequenced updates; slow subscribers are resynced, never waited for) |
+| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | Market data as a service: exchange streams in, gRPC and WebSocket pub/sub out on one port (snapshot then sequenced updates; slow subscribers are resynced, never waited for) |
 | [`arrakis-indicator`](crates/arrakis-indicator) | Incremental indicators: SMA, EMA, RMA, ATR, crossover detection |
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | The TOML config: sessions, strategy instances, runtime settings; validated on load |
@@ -234,7 +234,8 @@ canceled before the container is killed. Tagged releases publish
 
 ### Serving market data
 
-`arrakis marketdata serve` publishes klines and order books over gRPC from
+`arrakis marketdata serve` publishes klines and order books over gRPC and
+WebSocket from
 the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
@@ -266,6 +267,21 @@ snapshot in place of the updates it missed. Kline gaps after a reconnect are
 backfilled from REST before newer klines go out. The schema is
 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto);
 the server supports gRPC reflection, so `grpcurl` and `grpcui` work without it.
+
+The same port serves WebSocket at `/ws` (JSON, for browsers and scripts)
+and `/healthz`. One connection can subscribe and unsubscribe any number of
+topics; updates follow the same rules as over gRPC:
+
+```json
+→ {"op": "subscribe", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "subscribed", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "book_snapshot", "topic": "binance:spot:depth:BTCUSDT", "seq": 41, "bids": [["45709.75", "0.95"], ...], "asks": [...], "update_id": 105649994058, "event_time": 1766131200000}
+← {"type": "book_delta", "topic": "binance:spot:depth:BTCUSDT", "seq": 42, "bids": [["45709.75", "0"]], "asks": [], ...}
+```
+
+Other requests: `unsubscribe`, `topics`, `klines` (`topic`, `limit`),
+`book` (`topic`, `depth`), `ping`. The full protocol is in the
+[`ws` module docs](crates/arrakis-marketdata-service/src/ws.rs).
 
 ### Testing against a real exchange
 
@@ -319,7 +335,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Coinbase spot
 - [x] Market data core: kline series with gap backfill, order books (Binance)
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
-- [ ] Market data service: WebSocket, trades and tickers, strategies subscribing through it, pricing and feature engines on top
+- [x] Market data service over WebSocket (JSON, same port)
+- [ ] Market data service: trades and tickers, strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

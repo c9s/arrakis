@@ -1,4 +1,5 @@
-//! The service end to end: a scripted exchange in, a real gRPC client out.
+//! The service end to end: a scripted exchange in, real gRPC and WebSocket
+//! clients out.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -14,11 +15,16 @@ use arrakis_types::{
     ExchangeId, Interval, KLine, Market, MarketEvent, MarketType, Order, OrderId, Price,
     PriceLevel, Quantity, SessionId, SubmitOrder, Subscription, Symbol, Timestamp,
 };
+use futures_util::{SinkExt as _, StreamExt as _};
 use pb::update::Payload;
 use rust_decimal_macros::dec;
+use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tonic::transport::Channel;
 
 const T0: i64 = 1_700_000_040_000; // a minute boundary
@@ -571,4 +577,311 @@ async fn refuses_to_start_with_a_broken_plan() {
         .await
         .unwrap_err();
     assert!(matches!(err, ServiceError::NoTopics), "{err}");
+}
+
+// --- WebSocket (JSON at /ws, same port) ---
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn ws_connect(addr: std::net::SocketAddr) -> Ws {
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .expect("websocket handshake");
+    ws
+}
+
+async fn ws_send(ws: &mut Ws, request: serde_json::Value) {
+    ws.send(WsMessage::text(request.to_string())).await.unwrap();
+}
+
+/// The next JSON message (pings skipped).
+async fn ws_next(ws: &mut Ws) -> serde_json::Value {
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("a message in time")
+            .expect("socket still open")
+            .unwrap();
+        match message {
+            WsMessage::Text(text) => return serde_json::from_str(text.as_str()).unwrap(),
+            WsMessage::Ping(_) | WsMessage::Pong(_) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn websocket_snapshots_updates_and_unsubscribe() {
+    let h = Harness::start(&[KLINE, DEPTH], ServiceOptions::default()).await;
+    let mut ws = ws_connect(h.addr).await;
+
+    ws_send(
+        &mut ws,
+        json!({"op": "subscribe", "id": 1, "topics": [DEPTH, KLINE, DEPTH], "kline_history": 2}),
+    )
+    .await;
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({"type": "subscribed", "id": 1, "topics": [KLINE, DEPTH]})
+    );
+    let klines = ws_next(&mut ws).await;
+    assert_eq!(klines["type"], "kline_snapshot");
+    assert_eq!(klines["topic"], KLINE);
+    assert_eq!(klines["seq"], 0);
+    let starts: Vec<i64> = klines["klines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| (k["start_time"].as_i64().unwrap() - T0) / 60_000)
+        .collect();
+    assert_eq!(starts, [4, 5], "the newest two closed klines");
+    assert_eq!(klines["klines"][1]["close"], "105");
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({"type": "book_stale", "topic": DEPTH, "seq": 0})
+    );
+
+    h.send(MarketEvent::Book(BookUpdate::Snapshot(levels(
+        10,
+        vec![level(dec!(99), dec!(2)), level(dec!(100), dec!(1))],
+        vec![level(dec!(101), dec!(1))],
+    ))));
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({
+            "type": "book_snapshot", "topic": DEPTH, "seq": 1,
+            "bids": [["100", "1"], ["99", "2"]], "asks": [["101", "1"]],
+            "update_id": 10, "event_time": T0,
+        })
+    );
+    h.send(MarketEvent::Book(BookUpdate::Delta(levels(
+        11,
+        vec![level(dec!(100), dec!(0))],
+        vec![],
+    ))));
+    let delta = ws_next(&mut ws).await;
+    assert_eq!(delta["type"], "book_delta");
+    assert_eq!(delta["seq"], 2);
+    assert_eq!(delta["bids"], json!([["100", "0"]]));
+
+    h.send(MarketEvent::KLine(kline(6, true)));
+    let k = ws_next(&mut ws).await;
+    assert_eq!(k["type"], "kline");
+    assert_eq!(
+        (k["topic"].clone(), k["seq"].clone()),
+        (json!(KLINE), json!(1))
+    );
+    assert_eq!(k["kline"]["closed"], true);
+
+    ws_send(
+        &mut ws,
+        json!({"op": "unsubscribe", "id": 2, "topics": [DEPTH, "binance:spot:depth:ETHUSDT"]}),
+    )
+    .await;
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({"type": "unsubscribed", "id": 2, "topics": [DEPTH]}),
+        "only what was subscribed"
+    );
+    h.send(MarketEvent::Book(BookUpdate::Delta(levels(
+        12,
+        vec![level(dec!(98), dec!(1))],
+        vec![],
+    ))));
+    ws_send(&mut ws, json!({"op": "ping", "id": 3})).await;
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({"type": "pong", "id": 3}),
+        "no more depth updates"
+    );
+
+    // Shutting down closes the socket with "going away".
+    h.stop().await;
+    let close = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(WsMessage::Close(frame))) => return frame,
+                Some(Ok(_)) => {}
+                other => panic!("expected a close frame, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("closed in time");
+    assert_eq!(close.unwrap().code, CloseCode::Away);
+}
+
+#[tokio::test]
+async fn websocket_requests_and_errors() {
+    let options = ServiceOptions {
+        ws_max_topics: 1,
+        ..ServiceOptions::default()
+    };
+    let h = Harness::start(&[KLINE, DEPTH], options).await;
+    let mut ws = ws_connect(h.addr).await;
+    let mut ask = async |request: serde_json::Value| {
+        ws_send(&mut ws, request).await;
+        ws_next(&mut ws).await
+    };
+
+    assert_eq!(
+        ask(json!({"op": "topics", "id": "t"})).await,
+        json!({"type": "topics", "id": "t", "topics": [KLINE, DEPTH]})
+    );
+    let klines = ask(json!({"op": "klines", "topic": KLINE, "limit": 2})).await;
+    assert_eq!(klines["type"], "klines");
+    assert!(klines.get("id").is_none(), "no id asked, none echoed");
+    assert_eq!(klines["klines"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        ask(json!({"op": "book", "id": 1, "topic": DEPTH})).await,
+        json!({"type": "book", "id": 1, "topic": DEPTH, "seq": 0, "synced": false})
+    );
+
+    let code = |reply: serde_json::Value| {
+        (
+            reply["type"].clone(),
+            reply["code"].clone(),
+            reply["id"].clone(),
+        )
+    };
+    let error = |c: &str, id: serde_json::Value| (json!("error"), json!(c), id);
+    assert_eq!(
+        code(ask(json!({"op": "subscribe", "id": 5, "topic": [DEPTH]})).await),
+        error("invalid_request", json!(5)),
+        "a typo is refused"
+    );
+    assert_eq!(
+        code(
+            ask(json!({"op": "subscribe", "id": 6, "topics": ["binance:spot:depth:ETHUSDT"]}))
+                .await
+        ),
+        error("not_found", json!(6))
+    );
+    assert_eq!(
+        code(ask(json!({"op": "subscribe", "id": 7, "topics": ["bogus"]})).await),
+        error("invalid_request", json!(7))
+    );
+    assert_eq!(
+        code(ask(json!({"op": "subscribe", "id": 8, "topics": [KLINE, DEPTH]})).await),
+        error("too_many_topics", json!(8))
+    );
+    assert_eq!(
+        code(ask(json!({"op": "klines", "id": 9, "topic": DEPTH})).await),
+        error("invalid_request", json!(9))
+    );
+    drop(ask);
+    ws.send(WsMessage::text("not json")).await.unwrap();
+    assert_eq!(
+        code(ws_next(&mut ws).await),
+        error("invalid_request", json!(null))
+    );
+    ws.send(WsMessage::binary(vec![1, 2, 3])).await.unwrap();
+    assert_eq!(
+        code(ws_next(&mut ws).await),
+        error("invalid_request", json!(null))
+    );
+
+    // Errors leave the connection usable.
+    ws_send(&mut ws, json!({"op": "ping"})).await;
+    assert_eq!(ws_next(&mut ws).await, json!({"type": "pong"}));
+
+    // Plain HTTP on the same port.
+    let mut http = tokio::net::TcpStream::connect(h.addr).await.unwrap();
+    http.write_all(b"GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    http.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.ends_with("ok"), "{response}");
+    h.stop().await;
+}
+
+/// Like the gRPC case: a client that stops reading is resynced with a
+/// snapshot and ends up with exactly the server's book. The deltas add up
+/// to well over what socket buffers hold, so the server's sends block.
+#[tokio::test]
+async fn a_slow_websocket_client_is_resynced_with_a_snapshot() {
+    const DELTAS: u64 = 40_000;
+    const LEVELS: u64 = 20;
+    let options = ServiceOptions {
+        broadcast_capacity: 16,
+        ws_send_timeout: Duration::from_secs(120),
+        ..ServiceOptions::default()
+    };
+    let mut h = Harness::start(&[DEPTH], options).await;
+    let mut ws = ws_connect(h.addr).await;
+    ws_send(&mut ws, json!({"op": "subscribe", "topics": [DEPTH]})).await;
+    assert_eq!(ws_next(&mut ws).await["type"], "subscribed");
+    assert_eq!(ws_next(&mut ws).await["type"], "book_stale");
+
+    h.send(MarketEvent::Book(BookUpdate::Snapshot(levels(
+        1,
+        vec![level(dec!(10000), dec!(1))],
+        vec![level(dec!(20000), dec!(1))],
+    ))));
+    for i in 0..DELTAS {
+        let bids = (0..LEVELS)
+            .map(|j| {
+                let n = i * LEVELS + j;
+                level(dec!(5000) + Decimal::from(n % 400), Decimal::from(n % 7))
+            })
+            .collect();
+        h.send(MarketEvent::Book(BookUpdate::Delta(levels(
+            2 + i,
+            bids,
+            vec![],
+        ))));
+    }
+    let last_seq = 1 + DELTAS;
+    let server_book = loop {
+        let book = h.book().await;
+        if book.seq == last_seq {
+            break book;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    let mut bids: BTreeMap<Decimal, Decimal> = BTreeMap::new();
+    let apply = |side: &mut BTreeMap<Decimal, Decimal>, levels: &serde_json::Value| {
+        for l in levels.as_array().unwrap() {
+            let p: Decimal = l[0].as_str().unwrap().parse().unwrap();
+            let q: Decimal = l[1].as_str().unwrap().parse().unwrap();
+            if q.is_zero() {
+                side.remove(&p);
+            } else {
+                side.insert(p, q);
+            }
+        }
+    };
+    let (mut seq, mut snapshots) = (0, 0);
+    while seq < last_seq {
+        let u = ws_next(&mut ws).await;
+        let useq = u["seq"].as_u64().unwrap();
+        match u["type"].as_str().unwrap() {
+            "book_snapshot" => {
+                assert!(useq >= seq, "snapshots move forward: {useq} after {seq}");
+                snapshots += 1;
+                bids.clear();
+                apply(&mut bids, &u["bids"]);
+            }
+            "book_delta" => {
+                assert_eq!(useq, seq + 1, "deltas follow on without holes");
+                apply(&mut bids, &u["bids"]);
+            }
+            other => panic!("unexpected {other}"),
+        }
+        seq = useq;
+    }
+    assert!(
+        snapshots >= 2,
+        "the stalled client was resynced at least once (snapshots: {snapshots})"
+    );
+    let mut want = BTreeMap::new();
+    for l in &server_book.levels.unwrap().bids {
+        want.insert(l.price.parse().unwrap(), l.quantity.parse().unwrap());
+    }
+    assert_eq!(bids, want);
+    h.stop().await;
 }

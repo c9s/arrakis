@@ -72,7 +72,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與行情服務共用 |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | 行情服務的 protobuf schema 與 gRPC stub（用 protox 編譯，不需要 `protoc`） |
-| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | 行情即服務：交易所 stream 進、gRPC pub/sub 出（先送 snapshot，再送有序號的更新；讀太慢的訂閱者會重新同步，不會拖慢其他人） |
+| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | 行情即服務：交易所 stream 進、gRPC 與 WebSocket pub/sub 出（同一個 port）（先送 snapshot，再送有序號的更新；讀太慢的訂閱者會重新同步，不會拖慢其他人） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |
@@ -216,7 +216,7 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 
 ### 提供行情服務
 
-`arrakis marketdata serve` 依設定檔的 `[marketdata]` 區段，透過 gRPC 發布 K 線
+`arrakis marketdata serve` 依設定檔的 `[marketdata]` 區段，透過 gRPC 與 WebSocket 發布 K 線
 與 order book。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
 交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
 `binance-testnet:usdt_futures:depth:BTCUSDT`。
@@ -245,6 +245,20 @@ order book），之後是 `seq` 逐一遞增的更新。讀得太慢的客戶端
 它會收到一份新的 snapshot，取代錯過的更新。重新連線後的 K 線缺口，會先從
 REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto)；
 伺服器支援 gRPC reflection，所以不用這個檔案也能直接用 `grpcurl`、`grpcui`。
+
+同一個 port 也提供 `/ws` 的 WebSocket（JSON，給瀏覽器和腳本用）與 `/healthz`。
+一條連線可以隨時訂閱、取消訂閱任意多個 topic；更新的規則跟 gRPC 相同：
+
+```json
+→ {"op": "subscribe", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "subscribed", "id": 1, "topics": ["binance:spot:depth:BTCUSDT"]}
+← {"type": "book_snapshot", "topic": "binance:spot:depth:BTCUSDT", "seq": 41, "bids": [["45709.75", "0.95"], ...], "asks": [...], "update_id": 105649994058, "event_time": 1766131200000}
+← {"type": "book_delta", "topic": "binance:spot:depth:BTCUSDT", "seq": 42, "bids": [["45709.75", "0"]], "asks": [], ...}
+```
+
+其他請求：`unsubscribe`、`topics`、`klines`（`topic`、`limit`）、
+`book`（`topic`、`depth`）、`ping`。完整協定見
+[`ws` 模組文件](crates/arrakis-marketdata-service/src/ws.rs)。
 
 ### 對真實交易所測試
 
@@ -295,7 +309,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Coinbase 現貨
 - [x] 行情核心：自動回補缺口的 K 線序列、order book（Binance）
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
-- [ ] 行情服務：WebSocket、成交與 ticker、策略透過它訂閱，再往上接 pricing 與 feature engine
+- [x] WebSocket 行情服務（JSON，同一個 port）
+- [ ] 行情服務：成交與 ticker、策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 
