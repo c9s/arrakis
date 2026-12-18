@@ -1,6 +1,6 @@
 [package]
 name = "arrakis"
-description = "arrakis command line: run strategies from a TOML config"
+description = "arrakis command line: run strategies from a TOML config, serve market data over gRPC"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,11 +20,15 @@ arrakis-exchange-bitget.workspace = true
 arrakis-exchange-backpack.workspace = true
 arrakis-exchange-bitfinex.workspace = true
 arrakis-exchange-coinbase.workspace = true
+arrakis-marketdata.workspace = true
+arrakis-marketdata-proto.workspace = true
+arrakis-marketdata-service.workspace = true
 arrakis-strategy.workspace = true
 arrakis-types.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "signal"] }
+tonic.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

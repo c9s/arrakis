@@ -1,0 +1,458 @@
+//! The hub: one task that owns the market data state.
+//!
+//! Like the engine, it handles one thing at a time: exchange events,
+//! finished backfills, and requests from gRPC handlers. Being the only
+//! writer is what makes a snapshot and the start of a subscriber's updates
+//! line up exactly: both are taken in the same step, so nothing is missed
+//! or repeated in between.
+//!
+//! Updates fan out through one bounded broadcast channel per topic. The hub
+//! never waits for a subscriber; one that falls more than the channel's
+//! capacity behind is resynced with a fresh snapshot instead.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use arrakis_exchange::KLineQuery;
+use arrakis_marketdata::{BookApplied, MarketData, OrderBook, Pushed, Topic};
+use arrakis_marketdata_proto::v1 as pb;
+use arrakis_types::{
+    BookUpdate, ConnectionState, Event, ExchangeError, KLine, MarketEvent, SessionId, StreamKind,
+    Subscription, Venue,
+};
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+use crate::source::Source;
+
+/// One update as every subscriber of its topic receives it. Encoded to the
+/// wire type once, shared by reference.
+pub(crate) type Published = Arc<pb::Update>;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum HubError {
+    #[error("{0} is not published by this server")]
+    UnknownTopic(Topic),
+    #[error("{0} is not a {1} topic")]
+    WrongKind(Topic, &'static str),
+    #[error("the market data hub has stopped")]
+    Stopped,
+}
+
+/// A subscriber's starting point on one topic.
+pub(crate) struct Subscribed {
+    pub topic: Topic,
+    pub snapshot: pb::Update,
+    pub updates: broadcast::Receiver<Published>,
+}
+
+pub(crate) enum Request {
+    Subscribe {
+        topics: Vec<Topic>,
+        kline_history: usize,
+        reply: oneshot::Sender<Result<Vec<Subscribed>, HubError>>,
+    },
+    KLines {
+        topic: Topic,
+        limit: usize,
+        reply: oneshot::Sender<Result<pb::KLineSnapshot, HubError>>,
+    },
+    Book {
+        topic: Topic,
+        depth: usize,
+        reply: oneshot::Sender<Result<pb::OrderBook, HubError>>,
+    },
+    Topics {
+        reply: oneshot::Sender<Vec<Topic>>,
+    },
+}
+
+/// How gRPC handlers talk to the hub.
+#[derive(Clone)]
+pub(crate) struct HubHandle {
+    tx: mpsc::Sender<Request>,
+}
+
+impl HubHandle {
+    pub(crate) fn new(tx: mpsc::Sender<Request>) -> Self {
+        Self { tx }
+    }
+
+    async fn call<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, HubError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(request(reply))
+            .await
+            .map_err(|_| HubError::Stopped)?;
+        rx.await.map_err(|_| HubError::Stopped)
+    }
+
+    /// Snapshots of `topics` and their updates from then on. All or
+    /// nothing: one unknown topic fails the whole request.
+    pub async fn subscribe(
+        &self,
+        topics: Vec<Topic>,
+        kline_history: usize,
+    ) -> Result<Vec<Subscribed>, HubError> {
+        self.call(|reply| Request::Subscribe {
+            topics,
+            kline_history,
+            reply,
+        })
+        .await?
+    }
+
+    pub async fn klines(&self, topic: Topic, limit: usize) -> Result<pb::KLineSnapshot, HubError> {
+        self.call(|reply| Request::KLines {
+            topic,
+            limit,
+            reply,
+        })
+        .await?
+    }
+
+    pub async fn book(&self, topic: Topic, depth: usize) -> Result<pb::OrderBook, HubError> {
+        self.call(|reply| Request::Book {
+            topic,
+            depth,
+            reply,
+        })
+        .await?
+    }
+
+    pub async fn topics(&self) -> Result<Vec<Topic>, HubError> {
+        self.call(|reply| Request::Topics { reply }).await
+    }
+}
+
+/// A published topic's fan-out state.
+struct Channel {
+    wire: pb::Topic,
+    /// The seq of the last update published (0: none yet).
+    seq: u64,
+    tx: broadcast::Sender<Published>,
+    /// The source streaming this topic. Only its events count: two
+    /// sessions on one venue would otherwise publish everything twice, and
+    /// book deltas cannot be applied twice.
+    owner: SessionId,
+}
+
+type Backfilled = (Topic, Result<Vec<KLine>, ExchangeError>);
+
+pub(crate) struct Hub {
+    md: MarketData,
+    channels: HashMap<Topic, Channel>,
+    sources: HashMap<SessionId, Arc<dyn Source>>,
+    backfill_tx: mpsc::UnboundedSender<Backfilled>,
+    backfill_rx: mpsc::UnboundedReceiver<Backfilled>,
+}
+
+impl Hub {
+    /// `md` tracks every topic in `topics` (with warmed-up kline history);
+    /// each topic is owned by the named source.
+    pub(crate) fn new(
+        md: MarketData,
+        topics: Vec<(Topic, SessionId)>,
+        sources: HashMap<SessionId, Arc<dyn Source>>,
+        broadcast_capacity: usize,
+    ) -> Self {
+        let channels = topics
+            .into_iter()
+            .map(|(topic, owner)| {
+                let wire = pb::Topic::try_from(&topic).expect("validated: kline or depth");
+                let (tx, _) = broadcast::channel(broadcast_capacity.max(1));
+                let channel = Channel {
+                    wire,
+                    seq: 0,
+                    tx,
+                    owner,
+                };
+                (topic, channel)
+            })
+            .collect();
+        let (backfill_tx, backfill_rx) = mpsc::unbounded_channel();
+        Self {
+            md,
+            channels,
+            sources,
+            backfill_tx,
+            backfill_rx,
+        }
+    }
+
+    /// Runs until `stop` fires or every handle is dropped. Returning drops
+    /// the broadcast senders, which ends every subscriber's stream, and the
+    /// event receiver, which stops the exchange streams.
+    pub(crate) async fn run(
+        mut self,
+        mut events: mpsc::Receiver<Event>,
+        mut requests: mpsc::Receiver<Request>,
+        mut stop: oneshot::Receiver<()>,
+    ) {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop => break,
+                Some((topic, result)) = self.backfill_rx.recv() => self.on_backfill(&topic, result),
+                Some(event) = events.recv() => self.on_event(event),
+                request = requests.recv() => match request {
+                    Some(request) => self.on_request(request),
+                    None => break,
+                },
+            }
+        }
+    }
+
+    fn on_request(&mut self, request: Request) {
+        // A dropped reply means the caller went away; nothing to do.
+        match request {
+            Request::Subscribe {
+                topics,
+                kline_history,
+                reply,
+            } => {
+                let _ = reply.send(self.subscribe(topics, kline_history));
+            }
+            Request::KLines {
+                topic,
+                limit,
+                reply,
+            } => {
+                let result = self.channel(&topic).and_then(|ch| {
+                    let series = self
+                        .md
+                        .klines(&topic)
+                        .ok_or_else(|| HubError::WrongKind(topic.clone(), "kline"))?;
+                    Ok(kline_snapshot(series.recent(nonzero(limit)), ch.seq))
+                });
+                let _ = reply.send(result);
+            }
+            Request::Book {
+                topic,
+                depth,
+                reply,
+            } => {
+                let result = self.channel(&topic).and_then(|ch| {
+                    let book = self
+                        .md
+                        .book(&topic)
+                        .ok_or_else(|| HubError::WrongKind(topic.clone(), "depth"))?;
+                    Ok(pb::OrderBook {
+                        synced: book.is_synced(),
+                        levels: Some(book_levels(book, nonzero(depth))),
+                        seq: ch.seq,
+                    })
+                });
+                let _ = reply.send(result);
+            }
+            Request::Topics { reply } => {
+                let mut topics: Vec<Topic> = self.channels.keys().cloned().collect();
+                topics.sort();
+                let _ = reply.send(topics);
+            }
+        }
+    }
+
+    fn channel(&self, topic: &Topic) -> Result<&Channel, HubError> {
+        self.channels
+            .get(topic)
+            .ok_or_else(|| HubError::UnknownTopic(topic.clone()))
+    }
+
+    fn subscribe(
+        &self,
+        topics: Vec<Topic>,
+        kline_history: usize,
+    ) -> Result<Vec<Subscribed>, HubError> {
+        if let Some(unknown) = topics.iter().find(|t| !self.channels.contains_key(*t)) {
+            return Err(HubError::UnknownTopic(unknown.clone()));
+        }
+        Ok(topics
+            .into_iter()
+            .map(|topic| {
+                let ch = &self.channels[&topic];
+                Subscribed {
+                    snapshot: self.snapshot(&topic, ch, kline_history),
+                    updates: ch.tx.subscribe(),
+                    topic,
+                }
+            })
+            .collect())
+    }
+
+    fn snapshot(&self, topic: &Topic, ch: &Channel, kline_history: usize) -> pb::Update {
+        use pb::update::Payload;
+        let payload = match &topic.channel {
+            Subscription::KLine { .. } => {
+                let series = self.md.klines(topic).expect("kline topics are tracked");
+                Payload::KlineSnapshot(kline_snapshot(series.recent(kline_history), ch.seq))
+            }
+            _ => {
+                let book = self.md.book(topic).expect("depth topics are tracked");
+                if book.is_synced() {
+                    Payload::BookSnapshot(book_levels(book, usize::MAX))
+                } else {
+                    Payload::BookStale(pb::BookStale {})
+                }
+            }
+        };
+        pb::Update {
+            topic: Some(ch.wire.clone()),
+            seq: ch.seq,
+            payload: Some(payload),
+        }
+    }
+
+    fn publish(&mut self, topic: &Topic, payload: pb::update::Payload) {
+        let ch = self
+            .channels
+            .get_mut(topic)
+            .expect("published topics exist");
+        ch.seq += 1;
+        let update = Arc::new(pb::Update {
+            topic: Some(ch.wire.clone()),
+            seq: ch.seq,
+            payload: Some(payload),
+        });
+        // An error only means nobody is subscribed right now.
+        let _ = ch.tx.send(update);
+    }
+
+    fn venue_of(&self, session: &SessionId) -> Option<Venue> {
+        self.sources.get(session).map(|s| s.venue())
+    }
+
+    /// The topic, if `session` streams it.
+    fn owned(&self, session: &SessionId, topic: Topic) -> Option<Topic> {
+        let ch = self.channels.get(&topic)?;
+        (&ch.owner == session).then_some(topic)
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Market { session, event } => {
+                let Some(venue) = self.venue_of(&session) else {
+                    return;
+                };
+                match event {
+                    MarketEvent::KLine(kline) => {
+                        let topic = Topic::kline(venue, kline.symbol.clone(), kline.interval);
+                        if let Some(topic) = self.owned(&session, topic) {
+                            self.on_kline(&session, topic, kline);
+                        }
+                    }
+                    MarketEvent::Book(update) => {
+                        let topic = Topic::depth(venue, update.symbol().clone());
+                        if let Some(topic) = self.owned(&session, topic) {
+                            self.on_book(&topic, &update);
+                        }
+                    }
+                    MarketEvent::BookTicker(_) | MarketEvent::Trade(_) => {}
+                }
+            }
+            Event::Connection {
+                session,
+                stream: StreamKind::Market,
+                state: ConnectionState::Disconnected,
+            } => self.invalidate_books(&session),
+            _ => {}
+        }
+    }
+
+    fn on_kline(&mut self, session: &SessionId, topic: Topic, kline: KLine) {
+        let series = self
+            .md
+            .klines_mut(&topic)
+            .expect("kline topics are tracked");
+        match series.push(kline.clone()) {
+            Pushed::Appended => {
+                self.publish(&topic, pb::update::Payload::Kline((&kline).into()));
+            }
+            Pushed::Ignored | Pushed::Held => {}
+            Pushed::Gap(gap) => {
+                tracing::info!(%topic, start = %gap.start, end = %gap.end, "kline gap; backfilling");
+                let source = Arc::clone(&self.sources[session]);
+                let query = KLineQuery {
+                    start: Some(gap.start),
+                    end: Some(gap.end),
+                    limit: Some(gap.limit),
+                };
+                let fetch = source.query_klines(kline.symbol, kline.interval, query);
+                let done = self.backfill_tx.clone();
+                tokio::spawn(async move {
+                    let _ = done.send((topic, fetch.await));
+                });
+            }
+        }
+    }
+
+    fn on_backfill(&mut self, topic: &Topic, result: Result<Vec<KLine>, ExchangeError>) {
+        let fetched = result.unwrap_or_else(|error| {
+            // Accept the gap rather than hold the stream back forever.
+            tracing::warn!(%topic, %error, "kline backfill failed; skipping the gap");
+            Vec::new()
+        });
+        let series = self.md.klines_mut(topic).expect("kline topics are tracked");
+        for kline in series.fill(fetched) {
+            self.publish(topic, pb::update::Payload::Kline((&kline).into()));
+        }
+    }
+
+    fn on_book(&mut self, topic: &Topic, update: &BookUpdate) {
+        use pb::update::Payload;
+        let book = self.md.book_mut(topic).expect("depth topics are tracked");
+        let payload = match book.apply(update) {
+            BookApplied::Ignored => return,
+            BookApplied::Stale => Payload::BookStale(pb::BookStale {}),
+            BookApplied::Updated => match update {
+                // Sent from the book, so levels arrive sorted best first.
+                BookUpdate::Snapshot(_) => Payload::BookSnapshot(book_levels(book, usize::MAX)),
+                BookUpdate::Delta(levels) => Payload::BookDelta(levels.into()),
+                BookUpdate::Stale { .. } => unreachable!("a stale update never updates"),
+            },
+        };
+        self.publish(topic, payload);
+    }
+
+    /// The session's market stream dropped: its books can no longer be
+    /// trusted until the exchange resyncs them.
+    fn invalidate_books(&mut self, session: &SessionId) {
+        let stale: Vec<Topic> = self
+            .channels
+            .iter()
+            .filter(|(t, ch)| {
+                &ch.owner == session && matches!(t.channel, Subscription::Depth { .. })
+            })
+            .map(|(t, _)| t.clone())
+            .collect();
+        for topic in stale {
+            let book = self.md.book_mut(&topic).expect("depth topics are tracked");
+            if book.invalidate() == BookApplied::Stale {
+                self.publish(&topic, pb::update::Payload::BookStale(pb::BookStale {}));
+            }
+        }
+    }
+}
+
+/// `0` asks for everything.
+fn nonzero(n: usize) -> usize {
+    if n == 0 { usize::MAX } else { n }
+}
+
+fn kline_snapshot<'a>(klines: impl Iterator<Item = &'a KLine>, seq: u64) -> pb::KLineSnapshot {
+    pb::KLineSnapshot {
+        klines: klines.map(Into::into).collect(),
+        seq,
+    }
+}
+
+fn book_levels(book: &OrderBook, depth: usize) -> pb::BookLevels {
+    pb::BookLevels {
+        bids: book.bids().take(depth).map(Into::into).collect(),
+        asks: book.asks().take(depth).map(Into::into).collect(),
+        update_id: book.update_id(),
+        event_time_ms: book.updated_at().as_millis(),
+    }
+}

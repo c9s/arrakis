@@ -49,15 +49,17 @@ quirks, strategy logic), not for structure.
 | `arrakis-exchange-bitfinex` | spot done | Bitfinex API v2 exchange wallet; integer client ids mapped by hash; private endpoints replay-tested only |
 | `arrakis-exchange-coinbase` | spot done | Coinbase Exchange API; klines aggregated from matches; UUID client ids derived from ours; private endpoints replay-tested only |
 | `arrakis-testkit` | done | test-only replay server for bbgo-format HTTP recordings |
-| `arrakis-marketdata` | klines + order books done | market data core, sync and I/O-free: `Topic` = venue (exchange, product, network) + channel; `KLineSeries` keeps closed klines in order, holds later ones while a gap is backfilled; `OrderBook` is built from adapter-checked `BookUpdate`s (snapshot, delta, stale) and readable only while in sync. The engine owns one `MarketData`; strategies read it via `ctx.klines()` / `ctx.order_book()`. Next: a pubsub service (gRPC, WebSocket), then pricing/feature engines on top |
+| `arrakis-marketdata` | klines + order books done | market data core, sync and I/O-free: `Topic` = venue (exchange, product, network) + channel, with a text form (`binance:spot:kline:BTCUSDT:1m`, `FromStr`); `KLineSeries` keeps closed klines in order, holds later ones while a gap is backfilled; `OrderBook` is built from adapter-checked `BookUpdate`s (snapshot, delta, stale) and readable only while in sync. The engine owns one `MarketData`; strategies read it via `ctx.klines()` / `ctx.order_book()` |
+| `arrakis-marketdata-proto` | done | protobuf schema (`proto/arrakis/marketdata/v1/marketdata.proto`) + tonic stubs, compiled by `build.rs` with protox (no `protoc`); conversions to/from arrakis types (decimals as strings) |
+| `arrakis-marketdata-service` | gRPC done | `MarketDataService`: sources (type-erased `ExchangeApi`) stream into one hub task that owns `MarketData` (same single-writer model as the engine) and fans out per topic over bounded `broadcast` channels. Per topic: snapshot, then updates with `seq` + 1; a lagging subscriber is resubscribed (fresh snapshot), never waited for. Kline topics warm up from REST and backfill gaps. Next: WebSocket, trades/tickers, strategies subscribing through it (local or remote) |
 | `arrakis-indicator` | started | incremental indicators (SMA, EMA, RMA, ATR, cross detector) |
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
 | `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |
 | `arrakis-config` | done | TOML config (`deny_unknown_fields`, validated on load; secrets only via env prefix) |
-| `arrakis` (bin) | done | clap CLI: `run`, `check [--online]`, `strategies`; current-thread tokio |
+| `arrakis` (bin) | done | clap CLI: `run`, `check [--online]`, `strategies`, `marketdata serve` (config `[marketdata]`, public data, no keys) / `tail` / `topics`; one `with_exchange!` match builds any adapter; current-thread tokio |
 
 Post-MVP: backtest, sqlx persistence of trades/orders, strategy state persistence.
-Out of scope for now: coin-M futures, notifications, metrics, gRPC/web UI.
+Out of scope for now: coin-M futures, notifications, metrics, web UI.
 
 ## Adding an exchange
 

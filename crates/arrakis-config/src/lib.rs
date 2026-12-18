@@ -15,6 +15,14 @@
 //! session = "binance"
 //! symbol = "BTCUSDC"         # everything else belongs to the strategy
 //! interval = "15m"
+//!
+//! # Optional: publish market data over gRPC (`arrakis marketdata serve`).
+//! [marketdata]
+//! listen = "0.0.0.0:50051"
+//!
+//! [marketdata.feeds.binance]  # a session; public data needs no credentials
+//! klines = [{ symbol = "BTCUSDT", interval = "1m" }]
+//! depth = ["BTCUSDT"]
 //! ```
 //!
 //! Secrets never live in the file: a session names the environment
@@ -22,10 +30,13 @@
 //! and validates the configuration; building sessions and strategies from
 //! it is the binary's job.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
 use std::path::Path;
 
-use arrakis_types::{ExchangeId, MarketType, SessionId, Symbol};
+use arrakis_types::{
+    ExchangeId, Interval, MarketType, Network, SessionId, Subscription, Symbol, Venue,
+};
 use serde::Deserialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +62,71 @@ pub struct Config {
     pub sessions: BTreeMap<String, SessionConfig>,
     #[serde(default)]
     pub strategies: Vec<StrategyConfig>,
+    /// The market data service, if this config runs one.
+    #[serde(default)]
+    pub marketdata: Option<MarketDataConfig>,
+}
+
+/// `[marketdata]`: what `arrakis marketdata serve` publishes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketDataConfig {
+    /// gRPC address to listen on.
+    #[serde(default = "default_listen")]
+    pub listen: SocketAddr,
+    /// Closed klines kept per kline topic.
+    #[serde(default = "default_kline_capacity")]
+    pub kline_capacity: usize,
+    /// Updates buffered per topic; a subscriber further behind is resynced
+    /// with a snapshot.
+    #[serde(default = "default_broadcast_capacity")]
+    pub broadcast_capacity: usize,
+    /// Topics to publish, keyed by the session (under `[sessions]`) that
+    /// streams them.
+    pub feeds: BTreeMap<String, FeedConfig>,
+}
+
+fn default_listen() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 50051))
+}
+
+fn default_kline_capacity() -> usize {
+    1000
+}
+
+fn default_broadcast_capacity() -> usize {
+    1024
+}
+
+/// The topics one session publishes.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedConfig {
+    #[serde(default)]
+    pub klines: Vec<KLineFeed>,
+    /// Symbols whose order book to publish.
+    #[serde(default)]
+    pub depth: Vec<Symbol>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KLineFeed {
+    pub symbol: Symbol,
+    pub interval: Interval,
+}
+
+impl FeedConfig {
+    pub fn subscriptions(&self) -> Vec<Subscription> {
+        let klines = self.klines.iter().map(|k| Subscription::KLine {
+            symbol: k.symbol.clone(),
+            interval: k.interval,
+        });
+        let depth = self.depth.iter().map(|symbol| Subscription::Depth {
+            symbol: symbol.clone(),
+        });
+        klines.chain(depth).collect()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -118,6 +194,16 @@ impl SessionConfig {
         self.market.into()
     }
 
+    /// Where this session's market data comes from.
+    pub fn venue(&self) -> Venue {
+        let network = if self.testnet {
+            Network::Testnet
+        } else {
+            Network::Mainnet
+        };
+        Venue::new(self.exchange, self.market_type(), network)
+    }
+
     pub fn credentials_prefix(&self) -> String {
         self.credentials
             .clone()
@@ -163,8 +249,8 @@ impl Config {
 
     fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |msg: String| Err(ConfigError::Invalid(msg));
-        if self.strategies.is_empty() {
-            return invalid("no [[strategies]] configured".into());
+        if self.strategies.is_empty() && self.marketdata.is_none() {
+            return invalid("nothing to run: no [[strategies]] and no [marketdata]".into());
         }
         let mut ids = HashSet::new();
         for s in &self.strategies {
@@ -197,6 +283,51 @@ impl Config {
                 (_, Some(_)) => {
                     return invalid(format!(
                         "session {name:?}: isolated_symbol is only for isolated_margin"
+                    ));
+                }
+            }
+        }
+        if let Some(md) = &self.marketdata {
+            self.validate_marketdata(md)?;
+        }
+        Ok(())
+    }
+
+    fn validate_marketdata(&self, md: &MarketDataConfig) -> Result<(), ConfigError> {
+        let invalid = |msg: String| Err(ConfigError::Invalid(msg));
+        if md.feeds.is_empty() {
+            return invalid("[marketdata] has no feeds".into());
+        }
+        if md.kline_capacity == 0 || md.broadcast_capacity == 0 {
+            return invalid("[marketdata] capacities must be at least 1".into());
+        }
+        // Each topic is streamed by one session: two on the same venue
+        // would publish it twice.
+        let mut owners: HashMap<(Venue, Subscription), &str> = HashMap::new();
+        for (name, feed) in &md.feeds {
+            let Some(session) = self.sessions.get(name) else {
+                return invalid(format!(
+                    "[marketdata.feeds.{name}]: session {name:?} is not defined under [sessions]"
+                ));
+            };
+            let subscriptions = feed.subscriptions();
+            if subscriptions.is_empty() {
+                return invalid(format!(
+                    "[marketdata.feeds.{name}] publishes nothing: add klines or depth"
+                ));
+            }
+            for sub in subscriptions {
+                let key = (session.venue(), sub);
+                if let Some(other) = owners.insert(key.clone(), name) {
+                    let what = match &key.1 {
+                        Subscription::KLine { symbol, interval } => {
+                            format!("{symbol} {interval} klines")
+                        }
+                        other_sub => format!("{} depth", other_sub.symbol()),
+                    };
+                    return invalid(format!(
+                        "[marketdata]: {what} on {} is published by both {other:?} and {name:?}",
+                        key.0
                     ));
                 }
             }
@@ -293,6 +424,92 @@ mod tests {
             err.contains("testnet supports spot and usdt_futures only"),
             "{err}"
         );
+    }
+
+    const MARKETDATA: &str = r#"
+        [sessions.binance]
+        exchange = "binance"
+        market = "spot"
+
+        [sessions.margin]
+        exchange = "binance"
+        market = "cross_margin"
+
+        [sessions.futures]
+        exchange = "binance"
+        market = "usdt_futures"
+        testnet = true
+
+        [marketdata]
+        listen = "127.0.0.1:6000"
+
+        [marketdata.feeds.binance]
+        klines = [{ symbol = "BTCUSDT", interval = "1m" }]
+        depth = ["BTCUSDT"]
+
+        [marketdata.feeds.futures]
+        depth = ["BTCUSDT"]
+    "#;
+
+    #[test]
+    fn marketdata_alone_is_a_valid_config() {
+        let c = Config::from_toml(MARKETDATA).unwrap();
+        assert!(c.strategies.is_empty());
+        let md = c.marketdata.unwrap();
+        assert_eq!(md.listen, "127.0.0.1:6000".parse().unwrap());
+        assert_eq!((md.kline_capacity, md.broadcast_capacity), (1000, 1024));
+        assert_eq!(
+            md.feeds["binance"].subscriptions(),
+            [
+                Subscription::KLine {
+                    symbol: Symbol::new("BTCUSDT"),
+                    interval: Interval::M1
+                },
+                Subscription::Depth {
+                    symbol: Symbol::new("BTCUSDT")
+                },
+            ]
+        );
+        assert_eq!(
+            c.sessions["futures"].venue().to_string(),
+            "binance-testnet:usdt_futures"
+        );
+    }
+
+    #[test]
+    fn marketdata_mistakes_are_refused() {
+        let err = |toml: &str| Config::from_toml(toml).unwrap_err().to_string();
+
+        let empty = "[sessions.binance]\nexchange = \"binance\"\nmarket = \"spot\"\n";
+        assert!(err(empty).contains("nothing to run"), "{}", err(empty));
+
+        let unknown = MARKETDATA.replace("[marketdata.feeds.futures]", "[marketdata.feeds.nope]");
+        assert!(
+            err(&unknown).contains("\"nope\" is not defined"),
+            "{}",
+            err(&unknown)
+        );
+
+        // Margin shares spot data: the same book from two sessions.
+        let twice = format!("{MARKETDATA}\n[marketdata.feeds.margin]\ndepth = [\"BTCUSDT\"]\n");
+        assert!(
+            err(&twice).contains("BTCUSDT depth on binance:spot is published by both"),
+            "{}",
+            err(&twice)
+        );
+
+        let nothing = format!("{MARKETDATA}\n[marketdata.feeds.margin]\n");
+        assert!(
+            err(&nothing).contains("publishes nothing"),
+            "{}",
+            err(&nothing)
+        );
+
+        let bad_interval = MARKETDATA.replace("\"1m\"", "\"7m\"");
+        assert!(err(&bad_interval).contains("7m"), "{}", err(&bad_interval));
+
+        let typo = MARKETDATA.replace("depth = [\"BTCUSDT\"]\n\n", "dept = [\"BTCUSDT\"]\n\n");
+        assert!(err(&typo).contains("dept"), "{}", err(&typo));
     }
 
     #[test]

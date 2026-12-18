@@ -21,6 +21,8 @@ arrakis-exchange-backpack = { path = "crates/arrakis-exchange-backpack", version
 arrakis-exchange-bitfinex = { path = "crates/arrakis-exchange-bitfinex", version = "0.2.0" }
 arrakis-exchange-coinbase = { path = "crates/arrakis-exchange-coinbase", version = "0.2.0" }
 arrakis-marketdata = { path = "crates/arrakis-marketdata", version = "0.2.0" }
+arrakis-marketdata-proto = { path = "crates/arrakis-marketdata-proto", version = "0.2.0" }
+arrakis-marketdata-service = { path = "crates/arrakis-marketdata-service", version = "0.2.0" }
 arrakis-indicator = { path = "crates/arrakis-indicator", version = "0.2.0" }
 arrakis-engine = { path = "crates/arrakis-engine", version = "0.2.0" }
 arrakis-config = { path = "crates/arrakis-config", version = "0.2.0" }
@@ -55,6 +57,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smol_str = { version = "0.3", features = ["serde"] }
 thiserror = "2"
+# gRPC (market data service). The schema compiles with protox, so builds need no protoc.
+prost = "0.14"
+protox = "0.10"
+tokio-stream = { version = "0.1", features = ["net", "sync"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+tonic-reflection = "0.14"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

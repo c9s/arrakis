@@ -1,0 +1,37 @@
+# arrakis example: publish market data over gRPC.
+#
+#   arrakis check -c examples/marketdata.toml --online   # validate, read-only
+#   arrakis marketdata serve -c examples/marketdata.toml
+#
+# and from another terminal (or any gRPC client; the server supports
+# reflection, so grpcurl works without the .proto file):
+#
+#   arrakis marketdata topics
+#   arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
+#
+# Public market data needs no API keys.
+
+[sessions.binance]
+exchange = "binance"
+market = "spot"
+
+[sessions.binance-futures]
+exchange = "binance"
+market = "usdt_futures"
+
+[marketdata]
+listen = "0.0.0.0:50051"
+kline_capacity = 1000        # closed klines kept per kline topic
+broadcast_capacity = 1024    # updates buffered per topic before a slow subscriber is resynced
+
+# One table per session (under [sessions]). Margin sessions share their
+# exchange's spot data, so publish spot topics from one session only.
+[marketdata.feeds.binance]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT"]
+
+[marketdata.feeds.binance-futures]
+depth = ["BTCUSDT"]

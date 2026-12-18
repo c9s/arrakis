@@ -70,12 +70,14 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現貨（API v2，exchange 錢包）：HMAC-SHA384 REST、公開與驗證 WebSocket |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
-| [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與日後的行情服務共用 |
+| [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與行情服務共用 |
+| [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | 行情服務的 protobuf schema 與 gRPC stub（用 protox 編譯，不需要 `protoc`） |
+| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | 行情即服務：交易所 stream 進、gRPC pub/sub 出（先送 snapshot，再送有序號的更新；讀太慢的訂閱者會重新同步，不會拖慢其他人） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | 增量指標：SMA、EMA、RMA、ATR、交叉偵測 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |
 | [`arrakis-strategy`](crates/arrakis-strategy) | 編譯期策略註冊表與內建策略（`emacross`） |
-| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies` |
+| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics` |
 
 ## 寫一個策略
 
@@ -212,6 +214,38 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 會發佈 `linux/amd64` 與 `linux/arm64` 的 image 到 `ghcr.io/c9s/arrakis` 與 Docker Hub 的
 [`yoanlin/arrakis`](https://hub.docker.com/r/yoanlin/arrakis)。
 
+### 提供行情服務
+
+`arrakis marketdata serve` 依設定檔的 `[marketdata]` 區段，透過 gRPC 發布 K 線
+與 order book。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
+交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
+`binance-testnet:usdt_futures:depth:BTCUSDT`。
+
+```toml
+[sessions.binance]
+exchange = "binance"
+market = "spot"
+
+[marketdata]
+listen = "0.0.0.0:50051"
+
+[marketdata.feeds.binance]
+klines = [{ symbol = "BTCUSDT", interval = "1m" }]
+depth = ["BTCUSDT"]
+```
+
+```sh
+arrakis marketdata serve -c examples/marketdata.toml
+arrakis marketdata topics
+arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
+```
+
+客戶端訂閱每個 topic 時，會先收到一份 snapshot（最新的已收盤 K 線，或整本
+order book），之後是 `seq` 逐一遞增的更新。讀得太慢的客戶端不會拖慢任何人：
+它會收到一份新的 snapshot，取代錯過的更新。重新連線後的 K 線缺口，會先從
+REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto)；
+伺服器支援 gRPC reflection，所以不用這個檔案也能直接用 `grpcurl`、`grpcui`。
+
 ### 對真實交易所測試
 
 真實交易所的整合測試都標了 `#[ignore]`，所以 `cargo test` 不會連網。
@@ -260,7 +294,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Bitfinex 現貨
 - [x] Coinbase 現貨
 - [x] 行情核心：自動回補缺口的 K 線序列、order book（Binance）
-- [ ] 行情服務：透過 gRPC 與 WebSocket 的 pub/sub，再往上接 pricing 與 feature engine
+- [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
+- [ ] 行情服務：WebSocket、成交與 ticker、策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 

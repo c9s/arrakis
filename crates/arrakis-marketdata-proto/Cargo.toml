@@ -1,0 +1,27 @@
+[package]
+name = "arrakis-marketdata-proto"
+description = "Protobuf schema and gRPC stubs of the arrakis market data service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-marketdata.workspace = true
+arrakis-types.workspace = true
+prost.workspace = true
+thiserror.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+prost.workspace = true
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+
+[lints]
+workspace = true

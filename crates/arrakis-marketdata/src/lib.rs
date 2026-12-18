@@ -23,7 +23,7 @@ use arrakis_types::{Interval, Symbol, Venue};
 
 pub use book::{BookApplied, OrderBook};
 pub use kline::{Gap, KLineSeries, Pushed};
-pub use topic::Topic;
+pub use topic::{ParseTopicError, Topic};
 
 /// The market data state of every tracked topic.
 #[derive(Debug, Clone, Default)]

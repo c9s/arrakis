@@ -24,7 +24,9 @@ pub use balance::{Balance, BalanceMap};
 pub use book::{BookLevels, BookUpdate};
 pub use command::{Command, CommandOutput, ExchangeError, RequestId};
 pub use event::{AccountEvent, ConnectionState, Event, MarketEvent, StreamKind};
-pub use id::{ClientOrderId, Currency, ExchangeId, OrderId, SessionId, Symbol, TradeId};
+pub use id::{
+    ClientOrderId, Currency, ExchangeId, OrderId, ParseExchangeIdError, SessionId, Symbol, TradeId,
+};
 pub use interval::{Interval, ParseIntervalError};
 pub use kline::KLine;
 pub use market::{Market, MarketRuleViolation, MarketType, PriceBand};

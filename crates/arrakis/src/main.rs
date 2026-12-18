@@ -1,6 +1,9 @@
 //! `arrakis`: run trading strategies from a TOML config.
 
+mod marketdata;
+
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -17,6 +20,7 @@ use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_exchange_okx::{Okx, OkxConfig};
+use arrakis_marketdata::Topic;
 use arrakis_types::{ExchangeId, SessionId, Subscription, Symbol};
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
@@ -60,6 +64,48 @@ enum Command {
     },
     /// List the strategies this binary was built with.
     Strategies,
+    /// The market data service: publish over gRPC, or read from one.
+    #[command(subcommand)]
+    Marketdata(MarketdataCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum MarketdataCommand {
+    /// Publish the topics under [marketdata] over gRPC until Ctrl-C or
+    /// SIGTERM. Public data: no API keys needed.
+    Serve {
+        /// Listen address; overrides `marketdata.listen`.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+    },
+    /// Print a server's updates, one line each, e.g.
+    /// `arrakis marketdata tail binance:spot:kline:BTCUSDT:1m`.
+    Tail {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Closed klines to print first for each kline topic.
+        #[arg(long, default_value_t = 0)]
+        history: u32,
+        /// Topics, e.g. binance:spot:kline:BTCUSDT:1m or binance-testnet:spot:depth:ETHUSDT.
+        #[arg(required = true)]
+        topics: Vec<Topic>,
+    },
+    /// List the topics a server publishes.
+    Topics {
+        #[command(flatten)]
+        server: ServerArg,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct ServerArg {
+    /// Market data server URL.
+    #[arg(
+        long = "server",
+        env = "ARRAKIS_MARKETDATA_URL",
+        default_value = "http://127.0.0.1:50051"
+    )]
+    url: String,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -70,26 +116,41 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    if let Command::Strategies = cli.command {
-        for r in arrakis_strategy::registered() {
-            println!("{:<16} {}", r.name, r.description);
-        }
-        return Ok(());
-    }
-
-    load_env_file(cli.env_file.as_deref())?;
-    let config =
-        Config::load(&cli.config).with_context(|| format!("loading {}", cli.config.display()))?;
-
     // Single-threaded: the engine is one loop, and the I/O tasks around it
     // are light. One thread keeps ordering simple and overhead low.
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+
+    // Commands that need no config file.
+    match &cli.command {
+        Command::Strategies => {
+            for r in arrakis_strategy::registered() {
+                println!("{:<16} {}", r.name, r.description);
+            }
+            return Ok(());
+        }
+        Command::Marketdata(MarketdataCommand::Tail {
+            server,
+            history,
+            topics,
+        }) => return rt.block_on(marketdata::tail(&server.url, topics, *history)),
+        Command::Marketdata(MarketdataCommand::Topics { server }) => {
+            return rt.block_on(marketdata::topics(&server.url));
+        }
+        _ => {}
+    }
+
+    load_env_file(cli.env_file.as_deref())?;
+    let config =
+        Config::load(&cli.config).with_context(|| format!("loading {}", cli.config.display()))?;
     match cli.command {
         Command::Run => rt.block_on(run(config)),
         Command::Check { online } => rt.block_on(check(config, online)),
-        Command::Strategies => unreachable!(),
+        Command::Marketdata(MarketdataCommand::Serve { listen }) => {
+            rt.block_on(marketdata::serve(config, listen))
+        }
+        Command::Strategies | Command::Marketdata(_) => unreachable!("handled above"),
     }
 }
 
@@ -111,9 +172,25 @@ fn load_env_file(explicit: Option<&Path>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn credentials(name: &str, session: &SessionConfig) -> anyhow::Result<Credentials> {
+/// What a session is built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    /// Orders and balances: API keys required.
+    Trading,
+    /// Public market data only: keys are never loaded.
+    PublicData,
+}
+
+fn credentials(
+    name: &str,
+    session: &SessionConfig,
+    need: Need,
+) -> anyhow::Result<Option<Credentials>> {
+    if need == Need::PublicData {
+        return Ok(None);
+    }
     let prefix = session.credentials_prefix();
-    Credentials::from_env(&prefix).with_context(|| {
+    Credentials::from_env(&prefix).map(Some).with_context(|| {
         format!(
             "session {name:?}: set {prefix}_API_KEY and {prefix}_API_SECRET (e.g. in .env.local)"
         )
@@ -121,27 +198,81 @@ fn credentials(name: &str, session: &SessionConfig) -> anyhow::Result<Credential
 }
 
 /// `{prefix}_API_PASSPHRASE`, for exchanges whose keys carry one.
-fn passphrase(name: &str, session: &SessionConfig) -> anyhow::Result<String> {
+fn passphrase(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Option<String>> {
+    if need == Need::PublicData {
+        return Ok(None);
+    }
     let var = format!("{}_API_PASSPHRASE", session.credentials_prefix());
-    std::env::var(&var).with_context(|| format!("session {name:?}: set {var} (e.g. in .env.local)"))
+    std::env::var(&var)
+        .map(Some)
+        .with_context(|| format!("session {name:?}: set {var} (e.g. in .env.local)"))
 }
 
-fn kucoin(name: &str, session: &SessionConfig) -> anyhow::Result<Kucoin> {
+/// Builds the adapter of a session and evaluates `$body` with it bound to
+/// `$ex`, whatever its concrete type. For use in functions returning
+/// `anyhow::Result`.
+macro_rules! with_exchange {
+    ($name:expr, $session:expr, $need:expr, |$ex:ident| $body:expr) => {{
+        let (name, session, need): (&str, &SessionConfig, Need) = ($name, $session, $need);
+        match session.exchange {
+            ExchangeId::Binance => {
+                let $ex = binance(name, session, need)?;
+                $body
+            }
+            ExchangeId::Max => {
+                let $ex = max(name, session, need)?;
+                $body
+            }
+            ExchangeId::Bybit => {
+                let $ex = bybit(name, session, need)?;
+                $body
+            }
+            ExchangeId::Kucoin => {
+                let $ex = kucoin(name, session, need)?;
+                $body
+            }
+            ExchangeId::Okx => {
+                let $ex = okx(name, session, need)?;
+                $body
+            }
+            ExchangeId::Bitget => {
+                let $ex = bitget(name, session, need)?;
+                $body
+            }
+            ExchangeId::Backpack => {
+                let $ex = backpack(name, session, need)?;
+                $body
+            }
+            ExchangeId::Bitfinex => {
+                let $ex = bitfinex(name, session, need)?;
+                $body
+            }
+            ExchangeId::Coinbase => {
+                let $ex = coinbase(name, session, need)?;
+                $body
+            }
+            other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
+        }
+    }};
+}
+pub(crate) use with_exchange;
+
+fn kucoin(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Kucoin> {
     if session.testnet {
         bail!("session {name:?}: KuCoin has no testnet");
     }
     let config = KucoinConfig::new(
         session.market_type(),
-        Some(credentials(name, session)?),
-        Some(passphrase(name, session)?),
+        credentials(name, session, need)?,
+        passphrase(name, session, need)?,
     );
     Kucoin::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn okx(name: &str, session: &SessionConfig) -> anyhow::Result<Okx> {
+fn okx(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Okx> {
     let (credentials, passphrase) = (
-        Some(credentials(name, session)?),
-        Some(passphrase(name, session)?),
+        credentials(name, session, need)?,
+        passphrase(name, session, need)?,
     );
     // OKX calls its testnet "demo trading": same hosts, a header selects it.
     let config = if session.testnet {
@@ -152,38 +283,38 @@ fn okx(name: &str, session: &SessionConfig) -> anyhow::Result<Okx> {
     Okx::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn bitget(name: &str, session: &SessionConfig) -> anyhow::Result<Bitget> {
+fn bitget(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Bitget> {
     if session.testnet {
         bail!("session {name:?}: Bitget has no testnet");
     }
     let config = BitgetConfig::new(
         session.market_type(),
-        Some(credentials(name, session)?),
-        Some(passphrase(name, session)?),
+        credentials(name, session, need)?,
+        passphrase(name, session, need)?,
     );
     Bitget::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn backpack(name: &str, session: &SessionConfig) -> anyhow::Result<Backpack> {
+fn backpack(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Backpack> {
     if session.testnet {
         bail!("session {name:?}: Backpack has no testnet");
     }
-    let config = BackpackConfig::new(session.market_type(), Some(credentials(name, session)?));
+    let config = BackpackConfig::new(session.market_type(), credentials(name, session, need)?);
     Backpack::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn bitfinex(name: &str, session: &SessionConfig) -> anyhow::Result<Bitfinex> {
+fn bitfinex(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Bitfinex> {
     if session.testnet {
         bail!("session {name:?}: Bitfinex has no testnet");
     }
-    let config = BitfinexConfig::new(session.market_type(), Some(credentials(name, session)?));
+    let config = BitfinexConfig::new(session.market_type(), credentials(name, session, need)?);
     Bitfinex::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn coinbase(name: &str, session: &SessionConfig) -> anyhow::Result<Coinbase> {
+fn coinbase(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Coinbase> {
     let (credentials, passphrase) = (
-        Some(credentials(name, session)?),
-        Some(passphrase(name, session)?),
+        credentials(name, session, need)?,
+        passphrase(name, session, need)?,
     );
     // The user stream follows every online product (user_symbols empty).
     let config = if session.testnet {
@@ -194,16 +325,16 @@ fn coinbase(name: &str, session: &SessionConfig) -> anyhow::Result<Coinbase> {
     Coinbase::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn max(name: &str, session: &SessionConfig) -> anyhow::Result<Max> {
+fn max(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Max> {
     if session.testnet {
         bail!("session {name:?}: MAX has no testnet");
     }
-    let config = MaxConfig::new(session.market_type(), Some(credentials(name, session)?));
+    let config = MaxConfig::new(session.market_type(), credentials(name, session, need)?);
     Max::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn bybit(name: &str, session: &SessionConfig) -> anyhow::Result<Bybit> {
-    let credentials = Some(credentials(name, session)?);
+fn bybit(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Bybit> {
+    let credentials = credentials(name, session, need)?;
     let config = if session.testnet {
         BybitConfig::testnet(session.market_type(), credentials)
     } else {
@@ -212,11 +343,11 @@ fn bybit(name: &str, session: &SessionConfig) -> anyhow::Result<Bybit> {
     Bybit::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn binance(name: &str, session: &SessionConfig) -> anyhow::Result<Binance> {
+fn binance(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Binance> {
     Binance::new(BinanceConfig {
         testnet: session.testnet,
         isolated_symbol: session.isolated_symbol.clone(),
-        ..BinanceConfig::new(session.market_type(), Some(credentials(name, session)?))
+        ..BinanceConfig::new(session.market_type(), credentials(name, session, need)?)
     })
     .with_context(|| format!("session {name:?}"))
 }
@@ -234,22 +365,15 @@ fn strategies(config: &Config) -> anyhow::Result<Vec<(SessionId, Box<dyn Strateg
 }
 
 async fn run(config: Config) -> anyhow::Result<()> {
+    if config.strategies.is_empty() {
+        bail!("no [[strategies]] to run (for [marketdata], use `arrakis marketdata serve`)");
+    }
     let mut runtime = Runtime::new()
         .with_shutdown_timeout(Duration::from_secs(config.runtime.shutdown_timeout_secs));
     for (name, session) in &config.sessions {
         let id = SessionId::new(name);
-        match session.exchange {
-            ExchangeId::Binance => runtime.add_session(id, binance(name, session)?),
-            ExchangeId::Max => runtime.add_session(id, max(name, session)?),
-            ExchangeId::Bybit => runtime.add_session(id, bybit(name, session)?),
-            ExchangeId::Kucoin => runtime.add_session(id, kucoin(name, session)?),
-            ExchangeId::Okx => runtime.add_session(id, okx(name, session)?),
-            ExchangeId::Bitget => runtime.add_session(id, bitget(name, session)?),
-            ExchangeId::Backpack => runtime.add_session(id, backpack(name, session)?),
-            ExchangeId::Bitfinex => runtime.add_session(id, bitfinex(name, session)?),
-            ExchangeId::Coinbase => runtime.add_session(id, coinbase(name, session)?),
-            other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
-        }
+        with_exchange!(name, session, Need::Trading, |ex| runtime
+            .add_session(id, ex));
         info!(session = %name, exchange = %session.exchange.as_str(), market = ?session.market, "session configured");
     }
     for (session, strategy) in strategies(&config)? {
@@ -291,44 +415,100 @@ async fn wait_for_signal() {
 
 async fn check(config: Config, online: bool) -> anyhow::Result<()> {
     let built = strategies(&config)?;
+    let trading: BTreeSet<&str> = config
+        .strategies
+        .iter()
+        .map(|s| s.session.as_str())
+        .collect();
     for (name, session) in &config.sessions {
-        let prefix = session.credentials_prefix();
-        let found = Credentials::from_env(&prefix).is_some();
+        let access = if trading.contains(name.as_str()) {
+            let prefix = session.credentials_prefix();
+            let found = Credentials::from_env(&prefix).is_some();
+            format!(
+                "credentials {prefix}_API_KEY/_API_SECRET {}",
+                if found { "found" } else { "MISSING" }
+            )
+        } else {
+            "public data only".to_owned()
+        };
         println!(
-            "session  {name}: {} {:?}{}, credentials {prefix}_API_KEY/_API_SECRET {}",
+            "session  {name}: {} {:?}{}, {access}",
             session.exchange.as_str(),
             session.market,
             if session.testnet { " (testnet)" } else { "" },
-            if found { "found" } else { "MISSING" },
         );
     }
     for (session, strategy) in &built {
         println!("strategy {} on {session}: ok", strategy.id());
+    }
+    if let Some(md) = &config.marketdata {
+        for (name, feed) in &md.feeds {
+            let venue = config.sessions[name].venue();
+            for sub in feed.subscriptions() {
+                println!("publish  {} from {name}", Topic::new(venue, sub));
+            }
+        }
+        println!("listen   {}", md.listen);
     }
     if !online {
         return Ok(());
     }
 
     for (name, session) in &config.sessions {
-        let symbols: BTreeSet<Subscription> = built
+        if !trading.contains(name.as_str()) {
+            continue;
+        }
+        let subscriptions: BTreeSet<Subscription> = built
             .iter()
             .filter(|(s, _)| s.as_str() == name)
             .flat_map(|(_, strategy)| strategy.subscriptions())
             .collect();
-        match session.exchange {
-            ExchangeId::Binance => probe(name, &binance(name, session)?, &symbols).await?,
-            ExchangeId::Max => probe(name, &max(name, session)?, &symbols).await?,
-            ExchangeId::Bybit => probe(name, &bybit(name, session)?, &symbols).await?,
-            ExchangeId::Kucoin => probe(name, &kucoin(name, session)?, &symbols).await?,
-            ExchangeId::Okx => probe(name, &okx(name, session)?, &symbols).await?,
-            ExchangeId::Bitget => probe(name, &bitget(name, session)?, &symbols).await?,
-            ExchangeId::Backpack => probe(name, &backpack(name, session)?, &symbols).await?,
-            ExchangeId::Bitfinex => probe(name, &bitfinex(name, session)?, &symbols).await?,
-            ExchangeId::Coinbase => probe(name, &coinbase(name, session)?, &symbols).await?,
-            other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
+        with_exchange!(name, session, Need::Trading, |ex| probe(
+            name,
+            &ex,
+            &subscriptions
+        )
+        .await?);
+    }
+    if let Some(md) = &config.marketdata {
+        for (name, feed) in &md.feeds {
+            let session = &config.sessions[name];
+            let subscriptions: BTreeSet<Subscription> = feed.subscriptions().into_iter().collect();
+            with_exchange!(name, session, Need::PublicData, |ex| probe_feed(
+                name,
+                &ex,
+                &subscriptions
+            )
+            .await?);
         }
     }
     println!("all checks passed");
+    Ok(())
+}
+
+/// Read-only check of a market data feed: channels supported, symbols
+/// listed. Needs no credentials.
+async fn probe_feed<E: ExchangeApi>(
+    name: &str,
+    exchange: &E,
+    subscriptions: &BTreeSet<Subscription>,
+) -> anyhow::Result<()> {
+    for sub in subscriptions {
+        exchange
+            .check_subscription(sub)
+            .with_context(|| format!("feed {name:?}"))?;
+    }
+    let markets = exchange
+        .query_markets()
+        .await
+        .with_context(|| format!("feed {name:?}: loading markets"))?;
+    let symbols: BTreeSet<&Symbol> = subscriptions.iter().map(Subscription::symbol).collect();
+    for &symbol in &symbols {
+        if !markets.iter().any(|m| &m.symbol == symbol) {
+            bail!("feed {name:?}: {symbol} is not traded in this market");
+        }
+    }
+    println!("feed     {name}: online, {} topics ok", subscriptions.len());
     Ok(())
 }
 
@@ -375,6 +555,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn marketdata_example_config_is_valid() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/marketdata.toml"
+        );
+        let config = Config::load(path).unwrap();
+        assert!(config.marketdata.is_some());
+    }
+
+    #[test]
     fn example_config_builds() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/emacross.toml");
         let config = Config::load(path).unwrap();
@@ -389,5 +579,39 @@ mod tests {
         let cli = Cli::try_parse_from(["arrakis", "check", "--online", "-c", "x.toml"]).unwrap();
         assert!(matches!(cli.command, Command::Check { online: true }));
         assert_eq!(cli.config, PathBuf::from("x.toml"));
+
+        let cli = Cli::try_parse_from([
+            "arrakis",
+            "marketdata",
+            "tail",
+            "--history",
+            "5",
+            "binance:spot:kline:BTCUSDT:1m",
+            "binance-testnet:spot:depth:ETHUSDT",
+        ])
+        .unwrap();
+        let Command::Marketdata(MarketdataCommand::Tail {
+            history, topics, ..
+        }) = cli.command
+        else {
+            panic!("tail")
+        };
+        assert_eq!(history, 5);
+        assert_eq!(topics[1].to_string(), "binance-testnet:spot:depth:ETHUSDT");
+        let bad = Cli::try_parse_from(["arrakis", "marketdata", "tail", "binance:spot:kline:BTC"]);
+        assert!(bad.is_err());
+
+        let cli = Cli::try_parse_from([
+            "arrakis",
+            "marketdata",
+            "serve",
+            "--listen",
+            "127.0.0.1:7000",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Marketdata(MarketdataCommand::Serve { listen: Some(_) })
+        ));
     }
 }

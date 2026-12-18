@@ -1,0 +1,26 @@
+[package]
+name = "arrakis-marketdata-service"
+description = "arrakis market data as a service: exchange streams in, gRPC pubsub out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-exchange.workspace = true
+arrakis-marketdata.workspace = true
+arrakis-marketdata-proto.workspace = true
+arrakis-types.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-reflection.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+
+[lints]
+workspace = true

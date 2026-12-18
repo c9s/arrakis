@@ -3,6 +3,7 @@
 //! expected.
 
 use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
@@ -109,6 +110,18 @@ pub enum ExchangeId {
 }
 
 impl ExchangeId {
+    pub const ALL: [Self; 9] = [
+        Self::Binance,
+        Self::Max,
+        Self::Okx,
+        Self::Bybit,
+        Self::Bitget,
+        Self::Kucoin,
+        Self::Coinbase,
+        Self::Bitfinex,
+        Self::Backpack,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Binance => "binance",
@@ -127,5 +140,40 @@ impl ExchangeId {
 impl fmt::Display for ExchangeId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown exchange {0:?}")]
+pub struct ParseExchangeIdError(String);
+
+/// The lower-case name, as [`ExchangeId::as_str`] spells it.
+impl FromStr for ExchangeId {
+    type Err = ParseExchangeIdError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|e| e.as_str() == s)
+            .ok_or_else(|| ParseExchangeIdError(s.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exchange_id_round_trips_through_its_name() {
+        for e in ExchangeId::ALL {
+            assert_eq!(e.as_str().parse::<ExchangeId>(), Ok(e));
+            let json = serde_json::to_string(&e).unwrap();
+            assert_eq!(
+                json,
+                format!("\"{}\"", e.as_str()),
+                "serde uses the same name"
+            );
+        }
+        assert!("Binance".parse::<ExchangeId>().is_err());
     }
 }

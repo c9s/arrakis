@@ -74,6 +74,7 @@ jobs:
           docker run --rm arrakis:ci --version
           docker run --rm arrakis:ci strategies
           docker run --rm arrakis:ci check -c examples/emacross.toml
+          docker run --rm arrakis:ci check -c examples/marketdata.toml
       - name: Export digest
         if: env.PUBLISH == 'true'
         run: |

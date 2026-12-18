@@ -70,12 +70,14 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現物（API v2、exchange ウォレット）：HMAC-SHA384 の REST、公開・認証済み WebSocket |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現物（`testnet = true` で sandbox）：署名付き REST、WebSocket feed。ローソク足は約定から集計 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | テスト専用：記録した HTTP リクエストとレスポンス（bbgo testdata 形式）を再生し、adapter をオフラインでエンドツーエンドにテスト |
-| [`arrakis-marketdata`](crates/arrakis-marketdata) | マーケットデータの中核：venue をキーにした topic、順序どおりに保持し欠損を自動で埋めるローソク足系列、板（現在は Binance の depth に対応）。engine と、今後のマーケットデータサービスで共有 |
+| [`arrakis-marketdata`](crates/arrakis-marketdata) | マーケットデータの中核：venue をキーにした topic、順序どおりに保持し欠損を自動で埋めるローソク足系列、板（現在は Binance の depth に対応）。engine とマーケットデータサービスで共有 |
+| [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | マーケットデータサービスの protobuf スキーマと gRPC スタブ（protox でコンパイルするため `protoc` は不要） |
+| [`arrakis-marketdata-service`](crates/arrakis-marketdata-service) | マーケットデータのサービス化：取引所の stream を受け、gRPC の pub/sub で配信（まず snapshot、続いて連番付きの更新。読むのが遅い購読者は再同期され、他を待たせない） |
 | [`arrakis-indicator`](crates/arrakis-indicator) | インクリメンタル指標：SMA、EMA、RMA、ATR、クロス検出 |
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、注文追跡、ポジション、そして tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定ファイル：session、戦略インスタンス、runtime 設定。読み込み時に検証 |
 | [`arrakis-strategy`](crates/arrakis-strategy) | コンパイル時の戦略レジストリと組み込み戦略（`emacross`） |
-| [`arrakis`](crates/arrakis) | コマンドラインツール：`run`、`check`、`strategies` |
+| [`arrakis`](crates/arrakis) | コマンドラインツール：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics` |
 
 ## 戦略を書く
 
@@ -212,6 +214,41 @@ docker stop -t 30 arrakis                         # SIGTERM：穏やかに終了
 バージョンタグを打つと、`linux/amd64` と `linux/arm64` の image が `ghcr.io/c9s/arrakis` と Docker Hub の
 [`yoanlin/arrakis`](https://hub.docker.com/r/yoanlin/arrakis) に公開されます。
 
+### マーケットデータを配信する
+
+`arrakis marketdata serve` は設定ファイルの `[marketdata]` セクションに従い、
+ローソク足と板を gRPC で配信します。公開データだけを読むので API キーは不要
+です。1 つのプロセスで 1 つの取引所でも複数の取引所でも配信できます。どの
+topic にも venue が含まれます（例：`binance:spot:kline:BTCUSDT:1m`、
+`binance-testnet:usdt_futures:depth:BTCUSDT`）。
+
+```toml
+[sessions.binance]
+exchange = "binance"
+market = "spot"
+
+[marketdata]
+listen = "0.0.0.0:50051"
+
+[marketdata.feeds.binance]
+klines = [{ symbol = "BTCUSDT", interval = "1m" }]
+depth = ["BTCUSDT"]
+```
+
+```sh
+arrakis marketdata serve -c examples/marketdata.toml
+arrakis marketdata topics
+arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
+```
+
+クライアントは購読した topic ごとに、まず snapshot（確定済みの最新ローソク足、
+または板全体）を受け取り、その後 `seq` が 1 ずつ増える更新を受け取ります。
+読むのが遅いクライアントが誰かを待たせることはありません。取りこぼした更新の
+代わりに新しい snapshot が届きます。再接続後のローソク足の欠損は、新しい足を
+送る前に REST で埋めます。スキーマは [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto) です。
+サーバーは gRPC reflection に対応しているので、このファイルがなくても
+`grpcurl` や `grpcui` が使えます。
+
 ### 本物の取引所でテストする
 
 本物の取引所に対する統合テストにはすべて `#[ignore]` が付いているので、`cargo test` はネットワークに接続しません。
@@ -260,7 +297,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Bitfinex 現物
 - [x] Coinbase 現物
 - [x] マーケットデータの中核：欠損を埋めるローソク足系列、板（Binance）
-- [ ] マーケットデータサービス：gRPC と WebSocket での pub/sub、その上に pricing／feature engine
+- [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
+- [ ] マーケットデータサービス：WebSocket、約定とティッカー、戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ
 

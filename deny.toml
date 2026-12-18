@@ -23,6 +23,7 @@ allow = [
     "ISC",
     "MIT",
     "Unicode-3.0",
+    "Zlib",              # foldhash, via prost-build (build time only)
 ]
 confidence-threshold = 0.9
 
