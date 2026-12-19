@@ -241,8 +241,10 @@ arrakis marketdata topics
 arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
 ```
 
-クライアントは購読した topic ごとに、まず snapshot（確定済みの最新ローソク足、
-または板全体）を受け取り、その後 `seq` が 1 ずつ増える更新を受け取ります。
+クライアントは購読した topic ごとに、まず snapshot（確定済みの最新ローソク足と
+形成中の足、または板全体）を受け取り、その後 `seq` が 1 ずつ増える更新を受け取り
+ます。ローソク足の topic は形成中の足を変化のたびに送り（`closed` が false）、
+確定時にもう一度送ります。
 読むのが遅いクライアントが誰かを待たせることはありません。取りこぼした更新の
 代わりに新しい snapshot が届きます。再接続後のローソク足の欠損は、新しい足を
 送る前に REST で埋めます。スキーマは [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto) です。
@@ -263,6 +265,22 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 その他のリクエスト：`unsubscribe`、`topics`、`klines`（`topic`、`limit`）、
 `book`（`topic`、`depth`）、`ping`。プロトコルの詳細は
 [`ws` モジュールのドキュメント](crates/arrakis-marketdata-service/src/ws.rs)を参照してください。
+
+### ダッシュボード
+
+[`web/`](web) はこの WebSocket の上に作った Next.js のダッシュボードで、上部の
+タブバーで切り替えます。最初の Markets は、ウォッチリスト、ローソク足チャート、
+板と深さ、現物／無期限の価格差、各ストリームの状態（seq、レート、resync）を
+表示します。Node 20.9 以上が必要です：
+
+```sh
+arrakis marketdata serve -c examples/marketdata.toml   # 1 つ目のターミナル
+cd web && npm ci && npm run dev                          # http://localhost:3000
+```
+
+デフォルトではページを配信したホストの 50051 番ポートに接続します。別の場所に
+つなぐには、ビルド時に `NEXT_PUBLIC_MARKETDATA_URL`（例：`wss://md.example.com/ws`）
+を設定します。
 
 ### 本物の取引所でテストする
 
@@ -314,6 +332,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] マーケットデータの中核：欠損を埋めるローソク足系列、板（Binance）
 - [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
 - [x] WebSocket のマーケットデータサービス（JSON、同じポート）
+- [x] Web ダッシュボード（Next.js）：リアルタイム相場、板、ストリームの状態
 - [ ] マーケットデータサービス：約定とティッカー、戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ

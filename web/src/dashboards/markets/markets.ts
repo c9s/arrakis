@@ -1,0 +1,143 @@
+import { decimalsFor, decimalsForMagnitude } from "@/lib/format";
+import type { TopicState } from "@/lib/marketdata/client";
+import type { KLineSeries } from "@/lib/marketdata/klines";
+import { intervalSeconds, parseTopic, type KLine } from "@/lib/marketdata/protocol";
+
+/** One symbol on one venue, and the topics published for it. */
+export interface Market {
+  /** `binance:spot:BTCUSDT` */
+  id: string;
+  venue: string;
+  exchange: string;
+  testnet: boolean;
+  product: string;
+  symbol: string;
+  /** Shortest interval first. */
+  klines: { interval: string; topic: string }[];
+  depth?: string;
+}
+
+export interface VenueGroup {
+  venue: string;
+  label: string;
+  markets: Market[];
+}
+
+const PRODUCT_LABELS: Record<string, string> = { spot: "SPOT", usdt_futures: "USDT-M" };
+
+export function venueLabel(exchange: string, product: string, testnet: boolean): string {
+  const p = PRODUCT_LABELS[product] ?? product.toUpperCase();
+  return `${exchange.toUpperCase()}${testnet ? " TESTNET" : ""} · ${p}`;
+}
+
+/** Groups the service's topics by venue, then symbol. Unknown channels are left out. */
+export function groupMarkets(topics: readonly string[]): VenueGroup[] {
+  const markets = new Map<string, Market>();
+  for (const key of topics) {
+    const info = parseTopic(key);
+    if (!info || (info.channel !== "kline" && info.channel !== "depth")) continue;
+    const id = `${info.venue}:${info.symbol}`;
+    let market = markets.get(id);
+    if (!market) {
+      market = {
+        id,
+        venue: info.venue,
+        exchange: info.exchange,
+        testnet: info.testnet,
+        product: info.product,
+        symbol: info.symbol,
+        klines: [],
+      };
+      markets.set(id, market);
+    }
+    if (info.channel === "depth") market.depth = key;
+    else if (info.interval) market.klines.push({ interval: info.interval, topic: key });
+  }
+  const groups = new Map<string, VenueGroup>();
+  for (const market of markets.values()) {
+    market.klines.sort((a, b) => intervalSeconds(a.interval) - intervalSeconds(b.interval));
+    let group = groups.get(market.venue);
+    if (!group) {
+      group = { venue: market.venue, label: venueLabel(market.exchange, market.product, market.testnet), markets: [] };
+      groups.set(market.venue, group);
+    }
+    group.markets.push(market);
+  }
+  const productOrder = (p: string) => (p === "spot" ? 0 : 1);
+  return [...groups.values()]
+    .map((g) => ({ ...g, markets: g.markets.sort((a, b) => a.symbol.localeCompare(b.symbol)) }))
+    .sort((a, b) => {
+      const [ma, mb] = [a.markets[0]!, b.markets[0]!];
+      return (
+        ma.exchange.localeCompare(mb.exchange) ||
+        Number(ma.testnet) - Number(mb.testnet) ||
+        productOrder(ma.product) - productOrder(mb.product) ||
+        a.venue.localeCompare(b.venue)
+      );
+    });
+}
+
+/** The first market worth opening: one with klines and a book, else with klines, else any. */
+export function defaultMarket(groups: readonly VenueGroup[]): Market | undefined {
+  const all = groups.flatMap((g) => g.markets);
+  return all.find((m) => m.klines.length && m.depth) ?? all.find((m) => m.klines.length) ?? all[0];
+}
+
+/** The same symbol's market on the other product of the same exchange (spot ↔ USDT-M). */
+export function counterpart(market: Market, groups: readonly VenueGroup[], product: string): Market | undefined {
+  for (const g of groups) {
+    for (const m of g.markets) {
+      if (m.exchange === market.exchange && m.testnet === market.testnet && m.product === product && m.symbol === market.symbol) return m;
+    }
+  }
+  return undefined;
+}
+
+/** Price decimals for a kline series, stable across updates (it looks back over the recent klines). */
+export function klineDecimals(klines: readonly KLine[]): number {
+  const recent = klines.slice(-50);
+  if (!recent.length) return 2;
+  const d = decimalsFor(recent.flatMap((k) => [k.open, k.high, k.low, k.close]));
+  return d === 0 && Number(recent[recent.length - 1]!.close) < 1 ? decimalsForMagnitude(Number(recent[0]!.close)) : d;
+}
+
+export interface Quote {
+  last: number;
+  /** last / first open − 1, over the klines held. */
+  change?: number;
+  /** When the comparison starts (the first kline's open time). */
+  since?: number;
+  decimals: number;
+}
+
+/** For a market with only a book: the mid, no change. */
+export function quoteFromBook(state: TopicState | undefined): Quote | undefined {
+  const book = state?.book;
+  const mid = book?.mid();
+  if (!book || mid === undefined) return undefined;
+  const top = book.top(5);
+  return { last: mid, decimals: decimalsFor([...top.bids, ...top.asks].map((l) => l.price)) + 1 };
+}
+
+/** The topic that prices a market in lists: its shortest kline topic, else its book. */
+export function priceTopic(market: Market): string | undefined {
+  return market.klines[0]?.topic ?? market.depth;
+}
+
+export function quoteOf(state: TopicState | undefined): Quote | undefined {
+  return state?.klines ? quoteFromKlines(state.klines) : quoteFromBook(state);
+}
+
+export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefined {
+  const last = series?.last;
+  const first = series?.first;
+  if (!series || !last || !first) return undefined;
+  const open = Number(first.open);
+  const close = Number(last.close);
+  return {
+    last: close,
+    change: open > 0 ? close / open - 1 : undefined,
+    since: first.start_time,
+    decimals: klineDecimals(series.list),
+  };
+}

@@ -240,8 +240,9 @@ arrakis marketdata topics
 arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
 ```
 
-客戶端訂閱每個 topic 時，會先收到一份 snapshot（最新的已收盤 K 線，或整本
-order book），之後是 `seq` 逐一遞增的更新。讀得太慢的客戶端不會拖慢任何人：
+客戶端訂閱每個 topic 時，會先收到一份 snapshot（最新的已收盤 K 線加上正在
+形成的那根，或整本 order book），之後是 `seq` 逐一遞增的更新；K 線 topic 會在
+形成中的 K 線每次變動時送出（`closed` 為 false），收盤時再送一次。讀得太慢的客戶端不會拖慢任何人：
 它會收到一份新的 snapshot，取代錯過的更新。重新連線後的 K 線缺口，會先從
 REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto)；
 伺服器支援 gRPC reflection，所以不用這個檔案也能直接用 `grpcurl`、`grpcui`。
@@ -259,6 +260,20 @@ REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/
 其他請求：`unsubscribe`、`topics`、`klines`（`topic`、`limit`）、
 `book`（`topic`、`depth`）、`ping`。完整協定見
 [`ws` 模組文件](crates/arrakis-marketdata-service/src/ws.rs)。
+
+### Dashboard
+
+[`web/`](web) 是建在這個 WebSocket 上的 Next.js dashboard，最上方的 tab bar
+切換不同的 dashboard。第一個是 Markets：自選清單、K 線圖、order book 與深度圖、
+現貨／永續價差，以及每條串流的健康狀態（seq、速率、resync）。需要 Node 20.9+：
+
+```sh
+arrakis marketdata serve -c examples/marketdata.toml   # 一個終端機
+cd web && npm ci && npm run dev                          # http://localhost:3000
+```
+
+預設連到提供網頁那台主機的 50051 port；要連別處，build 時設定
+`NEXT_PUBLIC_MARKETDATA_URL`（例如 `wss://md.example.com/ws`）。
 
 ### 對真實交易所測試
 
@@ -310,6 +325,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] 行情核心：自動回補缺口的 K 線序列、order book（Binance）
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
 - [x] WebSocket 行情服務（JSON，同一個 port）
+- [x] Web dashboard（Next.js）：即時行情、order book、串流健康狀態
 - [ ] 行情服務：成交與 ticker、策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態

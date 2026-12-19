@@ -261,7 +261,9 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 ```
 
 For each subscribed topic a client first gets a snapshot (the newest closed
-klines, or the whole book), then updates whose `seq` goes up by one. A
+klines and the candle still forming, or the whole book), then updates whose
+`seq` goes up by one; a kline topic sends the forming candle as it changes
+(`closed` false), then closed. A
 client that reads too slowly does not hold anyone back: it gets a fresh
 snapshot in place of the updates it missed. Kline gaps after a reconnect are
 backfilled from REST before newer klines go out. The schema is
@@ -282,6 +284,22 @@ topics; updates follow the same rules as over gRPC:
 Other requests: `unsubscribe`, `topics`, `klines` (`topic`, `limit`),
 `book` (`topic`, `depth`), `ping`. The full protocol is in the
 [`ws` module docs](crates/arrakis-marketdata-service/src/ws.rs).
+
+### Dashboards
+
+[`web/`](web) is a Next.js app of dashboards over that WebSocket, switched
+from a tab bar at the top. The first, Markets, shows every published topic:
+watchlist, candlestick chart, order book and depth, spot/perp basis, and
+the health of each stream (seq, rate, resyncs). It needs Node 20.9+:
+
+```sh
+arrakis marketdata serve -c examples/marketdata.toml   # in one terminal
+cd web && npm ci && npm run dev                          # http://localhost:3000
+```
+
+It connects to port 50051 on the host that served the page; set
+`NEXT_PUBLIC_MARKETDATA_URL` (e.g. `wss://md.example.com/ws`) at build time
+to point it elsewhere.
 
 ### Testing against a real exchange
 
@@ -336,6 +354,7 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Market data core: kline series with gap backfill, order books (Binance)
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
+- [x] Web dashboards (Next.js): live markets, order books, stream health
 - [ ] Market data service: trades and tickers, strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
