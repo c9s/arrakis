@@ -89,11 +89,16 @@ pub trait ExchangeApi: Send + Sync + 'static {
 
     /// Refuses a market data channel this adapter cannot stream, so the
     /// runtime fails at startup instead of a strategy silently getting no
-    /// data. By default every channel but order book depth is supported.
+    /// data. By default every channel but order book depth and 24-hour
+    /// tickers is supported.
     fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
         match subscription {
             Subscription::Depth { symbol } => Err(ExchangeError::Unsupported(format!(
                 "{} order book depth ({symbol}) is not implemented yet",
+                self.exchange().as_str()
+            ))),
+            Subscription::Ticker { symbol } => Err(ExchangeError::Unsupported(format!(
+                "{} 24h tickers ({symbol}) are not implemented yet",
                 self.exchange().as_str()
             ))),
             _ => Ok(()),

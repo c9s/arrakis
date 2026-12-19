@@ -21,6 +21,10 @@ pub enum Subscription {
     Depth {
         symbol: Symbol,
     },
+    /// Rolling 24-hour statistics, as the exchange computes them.
+    Ticker {
+        symbol: Symbol,
+    },
 }
 
 impl Subscription {
@@ -29,7 +33,8 @@ impl Subscription {
             Self::KLine { symbol, .. }
             | Self::BookTicker { symbol }
             | Self::Trade { symbol }
-            | Self::Depth { symbol } => symbol,
+            | Self::Depth { symbol }
+            | Self::Ticker { symbol } => symbol,
         }
     }
 }

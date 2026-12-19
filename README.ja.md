@@ -134,7 +134,7 @@ impl Strategy for EmaCross {
 取引所の受付確認より前に出された取消は確認後に送信、アカウント stream の再接続後の再同期まで行います。
 戦略は `ctx.klines()` で欠損のないローソク足の履歴を、`ctx.order_book()` で同期中の板を読めます。
 ほかに使える hook：`on_order_update`、`on_trade`、`on_order_rejected`、`on_book_ticker`、
-`on_market_trade`、`on_order_book`、`on_start`、`on_shutdown`。
+`on_market_trade`、`on_ticker`、`on_order_book`、`on_start`、`on_shutdown`。
 
 設定ファイルから戦略を使えるようにするには、serde の設定型を定義して登録します。登録はコンパイル時に
 [`inventory`](https://crates.io/crates/inventory) で行います。グローバルな可変状態も動的ロードもありません。
@@ -217,10 +217,11 @@ docker stop -t 30 arrakis                         # SIGTERM：穏やかに終了
 ### マーケットデータを配信する
 
 `arrakis marketdata serve` は設定ファイルの `[marketdata]` セクションに従い、
-ローソク足と板を gRPC と WebSocket で配信します。公開データだけを読むので API キーは不要
+ローソク足、板、公開約定、24 時間ローリングのティッカーを gRPC と WebSocket で配信します。公開データだけを読むので API キーは不要
 です。1 つのプロセスで 1 つの取引所でも複数の取引所でも配信できます。どの
 topic にも venue が含まれます（例：`binance:spot:kline:BTCUSDT:1m`、
-`binance-testnet:usdt_futures:depth:BTCUSDT`）。
+`binance-testnet:usdt_futures:depth:BTCUSDT`）。24h ティッカーは今のところ
+Binance のみで、ほかの取引所では起動時に拒否されます。
 
 ```toml
 [sessions.binance]
@@ -233,6 +234,8 @@ listen = "0.0.0.0:50051"
 [marketdata.feeds.binance]
 klines = [{ symbol = "BTCUSDT", interval = "1m" }]
 depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+tickers = ["BTCUSDT"]
 ```
 
 ```sh
@@ -242,7 +245,7 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 ```
 
 クライアントは購読した topic ごとに、まず snapshot（確定済みの最新ローソク足と
-形成中の足、または板全体）を受け取り、その後 `seq` が 1 ずつ増える更新を受け取り
+形成中の足、板全体、直近の約定、または最新のティッカー）を受け取り、その後 `seq` が 1 ずつ増える更新を受け取り
 ます。ローソク足の topic は形成中の足を変化のたびに送り（`closed` が false）、
 確定時にもう一度送ります。
 読むのが遅いクライアントが誰かを待たせることはありません。取りこぼした更新の
@@ -269,8 +272,8 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 ### ダッシュボード
 
 [`web/`](web) はこの WebSocket の上に作った Next.js のダッシュボードで、上部の
-タブバーで切り替えます。最初の Markets は、ウォッチリスト、ローソク足チャート、
-板と深さ、現物／無期限の価格差、各ストリームの状態（seq、レート、resync）を
+タブバーで切り替えます。最初の Markets は、24h 騰落率付きのウォッチリスト、ローソク足チャート、
+板と深さ、テイカーの売買比率付きの約定履歴、現物／無期限の価格差、24h 統計、各ストリームの状態（seq、レート、resync）を
 表示します。Node 20.9 以上が必要です：
 
 ```sh
@@ -333,7 +336,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
 - [x] WebSocket のマーケットデータサービス（JSON、同じポート）
 - [x] Web ダッシュボード（Next.js）：リアルタイム相場、板、ストリームの状態
-- [ ] マーケットデータサービス：約定とティッカー、戦略からの購読、その上に pricing／feature engine
+- [x] マーケットデータサービス：公開約定と 24h ティッカー（ティッカーは Binance のみ）
+- [ ] マーケットデータサービス：戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ
 

@@ -25,12 +25,21 @@ impl Topic {
         Self::new(venue, Subscription::Depth { symbol })
     }
 
+    pub fn trade(venue: Venue, symbol: Symbol) -> Self {
+        Self::new(venue, Subscription::Trade { symbol })
+    }
+
+    pub fn ticker(venue: Venue, symbol: Symbol) -> Self {
+        Self::new(venue, Subscription::Ticker { symbol })
+    }
+
     pub fn symbol(&self) -> &Symbol {
         self.channel.symbol()
     }
 }
 
-/// `binance:spot:kline:BTCUSDT:1m`, `okx-testnet:spot:book_ticker:BTCUSDT`.
+/// `binance:spot:kline:BTCUSDT:1m`, `okx-testnet:spot:book_ticker:BTCUSDT`,
+/// `binance:spot:trade:BTCUSDT`, `binance:spot:ticker:BTCUSDT`.
 impl fmt::Display for Topic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:", self.venue)?;
@@ -39,6 +48,7 @@ impl fmt::Display for Topic {
             Subscription::BookTicker { symbol } => write!(f, "book_ticker:{symbol}"),
             Subscription::Trade { symbol } => write!(f, "trade:{symbol}"),
             Subscription::Depth { symbol } => write!(f, "depth:{symbol}"),
+            Subscription::Ticker { symbol } => write!(f, "ticker:{symbol}"),
         }
     }
 }
@@ -89,7 +99,8 @@ impl FromStr for Topic {
             ("book_ticker", []) => Subscription::BookTicker { symbol },
             ("trade", []) => Subscription::Trade { symbol },
             ("depth", []) => Subscription::Depth { symbol },
-            ("book_ticker" | "trade" | "depth", _) => {
+            ("ticker", []) => Subscription::Ticker { symbol },
+            ("book_ticker" | "trade" | "depth" | "ticker", _) => {
                 return Err(err(format!("a {channel} topic ends with the symbol")));
             }
             (other, _) => return Err(err(format!("unknown channel {other:?}"))),
@@ -130,6 +141,7 @@ mod tests {
             "binance-testnet:usdt_futures:depth:ETHUSDT",
             "okx:spot:book_ticker:BTCUSDT",
             "bybit-testnet:spot:trade:SOLUSDT",
+            "binance:usdt_futures:ticker:BTCUSDT",
         ] {
             let t: Topic = s.parse().unwrap();
             assert_eq!(t.to_string(), s);
@@ -153,6 +165,7 @@ mod tests {
             ("binance:margin:depth:BTCUSDT", "unknown product"),
             ("nope:spot:depth:BTCUSDT", "unknown exchange"),
             ("binance:spot:depth:BTCUSDT:1m", "ends with the symbol"),
+            ("binance:spot:ticker:BTCUSDT:1d", "ends with the symbol"),
             ("binance:spot:candles:BTCUSDT", "unknown channel"),
             ("binance:spot:depth:", "expected exchange"),
             ("binance:spot", "expected exchange"),

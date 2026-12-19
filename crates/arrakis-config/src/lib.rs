@@ -81,6 +81,9 @@ pub struct MarketDataConfig {
     /// with a snapshot.
     #[serde(default = "default_broadcast_capacity")]
     pub broadcast_capacity: usize,
+    /// Trades kept per trade topic for the snapshot a subscriber starts with.
+    #[serde(default = "default_trade_history")]
+    pub trade_history: usize,
     /// Topics to publish, keyed by the session (under `[sessions]`) that
     /// streams them.
     pub feeds: BTreeMap<String, FeedConfig>,
@@ -98,6 +101,10 @@ fn default_broadcast_capacity() -> usize {
     1024
 }
 
+fn default_trade_history() -> usize {
+    200
+}
+
 /// The topics one session publishes.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +114,12 @@ pub struct FeedConfig {
     /// Symbols whose order book to publish.
     #[serde(default)]
     pub depth: Vec<Symbol>,
+    /// Symbols whose public trades to publish.
+    #[serde(default)]
+    pub trades: Vec<Symbol>,
+    /// Symbols whose rolling 24h statistics to publish.
+    #[serde(default)]
+    pub tickers: Vec<Symbol>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -125,7 +138,13 @@ impl FeedConfig {
         let depth = self.depth.iter().map(|symbol| Subscription::Depth {
             symbol: symbol.clone(),
         });
-        klines.chain(depth).collect()
+        let trades = self.trades.iter().map(|symbol| Subscription::Trade {
+            symbol: symbol.clone(),
+        });
+        let tickers = self.tickers.iter().map(|symbol| Subscription::Ticker {
+            symbol: symbol.clone(),
+        });
+        klines.chain(depth).chain(trades).chain(tickers).collect()
     }
 }
 
@@ -313,7 +332,7 @@ impl Config {
             let subscriptions = feed.subscriptions();
             if subscriptions.is_empty() {
                 return invalid(format!(
-                    "[marketdata.feeds.{name}] publishes nothing: add klines or depth"
+                    "[marketdata.feeds.{name}] publishes nothing: add klines, depth, trades or tickers"
                 ));
             }
             for sub in subscriptions {
@@ -323,6 +342,8 @@ impl Config {
                         Subscription::KLine { symbol, interval } => {
                             format!("{symbol} {interval} klines")
                         }
+                        Subscription::Trade { symbol } => format!("{symbol} trades"),
+                        Subscription::Ticker { symbol } => format!("{symbol} ticker"),
                         other_sub => format!("{} depth", other_sub.symbol()),
                     };
                     return invalid(format!(
@@ -446,6 +467,8 @@ mod tests {
         [marketdata.feeds.binance]
         klines = [{ symbol = "BTCUSDT", interval = "1m" }]
         depth = ["BTCUSDT"]
+        trades = ["BTCUSDT"]
+        tickers = ["BTCUSDT"]
 
         [marketdata.feeds.futures]
         depth = ["BTCUSDT"]
@@ -468,8 +491,15 @@ mod tests {
                 Subscription::Depth {
                     symbol: Symbol::new("BTCUSDT")
                 },
+                Subscription::Trade {
+                    symbol: Symbol::new("BTCUSDT")
+                },
+                Subscription::Ticker {
+                    symbol: Symbol::new("BTCUSDT")
+                },
             ]
         );
+        assert_eq!(md.trade_history, 200);
         assert_eq!(
             c.sessions["futures"].venue().to_string(),
             "binance-testnet:usdt_futures"
@@ -508,7 +538,12 @@ mod tests {
         let bad_interval = MARKETDATA.replace("\"1m\"", "\"7m\"");
         assert!(err(&bad_interval).contains("7m"), "{}", err(&bad_interval));
 
-        let typo = MARKETDATA.replace("depth = [\"BTCUSDT\"]\n\n", "dept = [\"BTCUSDT\"]\n\n");
+        let typo = MARKETDATA.replace("tickers = ", "ticker = ");
+        assert!(err(&typo).contains("ticker"), "{}", err(&typo));
+        let typo = MARKETDATA.replace(
+            "depth = [\"BTCUSDT\"]\n        trades",
+            "dept = [\"BTCUSDT\"]\n        trades",
+        );
         assert!(err(&typo).contains("dept"), "{}", err(&typo));
     }
 

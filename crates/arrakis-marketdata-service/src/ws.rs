@@ -16,13 +16,23 @@
 //! `klines`, `book`, `pong` or `error` (with a `code`: `invalid_request`,
 //! `not_found`, `too_many_topics`, `unavailable`). Updates carry their
 //! `topic` and `seq`, and a `type` of `kline_snapshot`, `kline`,
-//! `book_snapshot`, `book_delta` or `book_stale`. A `subscribed` reply is
-//! followed by one snapshot per topic, then updates. Subscribing to a topic
-//! again restarts it with a new snapshot.
+//! `book_snapshot`, `book_delta`, `book_stale`, `trade_snapshot`, `trade`,
+//! `ticker_snapshot` or `ticker`. A `subscribed` reply is followed by one
+//! snapshot per topic, then updates. Subscribing to a topic again restarts
+//! it with a new snapshot.
 //!
 //! A kline topic publishes the candle still forming (`"closed": false`)
 //! each time it changes, then the same candle closed; a snapshot holds the
 //! closed klines asked for, then the forming one if there is one.
+//!
+//! A trade topic (`binance:spot:trade:BTCUSDT`) sends one `trade` per public
+//! trade, `{"id", "price", "quantity", "side", "time"}` with `side` the
+//! taker's (`buy` lifted an ask); its snapshot holds the newest trades the
+//! server keeps, oldest first. A ticker topic (`binance:spot:ticker:BTCUSDT`)
+//! sends rolling 24h statistics, each `ticker` replacing the last:
+//! `{"open", "high", "low", "last", "volume", "quote_volume", "trade_count",
+//! "window_start", "event_time"}`; its snapshot's `ticker` is `null` until
+//! the exchange has sent one.
 //!
 //! Prices and quantities are decimal strings, times milliseconds since the
 //! epoch, book levels `[price, quantity]` pairs (quantity `"0"` in a delta
@@ -198,6 +208,80 @@ enum UpdateJson<'a> {
         topic: &'a str,
         seq: u64,
     },
+    TradeSnapshot {
+        topic: &'a str,
+        seq: u64,
+        trades: Vec<TradeJson<'a>>,
+    },
+    Trade {
+        topic: &'a str,
+        seq: u64,
+        trade: TradeJson<'a>,
+    },
+    TickerSnapshot {
+        topic: &'a str,
+        seq: u64,
+        ticker: Option<TickerJson<'a>>,
+    },
+    Ticker {
+        topic: &'a str,
+        seq: u64,
+        ticker: TickerJson<'a>,
+    },
+}
+
+#[derive(Serialize)]
+struct TradeJson<'a> {
+    id: &'a str,
+    price: &'a str,
+    quantity: &'a str,
+    side: &'static str,
+    time: i64,
+}
+
+impl<'a> From<&'a pb::PublicTrade> for TradeJson<'a> {
+    fn from(t: &'a pb::PublicTrade) -> Self {
+        Self {
+            id: &t.trade_id,
+            price: &t.price,
+            quantity: &t.quantity,
+            side: match pb::Side::try_from(t.taker_side) {
+                Ok(pb::Side::Sell) => "sell",
+                // Trades are built from arrakis trades, which always have a side.
+                _ => "buy",
+            },
+            time: t.traded_at_ms,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TickerJson<'a> {
+    open: &'a str,
+    high: &'a str,
+    low: &'a str,
+    last: &'a str,
+    volume: &'a str,
+    quote_volume: &'a str,
+    trade_count: u64,
+    window_start: i64,
+    event_time: i64,
+}
+
+impl<'a> From<&'a pb::Ticker> for TickerJson<'a> {
+    fn from(t: &'a pb::Ticker) -> Self {
+        Self {
+            open: &t.open,
+            high: &t.high,
+            low: &t.low,
+            last: &t.last,
+            volume: &t.volume,
+            quote_volume: &t.quote_volume,
+            trade_count: t.trade_count,
+            window_start: t.window_start_ms,
+            event_time: t.event_time_ms,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -286,6 +370,26 @@ fn encode(topic: &str, update: &pb::Update) -> Frame {
             topic,
             seq,
             levels: b.into(),
+        },
+        Some(Payload::TradeSnapshot(s)) => UpdateJson::TradeSnapshot {
+            topic,
+            seq,
+            trades: s.trades.iter().map(Into::into).collect(),
+        },
+        Some(Payload::Trade(t)) => UpdateJson::Trade {
+            topic,
+            seq,
+            trade: t.into(),
+        },
+        Some(Payload::TickerSnapshot(s)) => UpdateJson::TickerSnapshot {
+            topic,
+            seq,
+            ticker: s.ticker.as_ref().map(Into::into),
+        },
+        Some(Payload::Ticker(t)) => UpdateJson::Ticker {
+            topic,
+            seq,
+            ticker: t.into(),
         },
         Some(Payload::BookStale(_)) | None => UpdateJson::BookStale { topic, seq },
     };

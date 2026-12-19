@@ -66,3 +66,38 @@ impl BookTicker {
         self.ask.price - self.bid.price
     }
 }
+
+/// Rolling 24-hour statistics of a symbol, as the exchange computes them
+/// (the window ends at `updated_at`, not at a day boundary).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ticker {
+    pub symbol: Symbol,
+    /// The first price in the window.
+    pub open: Price,
+    pub high: Price,
+    pub low: Price,
+    /// The last traded price.
+    pub last: Price,
+    /// Base asset traded in the window.
+    pub volume: Quantity,
+    /// Quote asset traded in the window.
+    pub quote_volume: Amount,
+    /// Trades in the window; 0 where the exchange does not say.
+    pub trade_count: u64,
+    pub window_start: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl Ticker {
+    /// `last - open`.
+    pub fn change(&self) -> Price {
+        self.last - self.open
+    }
+
+    /// The change as a fraction of `open` (0.01 is 1%); `None` when the
+    /// window opened at zero.
+    pub fn change_ratio(&self) -> Option<Decimal> {
+        let open = self.open.get();
+        (!open.is_zero()).then(|| (self.last.get() - open) / open)
+    }
+}

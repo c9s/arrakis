@@ -35,5 +35,5 @@ pub use order::{MarginSideEffect, Order, OrderKind, OrderStatus, Side, SubmitOrd
 pub use rust_decimal::Decimal;
 pub use subscription::Subscription;
 pub use time::Timestamp;
-pub use trade::{BookTicker, PriceLevel, PublicTrade, Trade};
+pub use trade::{BookTicker, PriceLevel, PublicTrade, Ticker, Trade};
 pub use venue::{Network, Product, Venue};

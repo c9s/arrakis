@@ -200,6 +200,9 @@ async fn plan(cb: &Coinbase, subs: &[Subscription]) -> Result<Plan, StreamError>
             Subscription::Depth { .. } => {
                 tracing::error!(%product, "Coinbase order book depth is not supported yet; skipped");
             }
+            Subscription::Ticker { .. } => {
+                tracing::error!(%product, "Coinbase 24h tickers are not supported yet; skipped");
+            }
         }
     }
     Ok(plan)

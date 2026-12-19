@@ -134,7 +134,7 @@ impl Strategy for EmaCross {
 在交易所確認之前就提出的撤單會等確認後再送出、帳戶 stream 重連後重新同步。
 策略可以用 `ctx.klines()` 讀取沒有缺口的 K 線歷史，用 `ctx.order_book()` 讀取同步中的 order book。
 其他可用的 hook：`on_order_update`、`on_trade`、`on_order_rejected`、`on_book_ticker`、
-`on_market_trade`、`on_order_book`、`on_start`、`on_shutdown`。
+`on_market_trade`、`on_ticker`、`on_order_book`、`on_start`、`on_shutdown`。
 
 要讓設定檔能使用某個策略，替它定義一個 serde 設定型別並註冊。註冊在編譯期透過
 [`inventory`](https://crates.io/crates/inventory) 完成：沒有全域可變狀態，也不動態載入；
@@ -216,10 +216,11 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 
 ### 提供行情服務
 
-`arrakis marketdata serve` 依設定檔的 `[marketdata]` 區段，透過 gRPC 與 WebSocket 發布 K 線
-與 order book。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
+`arrakis marketdata serve` 依設定檔的 `[marketdata]` 區段，透過 gRPC 與 WebSocket 發布 K 線、
+order book、公開成交與 24 小時滾動 ticker。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
 交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
-`binance-testnet:usdt_futures:depth:BTCUSDT`。
+`binance-testnet:usdt_futures:depth:BTCUSDT`。24h ticker 目前只有 Binance
+支援，其他交易所會在啟動時拒絕。
 
 ```toml
 [sessions.binance]
@@ -232,6 +233,8 @@ listen = "0.0.0.0:50051"
 [marketdata.feeds.binance]
 klines = [{ symbol = "BTCUSDT", interval = "1m" }]
 depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+tickers = ["BTCUSDT"]
 ```
 
 ```sh
@@ -241,7 +244,7 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 ```
 
 客戶端訂閱每個 topic 時，會先收到一份 snapshot（最新的已收盤 K 線加上正在
-形成的那根，或整本 order book），之後是 `seq` 逐一遞增的更新；K 線 topic 會在
+形成的那根、整本 order book、最近的成交，或最新的 ticker），之後是 `seq` 逐一遞增的更新；K 線 topic 會在
 形成中的 K 線每次變動時送出（`closed` 為 false），收盤時再送一次。讀得太慢的客戶端不會拖慢任何人：
 它會收到一份新的 snapshot，取代錯過的更新。重新連線後的 K 線缺口，會先從
 REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto)；
@@ -264,8 +267,8 @@ REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/
 ### Dashboard
 
 [`web/`](web) 是建在這個 WebSocket 上的 Next.js dashboard，最上方的 tab bar
-切換不同的 dashboard。第一個是 Markets：自選清單、K 線圖、order book 與深度圖、
-現貨／永續價差，以及每條串流的健康狀態（seq、速率、resync）。需要 Node 20.9+：
+切換不同的 dashboard。第一個是 Markets：附 24h 漲跌的自選清單、K 線圖、order book 與深度圖、
+含主動買賣力道的成交明細、現貨／永續價差、24h 統計，以及每條串流的健康狀態（seq、速率、resync）。需要 Node 20.9+：
 
 ```sh
 arrakis marketdata serve -c examples/marketdata.toml   # 一個終端機
@@ -326,7 +329,8 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
 - [x] WebSocket 行情服務（JSON，同一個 port）
 - [x] Web dashboard（Next.js）：即時行情、order book、串流健康狀態
-- [ ] 行情服務：成交與 ticker、策略透過它訂閱，再往上接 pricing 與 feature engine
+- [x] 行情服務：公開成交與 24h ticker（ticker 目前只有 Binance）
+- [ ] 行情服務：策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
 

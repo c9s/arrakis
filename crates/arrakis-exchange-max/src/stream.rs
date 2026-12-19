@@ -46,6 +46,10 @@ pub(crate) fn subscribe_message(subs: &[Subscription]) -> Value {
                     tracing::error!(%market, "MAX order book depth is not supported yet; skipped");
                     return None;
                 }
+                Subscription::Ticker { .. } => {
+                    tracing::error!(%market, "MAX 24h tickers are not supported yet; skipped");
+                    return None;
+                }
             })
         })
         .collect();

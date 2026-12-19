@@ -70,6 +70,9 @@ pub(crate) fn subscribe_message(sub: &Subscription, local: &str) -> Result<Value
         Subscription::Depth { .. } => {
             return Err("Bitfinex order book depth is not supported yet".into());
         }
+        Subscription::Ticker { .. } => {
+            return Err("Bitfinex 24h tickers are not supported yet".into());
+        }
     })
 }
 

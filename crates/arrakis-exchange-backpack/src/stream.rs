@@ -47,6 +47,9 @@ pub(crate) fn stream_name(sub: &Subscription, local_symbol: &str) -> Result<Stri
         Subscription::Depth { .. } => {
             return Err("Backpack order book depth is not supported yet".into());
         }
+        Subscription::Ticker { .. } => {
+            return Err("Backpack 24h tickers are not supported yet".into());
+        }
     })
 }
 
@@ -325,6 +328,7 @@ mod tests {
                         klines += 1;
                     }
                     MarketEvent::Book(_) => panic!("Backpack streams no depth"),
+                    MarketEvent::Ticker(_) => panic!("Backpack streams no 24h tickers"),
                 },
                 Parsed::Ignored => ignored += 1,
                 Parsed::Error(e) => panic!("{e}"),

@@ -1,5 +1,5 @@
 use arrakis_types::{
-    BookTicker, ExchangeError, KLine, Order, PublicTrade, SubmitOrder, Subscription, Trade,
+    BookTicker, ExchangeError, KLine, Order, PublicTrade, SubmitOrder, Subscription, Ticker, Trade,
 };
 
 use crate::{Context, OrderBook};
@@ -48,6 +48,11 @@ pub trait Strategy: Send + 'static {
     }
 
     fn on_market_trade(&mut self, _ctx: &mut Context<'_>, _trade: &PublicTrade) -> HookResult {
+        Ok(())
+    }
+
+    /// Rolling 24h statistics; needs a [`Subscription::Ticker`].
+    fn on_ticker(&mut self, _ctx: &mut Context<'_>, _ticker: &Ticker) -> HookResult {
         Ok(())
     }
 

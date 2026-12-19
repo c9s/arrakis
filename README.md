@@ -146,7 +146,7 @@ a cancel that was asked for before the exchange acknowledged the order, and it
 resyncs the account when the user stream reconnects. Strategies read gap-free
 kline history with `ctx.klines()` and in-sync order books with
 `ctx.order_book()`. Other hooks: `on_order_update`, `on_trade`,
-`on_order_rejected`, `on_book_ticker`, `on_market_trade`, `on_order_book`,
+`on_order_rejected`, `on_book_ticker`, `on_market_trade`, `on_ticker`, `on_order_book`,
 `on_start` and `on_shutdown`.
 
 To make a strategy available to the config file, give it a serde config type
@@ -234,12 +234,13 @@ canceled before the container is killed. Tagged releases publish
 
 ### Serving market data
 
-`arrakis marketdata serve` publishes klines and order books over gRPC and
-WebSocket from
+`arrakis marketdata serve` publishes klines, order books, public trades and
+rolling 24h tickers over gRPC and WebSocket from
 the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
-`binance-testnet:usdt_futures:depth:BTCUSDT`.
+`binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance
+only so far; other exchanges refuse them at startup.
 
 ```toml
 [sessions.binance]
@@ -252,6 +253,8 @@ listen = "0.0.0.0:50051"
 [marketdata.feeds.binance]
 klines = [{ symbol = "BTCUSDT", interval = "1m" }]
 depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+tickers = ["BTCUSDT"]
 ```
 
 ```sh
@@ -261,7 +264,8 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 ```
 
 For each subscribed topic a client first gets a snapshot (the newest closed
-klines and the candle still forming, or the whole book), then updates whose
+klines and the candle still forming, the whole book, the newest trades, or
+the last ticker), then updates whose
 `seq` goes up by one; a kline topic sends the forming candle as it changes
 (`closed` false), then closed. A
 client that reads too slowly does not hold anyone back: it gets a fresh
@@ -289,8 +293,9 @@ Other requests: `unsubscribe`, `topics`, `klines` (`topic`, `limit`),
 
 [`web/`](web) is a Next.js app of dashboards over that WebSocket, switched
 from a tab bar at the top. The first, Markets, shows every published topic:
-watchlist, candlestick chart, order book and depth, spot/perp basis, and
-the health of each stream (seq, rate, resyncs). It needs Node 20.9+:
+watchlist with 24h change, candlestick chart, order book and depth, a trade
+tape with taker buy/sell flow, spot/perp basis, 24h statistics, and the
+health of each stream (seq, rate, resyncs). It needs Node 20.9+:
 
 ```sh
 arrakis marketdata serve -c examples/marketdata.toml   # in one terminal
@@ -355,7 +360,8 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
 - [x] Web dashboards (Next.js): live markets, order books, stream health
-- [ ] Market data service: trades and tickers, strategies subscribing through it, pricing and feature engines on top
+- [x] Market data service: public trades and 24h tickers (Binance tickers)
+- [ ] Market data service: strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
 

@@ -11,8 +11,9 @@ service MarketData {
   rpc ListTopics(ListTopicsRequest) returns (ListTopicsResponse);
 
   // Streams topics. For each topic the first update is a snapshot
-  // (kline_snapshot, book_snapshot, or book_stale while the book is out of
-  // sync); the updates after it apply on top, in seq order.
+  // (kline_snapshot; book_snapshot, or book_stale while the book is out of
+  // sync; trade_snapshot; ticker_snapshot); the updates after it apply on
+  // top, in seq order.
   //
   // A subscriber that falls behind is not slowed down for, and does not
   // slow others: it gets a fresh snapshot instead of the updates it missed,
@@ -57,12 +58,24 @@ message DepthChannel {
   string symbol = 1;
 }
 
+message TradeChannel {
+  string symbol = 1;
+}
+
+message TickerChannel {
+  string symbol = 1;
+}
+
 // One stream of market data: a channel on a venue.
 message Topic {
   Venue venue = 1;
   oneof channel {
     KLineChannel kline = 2;
     DepthChannel depth = 3;
+    // Public trades, one update each.
+    TradeChannel trade = 4;
+    // Rolling 24h statistics, as the exchange computes them.
+    TickerChannel ticker = 5;
   }
 }
 
@@ -106,6 +119,52 @@ message KLineSnapshot {
   uint64 seq = 2;
 }
 
+enum Side {
+  SIDE_UNSPECIFIED = 0;
+  SIDE_BUY = 1;
+  SIDE_SELL = 2;
+}
+
+// A trade from the public feed.
+message PublicTrade {
+  string symbol = 1;
+  // The exchange's trade id (Binance futures: the aggregate trade id).
+  string trade_id = 2;
+  string price = 3;
+  string quantity = 4;
+  // The taker's side: buy means the trade lifted an ask.
+  Side taker_side = 5;
+  int64 traded_at_ms = 6;
+}
+
+message TradeSnapshot {
+  // The most recent trades the server keeps, oldest first.
+  repeated PublicTrade trades = 1;
+}
+
+// Rolling 24h statistics. The window ends at event_time_ms, not at a day
+// boundary.
+message Ticker {
+  string symbol = 1;
+  // The first price in the window.
+  string open = 2;
+  string high = 3;
+  string low = 4;
+  // The last traded price.
+  string last = 5;
+  string volume = 6;
+  string quote_volume = 7;
+  // 0 where the exchange does not say.
+  uint64 trade_count = 8;
+  int64 window_start_ms = 9;
+  int64 event_time_ms = 10;
+}
+
+message TickerSnapshot {
+  // Unset until the exchange has sent one.
+  Ticker ticker = 1;
+}
+
 // The book went out of sync (stream dropped, sequence break) and was
 // cleared; a book_snapshot follows once the exchange resyncs.
 message BookStale {}
@@ -123,6 +182,11 @@ message Update {
     BookLevels book_snapshot = 12;
     BookLevels book_delta = 13;
     BookStale book_stale = 14;
+    TradeSnapshot trade_snapshot = 15;
+    PublicTrade trade = 16;
+    TickerSnapshot ticker_snapshot = 17;
+    // Each ticker replaces the last one.
+    Ticker ticker = 18;
   }
 }
 

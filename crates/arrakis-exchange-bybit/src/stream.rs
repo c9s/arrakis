@@ -49,6 +49,9 @@ pub(crate) fn topic(sub: &Subscription) -> Result<String, String> {
         Subscription::Depth { .. } => {
             return Err("Bybit order book depth is not supported yet".into());
         }
+        Subscription::Ticker { .. } => {
+            return Err("Bybit 24h tickers are not supported yet".into());
+        }
     })
 }
 

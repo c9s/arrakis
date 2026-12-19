@@ -50,6 +50,9 @@ pub struct ServiceOptions {
     /// Closed klines kept per kline topic (warmed up from REST at start,
     /// up to one page).
     pub kline_capacity: usize,
+    /// Trades kept per trade topic, for the snapshot a subscriber starts
+    /// with.
+    pub trade_history: usize,
     /// Updates buffered per topic for subscribers. One that falls further
     /// behind is resynced with a snapshot.
     pub broadcast_capacity: usize,
@@ -68,6 +71,7 @@ impl Default for ServiceOptions {
     fn default() -> Self {
         Self {
             kline_capacity: 1000,
+            trade_history: 200,
             broadcast_capacity: 1024,
             subscriber_buffer: 256,
             ws_max_topics: 256,
@@ -87,7 +91,7 @@ pub enum ServiceError {
         first: SessionId,
         second: SessionId,
     },
-    #[error("{0}: only kline and depth topics can be published")]
+    #[error("{0}: book ticker topics cannot be published")]
     UnsupportedChannel(Topic),
     #[error("nothing to publish")]
     NoTopics,
@@ -186,7 +190,13 @@ impl MarketDataService {
             .map(|s| (s.id().clone(), Arc::clone(s)))
             .collect::<HashMap<_, _>>();
         let topic_count = plan.topics.len();
-        let hub = Hub::new(md, plan.topics, sources, options.broadcast_capacity);
+        let hub = Hub::new(
+            md,
+            plan.topics,
+            sources,
+            options.broadcast_capacity,
+            options.trade_history,
+        );
         let (request_tx, request_rx) = mpsc::channel(256);
         let (stop_tx, stop_rx) = oneshot::channel();
         let hub_task = tokio::spawn(hub.run(event_rx, request_rx, stop_rx));
@@ -266,10 +276,7 @@ impl MarketDataService {
                 .find(|s| s.id() == &session)
                 .ok_or_else(|| ServiceError::UnknownSession(session.clone()))?;
             let topic = Topic::new(source.venue(), channel);
-            if !matches!(
-                topic.channel,
-                Subscription::KLine { .. } | Subscription::Depth { .. }
-            ) {
+            if matches!(topic.channel, Subscription::BookTicker { .. }) {
                 return Err(ServiceError::UnsupportedChannel(topic));
             }
             source
@@ -303,7 +310,7 @@ struct Plan {
     topics: Vec<(Topic, SessionId)>,
 }
 
-/// Tracks every topic and fills kline history from REST.
+/// Tracks every kline and depth topic and fills kline history from REST.
 async fn warm_up(plan: &Plan, options: &ServiceOptions) -> Result<MarketData, ServiceError> {
     let mut md = MarketData::new();
     for (topic, owner) in &plan.topics {
@@ -343,9 +350,9 @@ async fn warm_up(plan: &Plan, options: &ServiceOptions) -> Result<MarketData, Se
             Subscription::Depth { symbol } => {
                 md.track_book(topic.venue, symbol.clone());
             }
-            Subscription::BookTicker { .. } | Subscription::Trade { .. } => {
-                unreachable!("refused by plan")
-            }
+            // Kept by the hub, from the stream alone.
+            Subscription::Trade { .. } | Subscription::Ticker { .. } => {}
+            Subscription::BookTicker { .. } => unreachable!("refused by plan"),
         }
     }
     Ok(md)

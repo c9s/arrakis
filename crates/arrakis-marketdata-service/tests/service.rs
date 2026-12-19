@@ -13,7 +13,8 @@ use arrakis_marketdata_service::{MarketDataService, ServiceError, ServiceOptions
 use arrakis_types::{
     Amount, BalanceMap, BookLevels, BookUpdate, ConnectionState, Decimal, ExchangeError,
     ExchangeId, Interval, KLine, Market, MarketEvent, MarketType, Order, OrderId, Price,
-    PriceLevel, Quantity, SessionId, SubmitOrder, Subscription, Symbol, Timestamp,
+    PriceLevel, PublicTrade, Quantity, SessionId, Side, SubmitOrder, Subscription, Symbol, Ticker,
+    Timestamp, TradeId,
 };
 use futures_util::{SinkExt as _, StreamExt as _};
 use pb::update::Payload;
@@ -30,6 +31,8 @@ use tonic::transport::Channel;
 const T0: i64 = 1_700_000_040_000; // a minute boundary
 const KLINE: &str = "binance:spot:kline:BTCUSDT:1m";
 const DEPTH: &str = "binance:spot:depth:BTCUSDT";
+const TRADE: &str = "binance:spot:trade:BTCUSDT";
+const TICKER: &str = "binance:spot:ticker:BTCUSDT";
 
 enum Feed {
     Market(MarketEvent),
@@ -161,6 +164,32 @@ fn levels(update_id: u64, bids: Vec<PriceLevel>, asks: Vec<PriceLevel>) -> BookL
         asks,
         update_id,
         event_time: Timestamp::from_millis(T0),
+    }
+}
+
+fn trade(id: u64, symbol: &str, side: Side) -> PublicTrade {
+    PublicTrade {
+        symbol: Symbol::new(symbol),
+        trade_id: TradeId::from(id),
+        price: Price::new(dec!(100) + Decimal::from(id)),
+        quantity: Quantity::new(dec!(0.5)),
+        taker_side: side,
+        traded_at: Timestamp::from_millis(T0 + i64::try_from(id).unwrap()),
+    }
+}
+
+fn ticker(at: i64, last: Decimal) -> Ticker {
+    Ticker {
+        symbol: Symbol::new("BTCUSDT"),
+        open: Price::new(dec!(100)),
+        high: Price::new(dec!(110)),
+        low: Price::new(dec!(90)),
+        last: Price::new(last),
+        volume: Quantity::new(dec!(12.5)),
+        quote_volume: Amount::new(dec!(1250)),
+        trade_count: 40,
+        window_start: Timestamp::from_millis(at - 86_400_000),
+        updated_at: Timestamp::from_millis(at),
     }
 }
 
@@ -594,6 +623,111 @@ async fn refuses_to_start_with_a_broken_plan() {
         .await
         .unwrap_err();
     assert!(matches!(err, ServiceError::NoTopics), "{err}");
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (_feed, rx) = mpsc::unbounded_channel();
+    let mut service = MarketDataService::new();
+    service.add_source(
+        SessionId::new("binance"),
+        Scripted {
+            feed: Mutex::new(Some(rx)),
+            recent: Vec::new(),
+            history: Vec::new(),
+            queries: Arc::default(),
+        },
+    );
+    service.publish(
+        SessionId::new("binance"),
+        Subscription::BookTicker {
+            symbol: Symbol::new("BTCUSDT"),
+        },
+    );
+    let err = service
+        .serve_with_listener(listener, std::future::pending())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::UnsupportedChannel(_)), "{err}");
+}
+
+#[tokio::test]
+async fn trades_and_tickers_keep_what_snapshots_need() {
+    let options = ServiceOptions {
+        trade_history: 2,
+        ..ServiceOptions::default()
+    };
+    let mut h = Harness::start(&[TRADE, TICKER], options).await;
+    let mut stream = h.subscribe(&[TRADE, TICKER], 0).await;
+    let first = next(&mut stream).await;
+    let Some(Payload::TradeSnapshot(s)) = first.payload else {
+        panic!("{first:?}")
+    };
+    assert!(s.trades.is_empty());
+    let first = next(&mut stream).await;
+    assert!(
+        matches!(
+            first.payload,
+            Some(Payload::TickerSnapshot(pb::TickerSnapshot { ticker: None }))
+        ),
+        "no ticker yet: {first:?}"
+    );
+
+    h.send(MarketEvent::Trade(trade(1, "BTCUSDT", Side::Buy)));
+    // Not published here: ignored.
+    h.send(MarketEvent::Trade(trade(9, "ETHUSDT", Side::Buy)));
+    h.send(MarketEvent::Trade(trade(2, "BTCUSDT", Side::Sell)));
+    h.send(MarketEvent::Trade(trade(3, "BTCUSDT", Side::Buy)));
+    for (seq, id) in [(1, "1"), (2, "2"), (3, "3")] {
+        let u = next(&mut stream).await;
+        let Some(Payload::Trade(t)) = &u.payload else {
+            panic!("{u:?}")
+        };
+        assert_eq!((u.seq, t.trade_id.as_str()), (seq, id));
+    }
+
+    h.send(MarketEvent::Ticker(ticker(T0 + 2_000, dec!(105))));
+    // Older than the one held: dropped.
+    h.send(MarketEvent::Ticker(ticker(T0 + 1_000, dec!(104))));
+    h.send(MarketEvent::Ticker(ticker(T0 + 3_000, dec!(106))));
+    for (seq, last) in [(1, "105"), (2, "106")] {
+        let u = next(&mut stream).await;
+        let Some(Payload::Ticker(t)) = &u.payload else {
+            panic!("{u:?}")
+        };
+        assert_eq!((u.seq, t.last.as_str()), (seq, last));
+    }
+
+    // A late subscriber starts from the newest two trades and the last ticker.
+    let mut ws = ws_connect(h.addr).await;
+    ws_send(
+        &mut ws,
+        json!({"op": "subscribe", "topics": [TRADE, TICKER]}),
+    )
+    .await;
+    assert_eq!(ws_next(&mut ws).await["type"], "subscribed");
+    let trades = ws_next(&mut ws).await;
+    assert_eq!(
+        trades,
+        json!({"type": "trade_snapshot", "topic": TRADE, "seq": 3, "trades": [
+            {"id": "2", "price": "102", "quantity": "0.5", "side": "sell", "time": T0 + 2},
+            {"id": "3", "price": "103", "quantity": "0.5", "side": "buy", "time": T0 + 3},
+        ]})
+    );
+    assert_eq!(
+        ws_next(&mut ws).await,
+        json!({"type": "ticker_snapshot", "topic": TICKER, "seq": 2, "ticker": {
+            "open": "100", "high": "110", "low": "90", "last": "106", "volume": "12.5",
+            "quote_volume": "1250", "trade_count": 40,
+            "window_start": T0 + 3_000 - 86_400_000, "event_time": T0 + 3_000,
+        }})
+    );
+    h.send(MarketEvent::Trade(trade(4, "BTCUSDT", Side::Sell)));
+    let t = ws_next(&mut ws).await;
+    assert_eq!(
+        (t["type"].clone(), t["seq"].clone()),
+        (json!("trade"), json!(4))
+    );
+    assert_eq!(t["trade"]["side"], "sell");
+    h.stop().await;
 }
 
 // --- WebSocket (JSON at /ws, same port) ---

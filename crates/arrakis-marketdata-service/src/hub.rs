@@ -10,15 +10,15 @@
 //! never waits for a subscriber; one that falls more than the channel's
 //! capacity behind is resynced with a fresh snapshot instead.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use arrakis_exchange::KLineQuery;
 use arrakis_marketdata::{BookApplied, MarketData, OrderBook, Pushed, Topic};
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_types::{
-    BookUpdate, ConnectionState, Event, ExchangeError, KLine, MarketEvent, SessionId, StreamKind,
-    Subscription, Venue,
+    BookUpdate, ConnectionState, Event, ExchangeError, KLine, MarketEvent, PublicTrade, SessionId,
+    StreamKind, Subscription, Ticker, Venue,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -145,9 +145,38 @@ struct Channel {
     /// sessions on one venue would otherwise publish everything twice, and
     /// book deltas cannot be applied twice.
     owner: SessionId,
-    /// Kline topics: the candle still forming after the newest closed one,
-    /// as last published. Snapshots end with it.
-    forming: Option<KLine>,
+    /// What the hub keeps for the topic besides `MarketData`.
+    kept: Kept,
+}
+
+/// Per-topic state that snapshots need and `MarketData` does not hold.
+enum Kept {
+    /// The candle still forming after the newest closed one, as last
+    /// published. Snapshots end with it.
+    KLines { forming: Option<KLine> },
+    /// The book lives in `MarketData`.
+    Book,
+    /// The newest trades, oldest first, up to `capacity`.
+    Trades {
+        recent: VecDeque<pb::PublicTrade>,
+        capacity: usize,
+    },
+    /// The last ticker, once one has arrived.
+    Ticker(Option<pb::Ticker>),
+}
+
+impl Kept {
+    fn new(channel: &Subscription, trade_history: usize) -> Self {
+        match channel {
+            Subscription::KLine { .. } => Self::KLines { forming: None },
+            Subscription::Trade { .. } => Self::Trades {
+                recent: VecDeque::new(),
+                capacity: trade_history,
+            },
+            Subscription::Ticker { .. } => Self::Ticker(None),
+            Subscription::Depth { .. } | Subscription::BookTicker { .. } => Self::Book,
+        }
+    }
 }
 
 type Backfilled = (Topic, Result<Vec<KLine>, ExchangeError>);
@@ -161,18 +190,20 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
-    /// `md` tracks every topic in `topics` (with warmed-up kline history);
-    /// each topic is owned by the named source.
+    /// `md` tracks every kline and depth topic in `topics` (with warmed-up
+    /// kline history); each topic is owned by the named source. Trade
+    /// topics keep the newest `trade_history` trades for snapshots.
     pub(crate) fn new(
         md: MarketData,
         topics: Vec<(Topic, SessionId)>,
         sources: HashMap<SessionId, Arc<dyn Source>>,
         broadcast_capacity: usize,
+        trade_history: usize,
     ) -> Self {
         let channels = topics
             .into_iter()
             .map(|(topic, owner)| {
-                let wire = pb::Topic::try_from(&topic).expect("validated: kline or depth");
+                let wire = pb::Topic::try_from(&topic).expect("validated: no book tickers");
                 let (tx, _) = broadcast::channel(broadcast_capacity.max(1));
                 let channel = Channel {
                     wire,
@@ -180,7 +211,7 @@ impl Hub {
                     seq: 0,
                     tx,
                     owner,
-                    forming: None,
+                    kept: Kept::new(&topic.channel, trade_history),
                 };
                 (topic, channel)
             })
@@ -297,14 +328,14 @@ impl Hub {
 
     fn snapshot(&self, topic: &Topic, ch: &Channel, kline_history: usize) -> pb::Update {
         use pb::update::Payload;
-        let payload = match &topic.channel {
-            Subscription::KLine { .. } => {
+        let payload = match &ch.kept {
+            Kept::KLines { forming } => {
                 let series = self.md.klines(topic).expect("kline topics are tracked");
                 let mut snapshot = kline_snapshot(series.recent(kline_history), ch.seq);
-                snapshot.klines.extend(ch.forming.as_ref().map(Into::into));
+                snapshot.klines.extend(forming.as_ref().map(Into::into));
                 Payload::KlineSnapshot(snapshot)
             }
-            _ => {
+            Kept::Book => {
                 let book = self.md.book(topic).expect("depth topics are tracked");
                 if book.is_synced() {
                     Payload::BookSnapshot(book_levels(book, usize::MAX))
@@ -312,6 +343,12 @@ impl Hub {
                     Payload::BookStale(pb::BookStale {})
                 }
             }
+            Kept::Trades { recent, .. } => Payload::TradeSnapshot(pb::TradeSnapshot {
+                trades: recent.iter().cloned().collect(),
+            }),
+            Kept::Ticker(last) => Payload::TickerSnapshot(pb::TickerSnapshot {
+                ticker: last.clone(),
+            }),
         };
         pb::Update {
             topic: Some(ch.wire.clone()),
@@ -368,7 +405,19 @@ impl Hub {
                             self.on_book(&topic, &update);
                         }
                     }
-                    MarketEvent::BookTicker(_) | MarketEvent::Trade(_) => {}
+                    MarketEvent::Trade(trade) => {
+                        let topic = Topic::trade(venue, trade.symbol.clone());
+                        if let Some(topic) = self.owned(&session, topic) {
+                            self.on_trade(&topic, &trade);
+                        }
+                    }
+                    MarketEvent::Ticker(ticker) => {
+                        let topic = Topic::ticker(venue, ticker.symbol.clone());
+                        if let Some(topic) = self.owned(&session, topic) {
+                            self.on_ticker(&topic, &ticker);
+                        }
+                    }
+                    MarketEvent::BookTicker(_) => {}
                 }
             }
             Event::Connection {
@@ -422,34 +471,66 @@ impl Hub {
         if kline.interval != series.interval() || !follows || series.is_backfilling() {
             return;
         }
-        let ch = self
-            .channels
-            .get_mut(&topic)
-            .expect("owned topics have a channel");
-        if ch
-            .forming
+        let Kept::KLines { forming } = self.kept_mut(&topic) else {
+            unreachable!("kline topics keep klines")
+        };
+        if forming
             .as_ref()
             .is_some_and(|f| kline.start_time < f.start_time)
         {
             return;
         }
-        ch.forming = Some(kline.clone());
+        *forming = Some(kline.clone());
         self.publish(&topic, pb::update::Payload::Kline((&kline).into()));
     }
 
     /// `kline` closed: a forming candle it reaches is done.
     fn closed(&mut self, topic: &Topic, kline: &KLine) {
-        let ch = self
+        if let Kept::KLines { forming } = self.kept_mut(topic)
+            && forming
+                .as_ref()
+                .is_some_and(|f| f.start_time <= kline.start_time)
+        {
+            *forming = None;
+        }
+    }
+
+    fn kept_mut(&mut self, topic: &Topic) -> &mut Kept {
+        &mut self
             .channels
             .get_mut(topic)
-            .expect("owned topics have a channel");
-        if ch
-            .forming
-            .as_ref()
-            .is_some_and(|f| f.start_time <= kline.start_time)
+            .expect("owned topics have a channel")
+            .kept
+    }
+
+    fn on_trade(&mut self, topic: &Topic, trade: &PublicTrade) {
+        let wire = pb::PublicTrade::from(trade);
+        if let Kept::Trades { recent, capacity } = self.kept_mut(topic)
+            && *capacity > 0
         {
-            ch.forming = None;
+            if recent.len() == *capacity {
+                recent.pop_front();
+            }
+            recent.push_back(wire.clone());
         }
+        self.publish(topic, pb::update::Payload::Trade(wire));
+    }
+
+    /// Each ticker replaces the last; one older than it (a reconnect
+    /// replaying) is dropped.
+    fn on_ticker(&mut self, topic: &Topic, ticker: &Ticker) {
+        let wire = pb::Ticker::from(ticker);
+        let Kept::Ticker(last) = self.kept_mut(topic) else {
+            unreachable!("ticker topics keep tickers")
+        };
+        if last
+            .as_ref()
+            .is_some_and(|l| wire.event_time_ms < l.event_time_ms)
+        {
+            return;
+        }
+        *last = Some(wire.clone());
+        self.publish(topic, pb::update::Payload::Ticker(wire));
     }
 
     fn on_backfill(&mut self, topic: &Topic, result: Result<Vec<KLine>, ExchangeError>) {

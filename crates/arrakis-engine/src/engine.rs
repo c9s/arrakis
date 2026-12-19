@@ -152,7 +152,9 @@ impl<C: Clock> Engine<C> {
                     let topic = self.market_data.track_book(venue, symbol.clone());
                     self.book_owners.entry(topic).or_insert(session.clone());
                 }
-                Subscription::BookTicker { .. } | Subscription::Trade { .. } => {}
+                Subscription::BookTicker { .. }
+                | Subscription::Trade { .. }
+                | Subscription::Ticker { .. } => {}
             }
         }
         self.slots.push(Slot {
@@ -381,6 +383,9 @@ impl<C: Clock> Engine<C> {
                     symbol: t.symbol.clone(),
                 }
             }
+            MarketEvent::Ticker(ref t) => Subscription::Ticker {
+                symbol: t.symbol.clone(),
+            },
             MarketEvent::Book(update) => {
                 let topic = Topic::depth(state.venue(), update.symbol().clone());
                 if self.book_owners.get(&topic) == Some(session) {
@@ -787,6 +792,7 @@ impl<C: Clock> Engine<C> {
             },
             Hook::Market(MarketEvent::BookTicker(t)) => s.on_book_ticker(&mut ctx, t),
             Hook::Market(MarketEvent::Trade(t)) => s.on_market_trade(&mut ctx, t),
+            Hook::Market(MarketEvent::Ticker(t)) => s.on_ticker(&mut ctx, t),
             Hook::OrderUpdate(o) => s.on_order_update(&mut ctx, o),
             Hook::Rejected(r, e) => s.on_order_rejected(&mut ctx, r, e),
             Hook::Trade(t) => s.on_trade(&mut ctx, t),

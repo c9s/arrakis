@@ -9,7 +9,7 @@ use arrakis_exchange::{
 };
 use arrakis_types::{
     AccountEvent, BookTicker, BookUpdate, MarketEvent, MarketType, PriceLevel, PublicTrade, Side,
-    Subscription, Symbol, Timestamp, TradeId,
+    Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
 
 use futures_util::StreamExt;
@@ -20,7 +20,7 @@ use crate::depth::{DepthSource, DepthSync, OnDiff, OnSnapshot, parse_depth_messa
 use crate::model::ListenKey;
 use crate::model::{
     CombinedMessage, ExecutionReport, FuturesOrderUpdate, OutboundAccountPosition, UserEventType,
-    WsAggTrade, WsApiMessage, WsApiResponse, WsBookTicker, WsKLineEvent, WsTrade,
+    WsAggTrade, WsApiMessage, WsApiResponse, WsBookTicker, WsKLineEvent, WsTicker, WsTrade,
 };
 use crate::rest::{RestClient, encode, sign};
 
@@ -47,6 +47,7 @@ pub(crate) fn stream_name(sub: &Subscription, futures: bool) -> String {
         Subscription::Trade { .. } if futures => format!("{symbol}@aggTrade"),
         Subscription::Trade { .. } => format!("{symbol}@trade"),
         Subscription::Depth { .. } => format!("{symbol}@depth@100ms"),
+        Subscription::Ticker { .. } => format!("{symbol}@ticker"),
     }
 }
 
@@ -239,6 +240,20 @@ pub(crate) fn parse_market_message(text: &str) -> Result<Option<MarketEvent>, St
                 Side::Buy
             },
             traded_at: Timestamp::from_millis(t.trade_time),
+        })
+    } else if msg.stream.ends_with("@ticker") {
+        let t: WsTicker = serde_json::from_str(data).map_err(|e| e.to_string())?;
+        MarketEvent::Ticker(Ticker {
+            symbol: Symbol::new(&t.symbol),
+            open: t.open,
+            high: t.high,
+            low: t.low,
+            last: t.last,
+            volume: t.volume,
+            quote_volume: t.quote_volume,
+            trade_count: t.trade_count,
+            window_start: Timestamp::from_millis(t.open_time),
+            updated_at: Timestamp::from_millis(t.event_time),
         })
     } else if msg.stream.ends_with("@trade") {
         let t: WsTrade = serde_json::from_str(data).map_err(|e| e.to_string())?;
@@ -728,5 +743,38 @@ mod tests {
             panic!()
         };
         assert_eq!(t.taker_side, Side::Sell);
+    }
+
+    #[test]
+    fn parses_tickers() {
+        // Spot: with the book top (b, B, a, A) and x, which are ignored.
+        let spot = r#"{"stream":"btcusdt@ticker","data":{"e":"24hrTicker","E":1700000060000,"s":"BTCUSDT",
+            "p":"100.00","P":"0.250","w":"40050.1","x":"39999.0","c":"40100.00","Q":"0.01","b":"40099.99",
+            "B":"1.5","a":"40100.00","A":"2","o":"40000.00","h":"40500.00","l":"39500.00","v":"1234.5",
+            "q":"49444000.5","O":1699913660000,"C":1700000060000,"F":100,"L":200,"n":101}}"#;
+        let Some(MarketEvent::Ticker(t)) = parse_market_message(spot).unwrap() else {
+            panic!()
+        };
+        assert_eq!(t.symbol.as_str(), "BTCUSDT");
+        assert_eq!(
+            (t.open, t.last),
+            (Price::new(dec!(40000.00)), Price::new(dec!(40100.00)))
+        );
+        assert_eq!(t.change_ratio(), Some(dec!(0.0025)));
+        assert_eq!(t.trade_count, 101);
+        assert_eq!(t.window_start, Timestamp::from_millis(1_699_913_660_000));
+        assert_eq!(t.updated_at, Timestamp::from_millis(1_700_000_060_000));
+
+        let futures = r#"{"stream":"ethusdt@ticker","data":{"e":"24hrTicker","E":5,"s":"ETHUSDT","p":"-1",
+            "P":"-0.05","w":"2000","c":"1999","Q":"1","o":"2000","h":"2010","l":"1990","v":"10","q":"20000",
+            "O":1,"C":5,"F":1,"L":9,"n":9}}"#;
+        let Some(MarketEvent::Ticker(t)) = parse_market_message(futures).unwrap() else {
+            panic!()
+        };
+        assert_eq!(t.change(), Price::new(dec!(-1)));
+        assert_eq!(
+            stream_name(&Subscription::Ticker { symbol: t.symbol }, true),
+            "ethusdt@ticker"
+        );
     }
 }

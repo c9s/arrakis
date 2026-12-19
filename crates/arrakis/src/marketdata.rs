@@ -26,6 +26,7 @@ pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result
     let mut service = MarketDataService::with_options(ServiceOptions {
         kline_capacity: md.kline_capacity,
         broadcast_capacity: md.broadcast_capacity,
+        trade_history: md.trade_history,
         ..ServiceOptions::default()
     });
     for (name, feed) in &md.feeds {
@@ -107,6 +108,26 @@ fn describe(update: &pb::Update) -> anyhow::Result<Vec<String>> {
             b.asks.len()
         )
     };
+    let trade = |t: &pb::PublicTrade| {
+        let side = match pb::Side::try_from(t.taker_side) {
+            Ok(pb::Side::Sell) => "sell",
+            Ok(pb::Side::Buy) => "buy",
+            _ => "?",
+        };
+        format!(
+            "{} {side} {}@{} id={}",
+            Timestamp::from_millis(t.traded_at_ms),
+            t.quantity,
+            t.price,
+            t.trade_id
+        )
+    };
+    let ticker = |t: &pb::Ticker| {
+        format!(
+            "24h o={} h={} l={} last={} v={} qv={} n={}",
+            t.open, t.high, t.low, t.last, t.volume, t.quote_volume, t.trade_count
+        )
+    };
     // Snapshots are sorted best first; deltas are not, so they show no best.
     let best = |b: &pb::BookLevels| {
         let top = |side: &[pb::PriceLevel]| {
@@ -134,6 +155,21 @@ fn describe(update: &pb::Update) -> anyhow::Result<Vec<String>> {
         }
         Payload::BookDelta(b) => vec![format!("{head} delta {}", levels(b))],
         Payload::BookStale(_) => vec![format!("{head} stale (waiting for a snapshot)")],
+        Payload::TradeSnapshot(s) if s.trades.is_empty() => {
+            vec![format!("{head} trades: none")]
+        }
+        Payload::TradeSnapshot(s) => s
+            .trades
+            .iter()
+            .map(|t| format!("{head} trade (history) {}", trade(t)))
+            .collect(),
+        Payload::Trade(t) => vec![format!("{head} trade {}", trade(t))],
+        Payload::TickerSnapshot(pb::TickerSnapshot { ticker: None }) => {
+            vec![format!("{head} ticker: none yet")]
+        }
+        Payload::TickerSnapshot(pb::TickerSnapshot { ticker: Some(t) }) | Payload::Ticker(t) => {
+            vec![format!("{head} ticker {}", ticker(t))]
+        }
     })
 }
 
@@ -161,5 +197,25 @@ mod tests {
             describe(&update).unwrap(),
             ["binance:spot:depth:BTCUSDT #3 delta id=9 bids=1 asks=0"]
         );
+
+        let topic: Topic = "binance:spot:trade:BTCUSDT".parse().unwrap();
+        let update = pb::Update {
+            topic: Some(pb::Topic::try_from(&topic).unwrap()),
+            seq: 4,
+            payload: Some(Payload::Trade(pb::PublicTrade {
+                symbol: "BTCUSDT".into(),
+                trade_id: "7".into(),
+                price: "100.5".into(),
+                quantity: "0.2".into(),
+                taker_side: pb::Side::Sell.into(),
+                traded_at_ms: 0,
+            })),
+        };
+        let line = &describe(&update).unwrap()[0];
+        assert!(
+            line.starts_with("binance:spot:trade:BTCUSDT #4 trade "),
+            "{line}"
+        );
+        assert!(line.ends_with(" sell 0.2@100.5 id=7"), "{line}");
     }
 }

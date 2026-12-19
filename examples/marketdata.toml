@@ -8,6 +8,7 @@
 #
 #   arrakis marketdata topics
 #   arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:depth:BTCUSDT
+#   arrakis marketdata tail binance:spot:trade:BTCUSDT binance:spot:ticker:BTCUSDT
 #
 # Public market data needs no API keys.
 
@@ -23,6 +24,7 @@ market = "usdt_futures"
 listen = "0.0.0.0:50051"
 kline_capacity = 1000        # closed klines kept per kline topic
 broadcast_capacity = 1024    # updates buffered per topic before a slow subscriber is resynced
+trade_history = 200          # trades a trade topic's snapshot starts with
 
 # One table per session (under [sessions]). Margin sessions share their
 # exchange's spot data, so publish spot topics from one session only.
@@ -32,6 +34,10 @@ klines = [
   { symbol = "ETHUSDT", interval = "1m" },
 ]
 depth = ["BTCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT"]   # rolling 24h statistics (Binance only so far)
 
 [marketdata.feeds.binance-futures]
 depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+tickers = ["BTCUSDT"]

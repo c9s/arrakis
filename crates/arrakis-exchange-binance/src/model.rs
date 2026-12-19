@@ -314,6 +314,32 @@ pub(crate) struct WsTrade {
     pub buyer_is_maker: bool,
 }
 
+/// A `<symbol>@ticker` message: rolling 24h statistics, pushed every
+/// second. Spot and futures share these fields (spot adds the book top).
+#[derive(Debug, Deserialize)]
+pub(crate) struct WsTicker {
+    #[serde(rename = "E")]
+    pub event_time: i64,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "o")]
+    pub open: Price,
+    #[serde(rename = "h")]
+    pub high: Price,
+    #[serde(rename = "l")]
+    pub low: Price,
+    #[serde(rename = "c")]
+    pub last: Price,
+    #[serde(rename = "v")]
+    pub volume: Quantity,
+    #[serde(rename = "q")]
+    pub quote_volume: Amount,
+    #[serde(rename = "O")]
+    pub open_time: i64,
+    #[serde(rename = "n")]
+    pub trade_count: u64,
+}
+
 /// The error part of a failed WebSocket API response:
 /// `{"id": ..., "status": 400, "error": {"code": ..., "msg": ...}}`.
 #[derive(Debug, Deserialize)]

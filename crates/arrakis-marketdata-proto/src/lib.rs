@@ -9,7 +9,7 @@ use std::str::FromStr;
 use arrakis_marketdata::Topic;
 use arrakis_types::{
     Amount, BookLevels, Decimal, ExchangeId, Interval, KLine, Network, Price, PriceLevel, Product,
-    Quantity, Subscription, Symbol, Timestamp, Venue,
+    PublicTrade, Quantity, Side, Subscription, Symbol, Ticker, Timestamp, TradeId, Venue,
 };
 
 /// Generated code for `arrakis.marketdata.v1`.
@@ -95,7 +95,7 @@ impl TryFrom<&pb::Venue> for Venue {
     }
 }
 
-/// Only kline and depth topics exist on the wire so far.
+/// Book ticker topics are not on the wire.
 impl TryFrom<&Topic> for pb::Topic {
     type Error = ConvertError;
 
@@ -110,9 +110,15 @@ impl TryFrom<&Topic> for pb::Topic {
             Subscription::Depth { symbol } => pb::topic::Channel::Depth(pb::DepthChannel {
                 symbol: symbol.to_string(),
             }),
-            Subscription::BookTicker { .. } | Subscription::Trade { .. } => {
+            Subscription::Trade { symbol } => pb::topic::Channel::Trade(pb::TradeChannel {
+                symbol: symbol.to_string(),
+            }),
+            Subscription::Ticker { symbol } => pb::topic::Channel::Ticker(pb::TickerChannel {
+                symbol: symbol.to_string(),
+            }),
+            Subscription::BookTicker { .. } => {
                 return Err(ConvertError::new(format!(
-                    "{t}: only kline and depth topics are published"
+                    "{t}: book ticker topics are not published"
                 )));
             }
         };
@@ -139,6 +145,12 @@ impl TryFrom<&pb::Topic> for Topic {
             },
             Some(pb::topic::Channel::Depth(d)) => Subscription::Depth {
                 symbol: symbol(&d.symbol)?,
+            },
+            Some(pb::topic::Channel::Trade(c)) => Subscription::Trade {
+                symbol: symbol(&c.symbol)?,
+            },
+            Some(pb::topic::Channel::Ticker(c)) => Subscription::Ticker {
+                symbol: symbol(&c.symbol)?,
             },
             None => return Err(ConvertError::new("topic has no channel")),
         };
@@ -182,6 +194,81 @@ pub fn kline_from_proto(exchange: ExchangeId, k: &pb::KLine) -> Result<KLine, Co
         trade_count: k.trade_count,
         closed: k.closed,
     })
+}
+
+impl From<&PublicTrade> for pb::PublicTrade {
+    fn from(t: &PublicTrade) -> Self {
+        Self {
+            symbol: t.symbol.to_string(),
+            trade_id: t.trade_id.to_string(),
+            price: t.price.get().to_string(),
+            quantity: t.quantity.get().to_string(),
+            taker_side: match t.taker_side {
+                Side::Buy => pb::Side::Buy,
+                Side::Sell => pb::Side::Sell,
+            }
+            .into(),
+            traded_at_ms: t.traded_at.as_millis(),
+        }
+    }
+}
+
+impl TryFrom<&pb::PublicTrade> for PublicTrade {
+    type Error = ConvertError;
+
+    fn try_from(t: &pb::PublicTrade) -> Result<Self, Self::Error> {
+        let taker_side = match pb::Side::try_from(t.taker_side) {
+            Ok(pb::Side::Buy) => Side::Buy,
+            Ok(pb::Side::Sell) => Side::Sell,
+            Ok(pb::Side::Unspecified) | Err(_) => {
+                return Err(ConvertError::new("trade taker side is missing or unknown"));
+            }
+        };
+        Ok(Self {
+            symbol: symbol(&t.symbol)?,
+            trade_id: TradeId::new(&t.trade_id),
+            price: Price::new(decimal("price", &t.price)?),
+            quantity: Quantity::new(decimal("quantity", &t.quantity)?),
+            taker_side,
+            traded_at: Timestamp::from_millis(t.traded_at_ms),
+        })
+    }
+}
+
+impl From<&Ticker> for pb::Ticker {
+    fn from(t: &Ticker) -> Self {
+        Self {
+            symbol: t.symbol.to_string(),
+            open: t.open.get().to_string(),
+            high: t.high.get().to_string(),
+            low: t.low.get().to_string(),
+            last: t.last.get().to_string(),
+            volume: t.volume.get().to_string(),
+            quote_volume: t.quote_volume.get().to_string(),
+            trade_count: t.trade_count,
+            window_start_ms: t.window_start.as_millis(),
+            event_time_ms: t.updated_at.as_millis(),
+        }
+    }
+}
+
+impl TryFrom<&pb::Ticker> for Ticker {
+    type Error = ConvertError;
+
+    fn try_from(t: &pb::Ticker) -> Result<Self, Self::Error> {
+        Ok(Self {
+            symbol: symbol(&t.symbol)?,
+            open: Price::new(decimal("open", &t.open)?),
+            high: Price::new(decimal("high", &t.high)?),
+            low: Price::new(decimal("low", &t.low)?),
+            last: Price::new(decimal("last", &t.last)?),
+            volume: Quantity::new(decimal("volume", &t.volume)?),
+            quote_volume: Amount::new(decimal("quote_volume", &t.quote_volume)?),
+            trade_count: t.trade_count,
+            window_start: Timestamp::from_millis(t.window_start_ms),
+            updated_at: Timestamp::from_millis(t.event_time_ms),
+        })
+    }
 }
 
 impl From<PriceLevel> for pb::PriceLevel {
@@ -263,6 +350,8 @@ mod tests {
         for s in [
             "binance:spot:kline:BTCUSDT:1m",
             "binance-testnet:usdt_futures:depth:ETHUSDT",
+            "okx:spot:trade:BTCUSDT",
+            "binance:usdt_futures:ticker:ETHUSDT",
         ] {
             let topic: Topic = s.parse().unwrap();
             let wire = pb::Topic::try_from(&topic).unwrap();
@@ -271,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn only_kline_and_depth_topics_are_on_the_wire() {
+    fn book_ticker_topics_are_not_on_the_wire() {
         let ticker: Topic = "binance:spot:book_ticker:BTCUSDT".parse().unwrap();
         assert!(pb::Topic::try_from(&ticker).is_err());
     }
@@ -325,6 +414,41 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("close")
+        );
+    }
+
+    #[test]
+    fn trades_and_tickers_round_trip() {
+        let trade = PublicTrade {
+            symbol: Symbol::new("BTCUSDT"),
+            trade_id: TradeId::from(42),
+            price: Price::new(dec!(100.10)),
+            quantity: Quantity::new(dec!(0.005)),
+            taker_side: Side::Sell,
+            traded_at: Timestamp::from_millis(9),
+        };
+        let wire = pb::PublicTrade::from(&trade);
+        assert_eq!((wire.price.as_str(), wire.taker_side), ("100.10", 2));
+        assert_eq!(PublicTrade::try_from(&wire).unwrap(), trade);
+        let mut bad = wire;
+        bad.taker_side = 0;
+        assert!(PublicTrade::try_from(&bad).is_err());
+
+        let ticker = Ticker {
+            symbol: Symbol::new("BTCUSDT"),
+            open: Price::new(dec!(100)),
+            high: Price::new(dec!(110)),
+            low: Price::new(dec!(90)),
+            last: Price::new(dec!(105.5)),
+            volume: Quantity::new(dec!(12)),
+            quote_volume: Amount::new(dec!(1200)),
+            trade_count: 7,
+            window_start: Timestamp::from_millis(1),
+            updated_at: Timestamp::from_millis(2),
+        };
+        assert_eq!(
+            Ticker::try_from(&pb::Ticker::from(&ticker)).unwrap(),
+            ticker
         );
     }
 
