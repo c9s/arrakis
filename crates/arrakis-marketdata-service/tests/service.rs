@@ -301,7 +301,8 @@ async fn klines_snapshot_then_updates_with_gaps_backfilled() {
     let mut h = Harness::start(&[KLINE], ServiceOptions::default()).await;
     let mut stream = h.subscribe(&[KLINE], 3).await;
 
-    // Warm-up loaded the closed klines; the forming one was left out.
+    // Warm-up loaded the closed klines; the forming one was left out (no
+    // live update for it yet).
     let first = next(&mut stream).await;
     assert_eq!(first.topic, Some(wire(KLINE)));
     assert_eq!(first.seq, 0);
@@ -310,16 +311,32 @@ async fn klines_snapshot_then_updates_with_gaps_backfilled() {
     };
     assert_eq!(minutes(&snapshot.klines), [3, 4, 5]);
 
+    // The forming candle is published as it changes, then closed. One
+    // older than the newest closed kline is dropped.
+    h.send(MarketEvent::KLine(kline(5, false)));
     h.send(MarketEvent::KLine(kline(6, false)));
+    let update = next(&mut stream).await;
+    assert_eq!(update.seq, 1);
+    assert!(matches!(&update.payload, Some(Payload::Kline(k)) if k.close == "106" && !k.closed));
+
+    // A subscriber joining now gets it at the end of its snapshot.
+    let mut late = h.subscribe(&[KLINE], 2).await;
+    let Some(Payload::KlineSnapshot(snapshot)) = next(&mut late).await.payload else {
+        panic!("snapshot first")
+    };
+    assert_eq!(minutes(&snapshot.klines), [4, 5, 6]);
+    assert!(!snapshot.klines[2].closed);
+
     h.send(MarketEvent::KLine(kline(6, true)));
     let update = next(&mut stream).await;
-    assert_eq!(update.seq, 1, "the forming kline is not published");
+    assert_eq!(update.seq, 2);
     assert!(matches!(&update.payload, Some(Payload::Kline(k)) if k.close == "106" && k.closed));
+    drop(late);
 
     // Minutes 7 and 8 never arrive live: they are fetched, in order.
     h.send(MarketEvent::KLine(kline(9, true)));
     let mut got = Vec::new();
-    for seq in 2..=4 {
+    for seq in 3..=5 {
         let u = next(&mut stream).await;
         assert_eq!(u.seq, seq);
         let Some(Payload::Kline(k)) = u.payload else {
@@ -348,7 +365,7 @@ async fn klines_snapshot_then_updates_with_gaps_backfilled() {
         .unwrap()
         .into_inner();
     assert_eq!(minutes(&recent.klines), [8, 9]);
-    assert_eq!(recent.seq, 4);
+    assert_eq!(recent.seq, 5);
     h.stop().await;
 }
 

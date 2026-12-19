@@ -20,6 +20,10 @@
 //! followed by one snapshot per topic, then updates. Subscribing to a topic
 //! again restarts it with a new snapshot.
 //!
+//! A kline topic publishes the candle still forming (`"closed": false`)
+//! each time it changes, then the same candle closed; a snapshot holds the
+//! closed klines asked for, then the forming one if there is one.
+//!
 //! Prices and quantities are decimal strings, times milliseconds since the
 //! epoch, book levels `[price, quantity]` pairs (quantity `"0"` in a delta
 //! removes the level). As over gRPC, a client that reads too slowly gets a

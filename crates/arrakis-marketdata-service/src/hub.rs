@@ -145,6 +145,9 @@ struct Channel {
     /// sessions on one venue would otherwise publish everything twice, and
     /// book deltas cannot be applied twice.
     owner: SessionId,
+    /// Kline topics: the candle still forming after the newest closed one,
+    /// as last published. Snapshots end with it.
+    forming: Option<KLine>,
 }
 
 type Backfilled = (Topic, Result<Vec<KLine>, ExchangeError>);
@@ -177,6 +180,7 @@ impl Hub {
                     seq: 0,
                     tx,
                     owner,
+                    forming: None,
                 };
                 (topic, channel)
             })
@@ -296,7 +300,9 @@ impl Hub {
         let payload = match &topic.channel {
             Subscription::KLine { .. } => {
                 let series = self.md.klines(topic).expect("kline topics are tracked");
-                Payload::KlineSnapshot(kline_snapshot(series.recent(kline_history), ch.seq))
+                let mut snapshot = kline_snapshot(series.recent(kline_history), ch.seq);
+                snapshot.klines.extend(ch.forming.as_ref().map(Into::into));
+                Payload::KlineSnapshot(snapshot)
             }
             _ => {
                 let book = self.md.book(topic).expect("depth topics are tracked");
@@ -375,12 +381,16 @@ impl Hub {
     }
 
     fn on_kline(&mut self, session: &SessionId, topic: Topic, kline: KLine) {
+        if !kline.closed {
+            return self.on_forming(topic, kline);
+        }
         let series = self
             .md
             .klines_mut(&topic)
             .expect("kline topics are tracked");
         match series.push(kline.clone()) {
             Pushed::Appended => {
+                self.closed(&topic, &kline);
                 self.publish(&topic, pb::update::Payload::Kline((&kline).into()));
             }
             Pushed::Ignored | Pushed::Held => {}
@@ -401,6 +411,47 @@ impl Hub {
         }
     }
 
+    /// A candle still forming is published (with `closed` false) when it
+    /// follows the newest closed kline; it is not kept in the series. While
+    /// a gap is backfilled, forming candles wait like closed ones.
+    fn on_forming(&mut self, topic: Topic, kline: KLine) {
+        let series = self.md.klines(&topic).expect("kline topics are tracked");
+        let follows = series
+            .last()
+            .is_none_or(|l| kline.start_time > l.start_time);
+        if kline.interval != series.interval() || !follows || series.is_backfilling() {
+            return;
+        }
+        let ch = self
+            .channels
+            .get_mut(&topic)
+            .expect("owned topics have a channel");
+        if ch
+            .forming
+            .as_ref()
+            .is_some_and(|f| kline.start_time < f.start_time)
+        {
+            return;
+        }
+        ch.forming = Some(kline.clone());
+        self.publish(&topic, pb::update::Payload::Kline((&kline).into()));
+    }
+
+    /// `kline` closed: a forming candle it reaches is done.
+    fn closed(&mut self, topic: &Topic, kline: &KLine) {
+        let ch = self
+            .channels
+            .get_mut(topic)
+            .expect("owned topics have a channel");
+        if ch
+            .forming
+            .as_ref()
+            .is_some_and(|f| f.start_time <= kline.start_time)
+        {
+            ch.forming = None;
+        }
+    }
+
     fn on_backfill(&mut self, topic: &Topic, result: Result<Vec<KLine>, ExchangeError>) {
         let fetched = result.unwrap_or_else(|error| {
             // Accept the gap rather than hold the stream back forever.
@@ -409,6 +460,7 @@ impl Hub {
         });
         let series = self.md.klines_mut(topic).expect("kline topics are tracked");
         for kline in series.fill(fetched) {
+            self.closed(topic, &kline);
             self.publish(topic, pb::update::Payload::Kline((&kline).into()));
         }
     }

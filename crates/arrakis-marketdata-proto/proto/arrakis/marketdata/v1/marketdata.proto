@@ -79,7 +79,8 @@ message KLine {
   string volume = 9;
   string quote_volume = 10;
   uint64 trade_count = 11;
-  // False while the candle is still forming. Published klines are closed.
+  // False while the candle is still forming. A kline topic publishes the
+  // forming candle as it changes, then the same candle closed.
   bool closed = 12;
 }
 
@@ -116,7 +117,8 @@ message Update {
   uint64 seq = 2;
   oneof payload {
     KLineSnapshot kline_snapshot = 10;
-    // The newest closed kline.
+    // The candle still forming (closed false, repeated as it changes),
+    // or the newest closed kline.
     KLine kline = 11;
     BookLevels book_snapshot = 12;
     BookLevels book_delta = 13;
@@ -139,7 +141,8 @@ message ListTopicsResponse {
 message SubscribeRequest {
   repeated Topic topics = 1;
   // How many closed klines each kline snapshot carries (capped by what the
-  // server keeps). 0 sends an empty snapshot.
+  // server keeps). The snapshot then ends with the forming candle, if one
+  // has been seen since the newest closed kline.
   uint32 kline_history = 2;
 }
 
