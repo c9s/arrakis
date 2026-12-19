@@ -1,5 +1,7 @@
 //! Live tests against Backpack production. Public endpoints only unless
-//! `BACKPACK_API_KEY` / `BACKPACK_API_SECRET` are set; never places orders.
+//! `BACKPACK_API_KEY` / `BACKPACK_API_SECRET` are set (from the environment,
+//! `$ARRAKIS_ENV_FILE`, or `.env.local` at the workspace root); never places
+//! orders.
 //!
 //! ```sh
 //! cargo test -p arrakis-exchange-backpack --test live -- --ignored --nocapture
@@ -10,17 +12,26 @@ use std::time::Duration;
 use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_types::{
-    Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,
-    Timestamp,
+    Event, ExchangeError, Interval, MarketEvent, MarketType, OrderId, SessionId, StreamKind,
+    Subscription, Symbol, Timestamp,
 };
 use tokio::sync::mpsc;
 
+/// Loads `$ARRAKIS_ENV_FILE`, else `.env.local` at the workspace root.
+fn load_env() {
+    let path = std::env::var_os("ARRAKIS_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env.local").into());
+    let _ = dotenvy::from_path(path);
+}
+
+fn credentials() -> Option<Credentials> {
+    load_env();
+    Credentials::from_env("BACKPACK")
+}
+
 fn backpack() -> Backpack {
-    Backpack::new(BackpackConfig::new(
-        MarketType::Spot,
-        Credentials::from_env("BACKPACK"),
-    ))
-    .unwrap()
+    Backpack::new(BackpackConfig::new(MarketType::Spot, credentials())).unwrap()
 }
 
 #[tokio::test]
@@ -151,7 +162,7 @@ async fn market_stream_delivers_book_ticker_and_trades() {
 #[tokio::test]
 #[ignore = "network, needs BACKPACK_API_KEY"]
 async fn private_balances_and_user_stream() {
-    if Credentials::from_env("BACKPACK").is_none() {
+    if credentials().is_none() {
         eprintln!("skipped: BACKPACK_API_KEY / BACKPACK_API_SECRET not set");
         return;
     }
@@ -179,4 +190,26 @@ async fn private_balances_and_user_stream() {
         .await
         .expect("stream stops")
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network, needs BACKPACK_API_KEY"]
+async fn private_open_orders_and_unknown_cancel() {
+    if credentials().is_none() {
+        eprintln!("skipped: BACKPACK_API_KEY / BACKPACK_API_SECRET not set");
+        return;
+    }
+    let ex = backpack();
+    let symbol = Symbol::new("SOLUSDC");
+    let open = ex.query_open_orders(&symbol).await.unwrap();
+    println!("{} open SOLUSDC orders", open.len());
+    assert!(open.iter().all(|o| o.symbol == symbol));
+
+    // An id that was never ours: a signed DELETE the exchange refuses.
+    let result = ex.cancel_order(&symbol, &OrderId::from(1)).await;
+    println!("cancel unknown order: {result:?}");
+    assert!(
+        matches!(result, Err(ExchangeError::Rejected { .. })),
+        "expected a rejection, got {result:?}"
+    );
 }

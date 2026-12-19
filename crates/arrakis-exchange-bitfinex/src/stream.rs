@@ -291,14 +291,16 @@ impl MarketState {
                 interval,
                 current,
             } => match payload {
-                // Snapshot, newest first: it only seeds the forming candle.
+                // Snapshot, newest first: the newest is the forming candle.
+                // It goes out right away; Bitfinex sends updates only when
+                // someone trades, which on a quiet pair can take minutes.
                 Value::Array(rows) if rows.first().is_some_and(Value::is_array) => {
                     let newest = Candle::parse_list(payload)
                         .map_err(err)?
                         .into_iter()
                         .max_by_key(|c| c.time);
                     *current = newest.map(|c| convert::kline(symbol, *interval, &c, false));
-                    vec![]
+                    current.iter().cloned().map(MarketEvent::KLine).collect()
                 }
                 Value::Array(rows) if !rows.is_empty() => {
                     let c = Candle::parse(payload).map_err(err)?;
@@ -654,7 +656,14 @@ mod tests {
         )
         .unwrap();
         let snapshot = r#"[5,[[1754820720000,10,11,12,9,1.5],[1754820660000,9,10,10,9,1]]]"#;
-        assert_eq!(events(&mut s, snapshot), vec![]);
+        let seeded = events(&mut s, snapshot);
+        let [MarketEvent::KLine(forming)] = seeded.as_slice() else {
+            panic!("the newest candle, as forming: {seeded:?}")
+        };
+        assert_eq!(
+            (forming.start_time.as_millis(), forming.closed),
+            (1754820720000, false)
+        );
         let update = events(&mut s, "[5,[1754820720000,10,11.5,12,9,2]]");
         let [MarketEvent::KLine(k)] = update.as_slice() else {
             panic!("{update:?}")

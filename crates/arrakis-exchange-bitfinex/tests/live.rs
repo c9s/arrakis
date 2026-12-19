@@ -1,5 +1,7 @@
 //! Live tests against Bitfinex production. Public endpoints only unless
-//! `BITFINEX_API_KEY` / `BITFINEX_API_SECRET` are set; never places orders.
+//! `BITFINEX_API_KEY` / `BITFINEX_API_SECRET` are set (from the environment,
+//! `$ARRAKIS_ENV_FILE`, or `.env.local` at the workspace root); never places
+//! orders.
 //!
 //! ```sh
 //! cargo test -p arrakis-exchange-bitfinex --test live -- --ignored --nocapture
@@ -15,12 +17,21 @@ use arrakis_types::{
 };
 use tokio::sync::mpsc;
 
+/// Loads `$ARRAKIS_ENV_FILE`, else `.env.local` at the workspace root.
+fn load_env() {
+    let path = std::env::var_os("ARRAKIS_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env.local").into());
+    let _ = dotenvy::from_path(path);
+}
+
+fn credentials() -> Option<Credentials> {
+    load_env();
+    Credentials::from_env("BITFINEX")
+}
+
 fn bitfinex() -> Bitfinex {
-    Bitfinex::new(BitfinexConfig::new(
-        MarketType::Spot,
-        Credentials::from_env("BITFINEX"),
-    ))
-    .unwrap()
+    Bitfinex::new(BitfinexConfig::new(MarketType::Spot, credentials())).unwrap()
 }
 
 #[tokio::test]
@@ -150,7 +161,7 @@ async fn market_stream_delivers_book_trades_and_klines() {
 #[tokio::test]
 #[ignore = "network, needs BITFINEX_API_KEY"]
 async fn private_balances_and_user_stream() {
-    if Credentials::from_env("BITFINEX").is_none() {
+    if credentials().is_none() {
         eprintln!("skipped: BITFINEX_API_KEY / BITFINEX_API_SECRET not set");
         return;
     }

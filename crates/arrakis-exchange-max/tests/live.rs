@@ -1,5 +1,7 @@
 //! Live tests against MAX production. Public endpoints only unless
-//! `MAX_API_KEY` / `MAX_API_SECRET` are set; never places orders.
+//! `MAX_API_KEY` / `MAX_API_SECRET` are set (from the environment,
+//! `$ARRAKIS_ENV_FILE`, or `.env.local` at the workspace root); never places
+//! orders.
 //!
 //! ```sh
 //! cargo test -p arrakis-exchange-max --test live -- --ignored --nocapture
@@ -14,8 +16,21 @@ use arrakis_types::{
 };
 use tokio::sync::mpsc;
 
+/// Loads `$ARRAKIS_ENV_FILE`, else `.env.local` at the workspace root.
+fn load_env() {
+    let path = std::env::var_os("ARRAKIS_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env.local").into());
+    let _ = dotenvy::from_path(path);
+}
+
+fn credentials() -> Option<Credentials> {
+    load_env();
+    Credentials::from_env("MAX")
+}
+
 fn max(market_type: MarketType) -> Max {
-    Max::new(MaxConfig::new(market_type, Credentials::from_env("MAX"))).unwrap()
+    Max::new(MaxConfig::new(market_type, credentials())).unwrap()
 }
 
 #[tokio::test]
@@ -111,7 +126,7 @@ async fn market_stream_delivers_book_trades_and_klines() {
 #[tokio::test]
 #[ignore = "network, needs MAX_API_KEY"]
 async fn private_balances_and_user_stream() {
-    if Credentials::from_env("MAX").is_none() {
+    if credentials().is_none() {
         eprintln!("skipped: MAX_API_KEY / MAX_API_SECRET not set");
         return;
     }
