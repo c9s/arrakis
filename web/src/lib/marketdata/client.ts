@@ -1,11 +1,13 @@
 import { OrderBook } from "./book";
 import { KLineSeries } from "./klines";
+import { TradeTape } from "./trades";
 import {
   isUpdate,
   parseTopic,
   type Reply,
   type RequestBody,
   type ServerMessage,
+  type Ticker,
   type TopicInfo,
   type Update,
 } from "./protocol";
@@ -29,6 +31,9 @@ export class TopicState {
   readonly info: TopicInfo | null;
   readonly book?: OrderBook;
   readonly klines?: KLineSeries;
+  readonly trades?: TradeTape;
+  /** Ticker topics: the last ticker, null until the exchange has sent one. */
+  ticker?: Ticker | null;
 
   version = 0;
   status: TopicStatus = "pending";
@@ -51,6 +56,8 @@ export class TopicState {
     this.info = parseTopic(key);
     if (this.info?.channel === "depth") this.book = new OrderBook();
     if (this.info?.channel === "kline") this.klines = new KLineSeries();
+    if (this.info?.channel === "trade") this.trades = new TradeTape();
+    if (this.info?.channel === "ticker") this.ticker = null;
   }
 }
 
@@ -381,9 +388,19 @@ export class MarketDataClient {
         this.snapshotArrived(state, update.seq);
         state.book?.snapshot(update);
         break;
+      case "trade_snapshot":
+        this.snapshotArrived(state, update.seq);
+        state.trades?.snapshot(update.trades);
+        break;
+      case "ticker_snapshot":
+        this.snapshotArrived(state, update.seq);
+        if (state.ticker !== undefined) state.ticker = update.ticker;
+        break;
       case "kline":
       case "book_delta":
       case "book_stale":
+      case "trade":
+      case "ticker":
         if (state.awaitingSnapshot) return;
         if (update.seq !== state.seq + 1) {
           state.gaps++;
@@ -396,7 +413,10 @@ export class MarketDataClient {
         state.seq = update.seq;
         if (update.type === "kline") state.klines?.upsert(update.kline);
         else if (update.type === "book_delta") state.book?.delta(update);
-        else {
+        else if (update.type === "trade") state.trades?.push(update.trade);
+        else if (update.type === "ticker") {
+          if (state.ticker !== undefined) state.ticker = update.ticker;
+        } else {
           state.book?.stale();
           state.status = "stale";
           this.log("stale", "source lost sync, waiting for a snapshot", state.key);

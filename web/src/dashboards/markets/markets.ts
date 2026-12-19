@@ -1,7 +1,7 @@
 import { decimalsFor, decimalsForMagnitude } from "@/lib/format";
 import type { TopicState } from "@/lib/marketdata/client";
 import type { KLineSeries } from "@/lib/marketdata/klines";
-import { intervalSeconds, parseTopic, type KLine } from "@/lib/marketdata/protocol";
+import { intervalSeconds, parseTopic, type KLine, type Ticker } from "@/lib/marketdata/protocol";
 
 /** One symbol on one venue, and the topics published for it. */
 export interface Market {
@@ -15,6 +15,9 @@ export interface Market {
   /** Shortest interval first. */
   klines: { interval: string; topic: string }[];
   depth?: string;
+  trades?: string;
+  /** Rolling 24h statistics. */
+  ticker?: string;
 }
 
 export interface VenueGroup {
@@ -30,12 +33,14 @@ export function venueLabel(exchange: string, product: string, testnet: boolean):
   return `${exchange.toUpperCase()}${testnet ? " TESTNET" : ""} · ${p}`;
 }
 
+const CHANNELS = new Set(["kline", "depth", "trade", "ticker"]);
+
 /** Groups the service's topics by venue, then symbol. Unknown channels are left out. */
 export function groupMarkets(topics: readonly string[]): VenueGroup[] {
   const markets = new Map<string, Market>();
   for (const key of topics) {
     const info = parseTopic(key);
-    if (!info || (info.channel !== "kline" && info.channel !== "depth")) continue;
+    if (!info || !CHANNELS.has(info.channel)) continue;
     const id = `${info.venue}:${info.symbol}`;
     let market = markets.get(id);
     if (!market) {
@@ -51,6 +56,8 @@ export function groupMarkets(topics: readonly string[]): VenueGroup[] {
       markets.set(id, market);
     }
     if (info.channel === "depth") market.depth = key;
+    else if (info.channel === "trade") market.trades = key;
+    else if (info.channel === "ticker") market.ticker = key;
     else if (info.interval) market.klines.push({ interval: info.interval, topic: key });
   }
   const groups = new Map<string, VenueGroup>();
@@ -103,10 +110,12 @@ export function klineDecimals(klines: readonly KLine[]): number {
 
 export interface Quote {
   last: number;
-  /** last / first open − 1, over the klines held. */
+  /** last / open − 1: over the 24h ticker's window, or over the klines held. */
   change?: number;
-  /** When the comparison starts (the first kline's open time). */
+  /** When the comparison starts (the window's or the first kline's open time). */
   since?: number;
+  /** Where `change` comes from. */
+  basis: "24h" | "klines" | "none";
   decimals: number;
 }
 
@@ -116,16 +125,36 @@ export function quoteFromBook(state: TopicState | undefined): Quote | undefined 
   const mid = book?.mid();
   if (!book || mid === undefined) return undefined;
   const top = book.top(5);
-  return { last: mid, decimals: decimalsFor([...top.bids, ...top.asks].map((l) => l.price)) + 1 };
+  return { last: mid, basis: "none", decimals: decimalsFor([...top.bids, ...top.asks].map((l) => l.price)) + 1 };
 }
 
-/** The topic that prices a market in lists: its shortest kline topic, else its book. */
+/** The topic that prices a market in lists: its 24h ticker, else its shortest kline topic, else its book. */
 export function priceTopic(market: Market): string | undefined {
-  return market.klines[0]?.topic ?? market.depth;
+  return market.ticker ?? market.klines[0]?.topic ?? market.depth;
 }
 
 export function quoteOf(state: TopicState | undefined): Quote | undefined {
+  if (state?.ticker !== undefined) return quoteFromTicker(state.ticker);
   return state?.klines ? quoteFromKlines(state.klines) : quoteFromBook(state);
+}
+
+/** Price decimals of a ticker: what its prices use (exchanges pad with zeros). */
+export function tickerDecimals(t: Ticker): number {
+  const d = decimalsFor([t.open, t.high, t.low, t.last]);
+  return d === 0 && Number(t.last) < 1 ? decimalsForMagnitude(Number(t.last)) : d;
+}
+
+export function quoteFromTicker(t: Ticker | null | undefined): Quote | undefined {
+  if (!t) return undefined;
+  const open = Number(t.open);
+  const last = Number(t.last);
+  return {
+    last,
+    change: open > 0 ? last / open - 1 : undefined,
+    since: t.window_start,
+    basis: "24h",
+    decimals: tickerDecimals(t),
+  };
 }
 
 export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefined {
@@ -138,6 +167,7 @@ export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefi
     last: close,
     change: open > 0 ? close / open - 1 : undefined,
     since: first.start_time,
+    basis: "klines",
     decimals: klineDecimals(series.list),
   };
 }

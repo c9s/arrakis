@@ -147,6 +147,29 @@ describe("MarketDataClient", () => {
     expect(client.state(KLINE)!.klines!.list.map((x) => x.close)).toEqual(["1", "2.5", "3"]);
   });
 
+  it("keeps trades and the last ticker", () => {
+    const TRADE = "binance:spot:trade:BTCUSDT";
+    const TICKER = "binance:spot:ticker:BTCUSDT";
+    const { client, ws } = connected();
+    client.retain([TRADE, TICKER]);
+    const t = (id: number, side: "buy" | "sell") => ({ id: String(id), price: "100", quantity: "1", side, time: id });
+    const tk = (last: string, at: number) => ({
+      open: "100", high: "110", low: "90", last, volume: "5", quote_volume: "500", trade_count: 3, window_start: 0, event_time: at,
+    });
+    ws.push({ type: "trade_snapshot", topic: TRADE, seq: 3, trades: [t(1, "buy"), t(2, "sell")] });
+    ws.push({ type: "trade", topic: TRADE, seq: 4, trade: t(3, "buy") });
+    expect(client.state(TRADE)!.trades!.recent(5).map((x) => x.id)).toEqual(["3", "2", "1"]);
+
+    expect(client.state(TICKER)!.ticker).toBeNull();
+    ws.push({ type: "ticker_snapshot", topic: TICKER, seq: 0, ticker: null });
+    expect(client.state(TICKER)!.status).toBe("live");
+    ws.push({ type: "ticker", topic: TICKER, seq: 1, ticker: tk("105", 1) });
+    ws.push({ type: "ticker", topic: TICKER, seq: 2, ticker: tk("106", 2) });
+    expect(client.state(TICKER)!.ticker?.last).toBe("106");
+    ws.push({ type: "trade", topic: TRADE, seq: 6, trade: t(5, "sell") });
+    expect(client.state(TRADE)!.gaps).toBe(1);
+  });
+
   it("marks a refused topic as an error without touching the others", () => {
     const { client, ws } = connected();
     client.retain([BOOK, KLINE]);

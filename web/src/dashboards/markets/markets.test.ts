@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { counterpart, defaultMarket, groupMarkets } from "./markets";
+import { counterpart, defaultMarket, groupMarkets, quoteFromTicker } from "./markets";
 
 const topics = [
   "binance:usdt_futures:depth:BTCUSDT",
@@ -8,7 +8,9 @@ const topics = [
   "binance:spot:kline:BTCUSDT:1h",
   "binance:spot:kline:BTCUSDT:1m",
   "binance:spot:depth:BTCUSDT",
-  "okx:spot:trade:BTCUSDT",
+  "binance:spot:trade:BTCUSDT",
+  "binance:spot:ticker:BTCUSDT",
+  "binance:spot:book_ticker:BTCUSDT",
 ];
 
 describe("groupMarkets", () => {
@@ -19,6 +21,8 @@ describe("groupMarkets", () => {
     expect(spot!.markets.map((m) => m.symbol)).toEqual(["BTCUSDT", "ETHUSDT"]);
     expect(spot!.markets[0]!.klines.map((k) => k.interval)).toEqual(["1m", "1h"]);
     expect(spot!.markets[0]!.depth).toBe("binance:spot:depth:BTCUSDT");
+    expect(spot!.markets[0]!.trades).toBe("binance:spot:trade:BTCUSDT");
+    expect(spot!.markets[0]!.ticker).toBe("binance:spot:ticker:BTCUSDT");
     expect(perp!.markets[0]!.klines).toEqual([]);
   });
 
@@ -28,5 +32,17 @@ describe("groupMarkets", () => {
     expect(m.id).toBe("binance:spot:BTCUSDT");
     expect(counterpart(m, groups, "usdt_futures")?.depth).toBe("binance:usdt_futures:depth:BTCUSDT");
     expect(defaultMarket([])).toBeUndefined();
+  });
+});
+
+describe("quoteFromTicker", () => {
+  it("prices from the 24h window with the decimals the prices use", () => {
+    const q = quoteFromTicker({
+      open: "40000.00000000", high: "40500.10000000", low: "39500.00000000", last: "40100.00000000",
+      volume: "1", quote_volume: "1", trade_count: 1, window_start: 5, event_time: 6,
+    })!;
+    expect(q).toMatchObject({ last: 40100, basis: "24h", since: 5, decimals: 1 });
+    expect(q.change).toBeCloseTo(0.0025);
+    expect(quoteFromTicker(null)).toBeUndefined();
   });
 });

@@ -14,7 +14,7 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-/** Every market the service publishes, by venue; the last price comes from its shortest kline topic. */
+/** Every market the service publishes, by venue, priced from its 24h ticker, else its shortest kline topic, else its book. */
 export function Watchlist({ groups, selected, onSelect }: Props) {
   const [filter, setFilter] = useState("");
   const markets = groups.flatMap((g) => g.markets);
@@ -24,7 +24,17 @@ export function Watchlist({ groups, selected, onSelect }: Props) {
   const now = useNow(60_000);
 
   const needle = filter.trim().toUpperCase();
+  const quotes = new Map(markets.map((m) => {
+    const topic = priceTopic(m);
+    return [m.id, quoteOf(topic ? byTopic.get(topic) : undefined)];
+  }));
   let oldest: number | undefined;
+  const bases = new Set<string>();
+  for (const quote of quotes.values()) {
+    if (!quote) continue;
+    bases.add(quote.basis);
+    if (quote.basis === "klines" && quote.since !== undefined) oldest = Math.min(oldest ?? Infinity, quote.since);
+  }
 
   return (
     <section aria-label="Watchlist" className={`${styles.panel} ${styles.watchlist}`}>
@@ -52,14 +62,14 @@ export function Watchlist({ groups, selected, onSelect }: Props) {
                 <tr>
                   <th scope="col" style={{ width: "44%" }}>Symbol</th>
                   <th scope="col" className={styles.num} style={{ width: "32%" }}>Last</th>
-                  <th scope="col" className={styles.num} style={{ width: "24%" }}>Chg</th>
+                  <th scope="col" className={styles.num} style={{ width: "24%" }}>
+                    {bases.size === 1 && bases.has("24h") ? "24h" : "Chg"}
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((m) => {
-                  const topic = priceTopic(m);
-                  const quote = quoteOf(topic ? byTopic.get(topic) : undefined);
-                  if (quote?.since !== undefined) oldest = Math.min(oldest ?? Infinity, quote.since);
+                  const quote = quotes.get(m.id);
                   const isSelected = m.id === selected;
                   const tone = quote?.change === undefined ? "" : quote.change > 0 ? "up" : quote.change < 0 ? "down" : "";
                   return (
@@ -74,7 +84,12 @@ export function Watchlist({ groups, selected, onSelect }: Props) {
                         </button>
                       </th>
                       <td className={styles.num} title={m.klines.length ? undefined : "book mid"}>{quote ? fmt(quote.last, quote.decimals) : "…"}</td>
-                      <td className={`${styles.num} ${tone}`}>{quote ? pct(quote.change) : "—"}</td>
+                      <td
+                        className={`${styles.num} ${tone}`}
+                        title={quote?.basis === "24h" ? "24h change (exchange ticker)" : quote?.basis === "klines" ? "change vs the first kline held" : undefined}
+                      >
+                        {quote ? pct(quote.change) : "—"}
+                      </td>
                     </tr>
                   );
                 })}
@@ -84,7 +99,11 @@ export function Watchlist({ groups, selected, onSelect }: Props) {
         );
       })}
       <p className={styles.note}>
-        Change vs the first kline held{oldest !== undefined && now !== null ? ` (${span(now - oldest)})` : ""}, not a 24h ticker
+        {!bases.has("klines")
+          ? "Change over 24h, from the exchange's rolling ticker"
+          : `${bases.has("24h") ? "24h change where a ticker is published; elsewhere change" : "Change"} vs the first kline held${
+              oldest !== undefined && now !== null ? ` (${span(now - oldest)})` : ""
+            }`}
       </p>
     </section>
   );

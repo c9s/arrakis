@@ -14,11 +14,11 @@ import {
 } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 
-import { compact, fmt } from "@/lib/format";
+import { compact, fmt, pct } from "@/lib/format";
 import type { KLine } from "@/lib/marketdata/protocol";
 import { useTopic } from "@/lib/marketdata/react";
 
-import { klineDecimals, type Market } from "./markets";
+import { klineDecimals, quoteFromTicker, type Market } from "./markets";
 import styles from "./markets.module.css";
 
 const UP = "#3fd68f";
@@ -58,6 +58,7 @@ function bar(k: KLine): HistogramData<UTCTimestamp> {
 
 export function PriceChart({ market, topic, interval, onInterval }: Props) {
   const state = useTopic(topic);
+  const tickerState = useTopic(market.ticker);
   const series = state?.klines;
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<Chart | null>(null);
@@ -138,6 +139,9 @@ export function PriceChart({ market, topic, interval, onInterval }: Props) {
   const decimals = klineDecimals(list);
   const before = list[list.length - 2];
   const tone = last ? (Number(last.close) >= Number(before?.close ?? last.open) ? "up" : "down") : "";
+  const ticker = tickerState?.ticker;
+  const day = quoteFromTicker(ticker);
+  const dayTone = day?.change === undefined ? "" : day.change > 0 ? "up" : day.change < 0 ? "down" : "";
 
   return (
     <section aria-label="Price chart" className={`${styles.panel} ${styles.chart}`}>
@@ -145,6 +149,16 @@ export function PriceChart({ market, topic, interval, onInterval }: Props) {
         <h2 className={styles.symbol}>{market.symbol}</h2>
         <span className="muted mono" style={{ fontSize: 11 }}>{topic ?? market.venue}</span>
         <span className={`${styles.lastPrice} ${tone}`}>{last ? fmt(Number(last.close), decimals) : "—"}</span>
+        {ticker && day && (
+          <span className={styles.day} aria-label="24 hour change, high and low">
+            <span className={dayTone}>
+              <span className="muted">24h </span>
+              {pct(day.change)}
+            </span>
+            <span><span className="muted">H </span>{fmt(Number(ticker.high), day.decimals)}</span>
+            <span><span className="muted">L </span>{fmt(Number(ticker.low), day.decimals)}</span>
+          </span>
+        )}
         {market.klines.length > 0 && (
           <div role="group" aria-label="Interval" className={styles.intervals}>
             {market.klines.map((k) => (

@@ -13,6 +13,7 @@ import { PriceChart } from "./PriceChart";
 import { SessionPanel } from "./SessionPanel";
 import { StreamHealth } from "./StreamHealth";
 import { TickerStrip } from "./TickerStrip";
+import { TradesPanel } from "./TradesPanel";
 import { Watchlist } from "./Watchlist";
 import styles from "./markets.module.css";
 
@@ -46,7 +47,7 @@ export function MarketsDashboard() {
   if (!market) {
     return (
       <main className={styles.empty}>
-        <p>The service publishes no kline or depth topics.</p>
+        <p>The service publishes no kline, depth, trade or ticker topics.</p>
         <p className="muted">Add some under [marketdata.feeds] in its config.</p>
       </main>
     );
@@ -57,7 +58,10 @@ export function MarketsDashboard() {
       <TickerStrip groups={groups} spot={spot} perp={perp} />
       <main className={styles.main}>
         <div className={styles.primary}>
-          <Watchlist groups={groups} selected={market.id} onSelect={setSelectedId} />
+          <div className={styles.left}>
+            <Watchlist groups={groups} selected={market.id} onSelect={setSelectedId} />
+            <TradesPanel market={market} />
+          </div>
           <PriceChart
             market={market}
             topic={klineTopic}

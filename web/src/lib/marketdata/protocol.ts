@@ -20,6 +20,29 @@ export interface KLine {
   closed: boolean;
 }
 
+/** A public trade; `side` is the taker's (`buy` lifted an ask). */
+export interface Trade {
+  id: string;
+  price: string;
+  quantity: string;
+  side: "buy" | "sell";
+  time: number;
+}
+
+/** Rolling 24h statistics as the exchange computes them; the window ends at `event_time`. */
+export interface Ticker {
+  open: string;
+  high: string;
+  low: string;
+  last: string;
+  volume: string;
+  quote_volume: string;
+  /** 0 where the exchange does not say. */
+  trade_count: number;
+  window_start: number;
+  event_time: number;
+}
+
 export interface Levels {
   bids: Level[];
   asks: Level[];
@@ -33,7 +56,11 @@ export type Update =
   | { type: "kline"; topic: string; seq: number; kline: KLine }
   | ({ type: "book_snapshot"; topic: string; seq: number } & Levels)
   | ({ type: "book_delta"; topic: string; seq: number } & Levels)
-  | { type: "book_stale"; topic: string; seq: number };
+  | { type: "book_stale"; topic: string; seq: number }
+  | { type: "trade_snapshot"; topic: string; seq: number; trades: Trade[] }
+  | { type: "trade"; topic: string; seq: number; trade: Trade }
+  | { type: "ticker_snapshot"; topic: string; seq: number; ticker: Ticker | null }
+  | { type: "ticker"; topic: string; seq: number; ticker: Ticker };
 
 export type ErrorCode = "invalid_request" | "not_found" | "too_many_topics" | "unavailable";
 
@@ -60,14 +87,24 @@ export type Request =
 /** A request without its id: the client numbers them. */
 export type RequestBody = Request extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
 
-const UPDATE_TYPES = new Set(["kline_snapshot", "kline", "book_snapshot", "book_delta", "book_stale"]);
+const UPDATE_TYPES = new Set([
+  "kline_snapshot",
+  "kline",
+  "book_snapshot",
+  "book_delta",
+  "book_stale",
+  "trade_snapshot",
+  "trade",
+  "ticker_snapshot",
+  "ticker",
+]);
 
 export function isUpdate(message: ServerMessage): message is Update {
   return UPDATE_TYPES.has(message.type);
 }
 
 export type Product = "spot" | "usdt_futures";
-export type Channel = "kline" | "depth" | "trade" | "book_ticker";
+export type Channel = "kline" | "depth" | "trade" | "ticker" | "book_ticker";
 
 /** `{exchange}[-testnet]:{product}:{channel}:{symbol}[:{interval}]` */
 export interface TopicInfo {

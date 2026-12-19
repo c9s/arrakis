@@ -52,8 +52,24 @@
   scrollbar-width: none;
 }
 
-/* Watchlist */
-.watchlist { flex: 1 0 260px; max-width: 300px; }
+/* Left column: watchlist over trades */
+.left { flex: 1 0 260px; max-width: 300px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.watchlist { flex: none; }
+
+/* Trades */
+.trades { flex: 1 1 0; min-height: 280px; }
+.tape {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  /* Rows run past the bottom; fade the cut one out. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+.largeTrade { font-weight: 600; background: var(--raised); }
+.flow { padding: 8px 12px; border-top: 1px solid var(--line); }
+.flowBar { height: 4px; border-radius: 2px; background: var(--down); overflow: hidden; }
+.flowBuy { height: 100%; background: var(--up); transition: width 0.3s ease; }
+.flowText { margin: 6px 0 0; font-size: 11px; display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
 .filter {
   width: 120px;
   background: var(--bg);
@@ -93,6 +109,7 @@
 .chart { flex: 999 1 560px; }
 .chartHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .symbol { margin: 0; font-size: 16px; font-weight: 600; }
+.day { display: flex; gap: 14px; font-size: 12px; font-family: var(--font-mono), monospace; font-variant-numeric: tabular-nums; }
 .lastPrice { font-family: var(--font-mono), monospace; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .intervals { display: flex; gap: 2px; margin-left: auto; }
 .intervalButton {
@@ -150,6 +167,7 @@
 .cardTitle { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .cardTitle small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
 .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.stats3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
 .statLabel { font-size: 11px; color: var(--muted); }
 .statValue { font-family: var(--font-mono), monospace; font-size: 18px; font-variant-numeric: tabular-nums; }
 .depthSvg { display: block; width: 100%; height: 120px; }
@@ -164,5 +182,13 @@
 .eventText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 700px) {
-  .watchlist, .book { max-width: none; }
+  .book { max-width: none; }
+  /* One column: watchlist, chart, book, then trades. */
+  .left { display: contents; }
+  .watchlist { flex: 1 1 100%; }
+  .trades { flex: 1 1 100%; order: 3; height: 360px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flowBuy { transition: none; }
 }
