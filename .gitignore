@@ -2,3 +2,6 @@
 .env
 .env.*
 *.local.toml
+
+# private deployment notes (never commit)
+/ops/
