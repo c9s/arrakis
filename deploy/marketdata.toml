@@ -28,6 +28,7 @@ trades = ["BTCUSDT", "ETHUSDT"]
 tickers = ["BTCUSDT", "ETHUSDT"]
 
 [marketdata.feeds.binance-futures]
+klines = [{ symbol = "BTCUSDT", interval = "1m" }]
 depth = ["BTCUSDT"]
 trades = ["BTCUSDT"]
 tickers = ["BTCUSDT"]
