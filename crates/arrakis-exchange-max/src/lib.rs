@@ -200,6 +200,16 @@ impl ExchangeApi for Max {
             .collect())
     }
 
+    /// Order book depth is supported; 24h tickers are not yet.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        match subscription {
+            Subscription::Ticker { symbol } => Err(ExchangeError::Unsupported(format!(
+                "max 24h tickers ({symbol}) are not implemented yet"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         stream::run_market_stream(&self.ws_url, subscriptions, sink).await;
     }

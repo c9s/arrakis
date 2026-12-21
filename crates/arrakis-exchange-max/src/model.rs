@@ -132,6 +132,15 @@ pub struct WsBookEvent {
     pub b: Vec<(Decimal, Decimal)>,
     #[serde(rename = "T")]
     pub time: i64,
+    /// First and last update id in this message; an update follows the
+    /// previous message when `fi` is its `li` + 1.
+    #[serde(default)]
+    pub fi: Option<i64>,
+    #[serde(default)]
+    pub li: Option<i64>,
+    /// The book's version: a new one starts a new id sequence.
+    #[serde(default)]
+    pub v: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
