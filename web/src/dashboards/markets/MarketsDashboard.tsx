@@ -39,7 +39,7 @@ export function MarketsDashboard() {
         </p>
         <p className="muted">
           Start one with <code className="mono">arrakis marketdata serve -c examples/marketdata.toml</code>, or set{" "}
-          <code className="mono">NEXT_PUBLIC_MARKETDATA_URL</code>.
+          <code className="mono">MARKETDATA_URL</code> on the web server.
         </p>
       </main>
     );

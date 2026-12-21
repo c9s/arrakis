@@ -282,8 +282,11 @@ cd web && npm ci && npm run dev                          # http://localhost:3000
 ```
 
 デフォルトではページを配信したホストの 50051 番ポートに接続します。別の場所に
-つなぐには、ビルド時に `NEXT_PUBLIC_MARKETDATA_URL`（例：`wss://md.example.com/ws`）
-を設定します。
+つなぐには、Web サーバーの環境変数 `MARKETDATA_URL`（例：`wss://md.example.com/ws`）
+を設定します。リクエストごとに読むので、同じビルドをどのホストにも配置できます。
+
+コンテナを使わず、実行ファイルと systemd でサーバーに配置する方法は
+[deploy/README.md](deploy/README.md) を参照してください。
 
 ### 本物の取引所でテストする
 

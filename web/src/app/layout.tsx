@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import type { ReactNode } from "react";
 
@@ -17,11 +18,14 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: "#0a0e13" };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Read at request time, not baked into the build: one build serves any host.
+  await connection();
+  const url = process.env.MARKETDATA_URL || undefined;
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>
-        <Providers>
+        <Providers url={url}>
           <TabsBar />
           {children}
         </Providers>

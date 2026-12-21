@@ -1,0 +1,39 @@
+[Unit]
+Description=arrakis web dashboards (Next.js standalone on 127.0.0.1:3000)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=arrakis
+Group=arrakis
+SupplementaryGroups=deploy
+WorkingDirectory=/opt/arrakis/web/current
+ExecStart=/usr/bin/node /opt/arrakis/web/current/server.js
+Environment=NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1 NEXT_TELEMETRY_DISABLED=1
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+MemoryMax=320M
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

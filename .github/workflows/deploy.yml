@@ -1,0 +1,149 @@
+# Build the market data service binary and the web dashboards, then (when the
+# deploy secrets are set) ship both to the host and activate them with
+# deploy/release.sh. Host setup and layout: deploy/README.md.
+#
+# Secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS.
+# Without them the build jobs still run and keep their artifacts. The web build
+# is host-independent: the WebSocket URL is MARKETDATA_URL on the host.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "web/**"
+      - "deploy/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  marketdata:
+    name: build marketdata (linux x86_64)
+    # The host runs a newer glibc; build on an older one so the binary runs there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deploy
+      - run: cargo build --release --locked -p arrakis
+      - name: package
+        run: |
+          mkdir -p dist/marketdata
+          cp target/release/arrakis deploy/marketdata.toml dist/marketdata/
+          echo "${GITHUB_SHA}" > dist/marketdata/REVISION
+          dist/marketdata/arrakis --version
+          tar -czf dist/marketdata.tar.gz -C dist/marketdata .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketdata
+          path: dist/marketdata.tar.gz
+          retention-days: 14
+
+  web:
+    name: build web (standalone)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # Same major as the host's Node.js.
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: package
+        run: |
+          out=../dist/web
+          mkdir -p "$out"
+          cp -r .next/standalone/. "$out/"
+          mkdir -p "$out/.next"
+          cp -r .next/static "$out/.next/static"
+          if [ -d public ]; then cp -r public "$out/public"; fi
+          echo "${GITHUB_SHA}" > "$out/REVISION"
+          tar -czf ../dist/web.tar.gz -C "$out" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: dist/web.tar.gz
+          retention-days: 14
+
+  deploy:
+    name: deploy
+    needs: [marketdata, web]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+    steps:
+      - name: check secrets
+        id: enabled
+        run: |
+          if [ -n "$DEPLOY_HOST" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::deploy secrets are not set; built only"; fi
+      - if: steps.enabled.outputs.yes
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: deploy
+      - if: steps.enabled.outputs.yes
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: ssh setup
+        if: steps.enabled.outputs.yes
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONF
+          Host target
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            BatchMode yes
+          CONF
+      - name: upload
+        if: steps.enabled.outputs.yes
+        run: |
+          v=$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/marketdata-$v.tar.gz
+          scp dist/web.tar.gz target:/opt/arrakis/incoming/web-$v.tar.gz
+          scp deploy/release.sh target:/opt/arrakis/incoming/release.sh
+      - name: activate marketdata
+        if: steps.enabled.outputs.yes
+        run: ssh target "bash /opt/arrakis/incoming/release.sh marketdata $VERSION /opt/arrakis/incoming/marketdata-$VERSION.tar.gz"
+      - name: activate web
+        if: steps.enabled.outputs.yes
+        run: ssh target "bash /opt/arrakis/incoming/release.sh web $VERSION /opt/arrakis/incoming/web-$VERSION.tar.gz"
+      - name: cleanup
+        if: always() && steps.enabled.outputs.yes
+        run: rm -f ~/.ssh/deploy_key

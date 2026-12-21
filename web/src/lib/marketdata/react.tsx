@@ -7,8 +7,9 @@ import { MarketDataClient, type TopicState } from "./client";
 const ClientContext = createContext<MarketDataClient | null>(null);
 
 /**
- * The WebSocket URL: `NEXT_PUBLIC_MARKETDATA_URL` when set at build time,
- * else the service's default port on the host that served the page.
+ * The WebSocket URL when the server passes none (`MARKETDATA_URL` at run
+ * time, see `app/layout.tsx`): `NEXT_PUBLIC_MARKETDATA_URL` when set at build
+ * time, else the service's default port on the host that served the page.
  */
 export function defaultUrl(): string {
   const configured = process.env.NEXT_PUBLIC_MARKETDATA_URL;

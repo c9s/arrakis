@@ -275,8 +275,11 @@ arrakis marketdata serve -c examples/marketdata.toml   # 一個終端機
 cd web && npm ci && npm run dev                          # http://localhost:3000
 ```
 
-預設連到提供網頁那台主機的 50051 port；要連別處，build 時設定
-`NEXT_PUBLIC_MARKETDATA_URL`（例如 `wss://md.example.com/ws`）。
+預設連到提供網頁那台主機的 50051 port；要連別處，在網頁 server 的環境變數設定
+`MARKETDATA_URL`（例如 `wss://md.example.com/ws`）。每個請求都會讀，同一份 build
+可以部署到任何主機。
+
+不用容器、直接以執行檔加 systemd 部署到主機，見 [deploy/README.md](deploy/README.md)。
 
 ### 對真實交易所測試
 

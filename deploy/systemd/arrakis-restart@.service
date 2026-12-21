@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart arrakis-%i (asked for by a release)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart arrakis-%i.service

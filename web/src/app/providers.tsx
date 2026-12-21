@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { MarketDataProvider } from "@/lib/marketdata/react";
 
-export function Providers({ children }: { children: ReactNode }) {
-  return <MarketDataProvider>{children}</MarketDataProvider>;
+/** `url` comes from the server (`MARKETDATA_URL` at run time); see `defaultUrl`. */
+export function Providers({ url, children }: { url?: string; children: ReactNode }) {
+  return <MarketDataProvider url={url}>{children}</MarketDataProvider>;
 }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart arrakis-%i when a release asks for it
+
+[Path]
+PathModified=/opt/arrakis/%i/restart
+Unit=arrakis-restart@%i.service
+
+[Install]
+WantedBy=multi-user.target

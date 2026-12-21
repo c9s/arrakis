@@ -1,0 +1,33 @@
+# Market data service config for the deployed host (see deploy/README.md).
+# Shipped inside each marketdata release, next to the binary.
+#
+# Listens on loopback only: the host's cloudflared is the one way in.
+# Public market data needs no API keys.
+
+[sessions.binance]
+exchange = "binance"
+market = "spot"
+
+[sessions.binance-futures]
+exchange = "binance"
+market = "usdt_futures"
+
+[marketdata]
+listen = "127.0.0.1:50051"
+kline_capacity = 1000
+broadcast_capacity = 1024
+trade_history = 200
+
+[marketdata.feeds.binance]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT"]
+
+[marketdata.feeds.binance-futures]
+depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+tickers = ["BTCUSDT"]

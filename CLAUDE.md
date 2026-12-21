@@ -56,7 +56,7 @@ quirks, strategy logic), not for structure.
 | `arrakis-engine` | core done | `Engine` (sync core), `Strategy` + `Context`, order tracking, positions, tokio `Runtime` |
 | `arrakis-strategy` | started | `inventory` registry (`StrategyFactory` + `register_strategy!`), emacross; supertrend next |
 | `arrakis-config` | done | TOML config (`deny_unknown_fields`, validated on load; secrets only via env prefix) |
-| `web/` (not a crate) | Markets dashboard done (incl. trade tape, 24h stats) | Next.js 16 + TypeScript app of dashboards over the service's `/ws`; tabs bar from `src/dashboards/registry.ts` (one route per dashboard). `src/lib/marketdata/`: protocol types, `MarketDataClient` (one shared socket, refcounted `retain`, resubscribe on reconnect or `seq` gap, per-topic `OrderBook` / `KLineSeries` / `TradeTape` / last ticker, listeners batched per frame), React hooks over `useSyncExternalStore`. Charts: lightweight-charts. Checks: `npm run typecheck`, `npm test` (vitest), `npm run build`; CI `web.yml` |
+| `web/` (not a crate) | Markets dashboard done (incl. trade tape, 24h stats) | Next.js 16 + TypeScript app of dashboards over the service's `/ws`; tabs bar from `src/dashboards/registry.ts` (one route per dashboard). `src/lib/marketdata/`: protocol types, `MarketDataClient` (one shared socket, refcounted `retain`, resubscribe on reconnect or `seq` gap, per-topic `OrderBook` / `KLineSeries` / `TradeTape` / last ticker, listeners batched per frame), React hooks over `useSyncExternalStore`. WebSocket URL: `MARKETDATA_URL` read per request in the root layout (one build serves any host). Charts: lightweight-charts. Checks: `npm run typecheck`, `npm test` (vitest), `npm run build`; CI `web.yml` |
 | `arrakis` (bin) | done | clap CLI: `run`, `check [--online]`, `strategies`, `marketdata serve` (config `[marketdata]`, public data, no keys) / `tail` / `topics`; one `with_exchange!` match builds any adapter; current-thread tokio |
 
 Post-MVP: backtest, sqlx persistence of trades/orders, strategy state persistence.
@@ -94,6 +94,7 @@ cargo test                      # offline unit tests only
 RUSTDOCFLAGS=-D\ warnings cargo doc --workspace --no-deps
 cargo deny check                # advisories, licenses, sources (deny.toml)
 docker build -t arrakis .        # CLI image (distroless); CI builds amd64+arm64, tags publish to GHCR
+# deploy: binaries + systemd, no containers (deploy/README.md); .github/workflows/deploy.yml ships main
 ```
 
 ## Integration tests

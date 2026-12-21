@@ -303,8 +303,12 @@ cd web && npm ci && npm run dev                          # http://localhost:3000
 ```
 
 It connects to port 50051 on the host that served the page; set
-`NEXT_PUBLIC_MARKETDATA_URL` (e.g. `wss://md.example.com/ws`) at build time
-to point it elsewhere.
+`MARKETDATA_URL` (e.g. `wss://md.example.com/ws`) in the web server's
+environment to point it elsewhere (read per request, so one build serves any
+host).
+
+To run both on a server as plain binaries under systemd, without containers,
+see [deploy/README.md](deploy/README.md).
 
 ### Testing against a real exchange
 
