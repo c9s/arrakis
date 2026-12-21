@@ -61,7 +61,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-types`](crates/arrakis-types) | ドメイン型：マーケット、注文、約定、ローソク足、残高、そして `Event` と `Command` メッセージ |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、コマンド実行、イベント出力、指数バックオフによる再接続 |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現物、クロス／分離マージン、USDT-M 無期限先物（片方向ポジション、reduce-only）：署名付き REST、マーケット stream、板（depth）同期、アカウント stream（現物は WebSocket API、マージンは margin listen key V2、先物は `/private` の futures listen key） |
-| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現物と M ウォレット（マージン）：API v3（キーごとに単調増加する nonce）、公開および認証済み WebSocket |
+| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現物と M ウォレット（マージン）：API v3（キーごとに単調増加する nonce）、公開および認証済み WebSocket、update id で連続性を確かめる板 |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現物（API v5 統合アカウント）：署名付き REST、公開・プライベート WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現物：署名付き REST（passphrase は `<PREFIX>_API_PASSPHRASE` から）、トークンで接続する公開・プライベート WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現物とクロスマージン（API v5、`testnet = true` でデモトレード）。passphrase は `<PREFIX>_API_PASSPHRASE` から |
@@ -275,7 +275,8 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 [`web/`](web) はこの WebSocket の上に作った Next.js のダッシュボードで、上部の
 タブバーで切り替えます。最初の Markets は、24h 騰落率付きのウォッチリスト、ローソク足チャート、
 板と深さ、テイカーの売買比率付きの約定履歴、現物／無期限の価格差、24h 統計、各ストリームの状態（seq、レート、resync）を
-表示します。Node 20.9 以上が必要です：
+表示します。Compare は同じシンボルの板と約定を複数の取引所で横に並べ（選んだ取引所に共通のシンボルだけを列挙）、
+取引所をまたいだ最良の買値と売値を示します。Node 20.9 以上が必要です：
 
 ```sh
 arrakis marketdata serve -c examples/marketdata.toml   # 1 つ目のターミナル

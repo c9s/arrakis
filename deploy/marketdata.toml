@@ -26,36 +26,60 @@ kline_capacity = 1000
 broadcast_capacity = 1024
 trade_history = 200
 
+# Majors everywhere: BTC, ETH, XRP, SOL, and the USDC/USDT stablecoin rate.
+
 [marketdata.feeds.binance]
 klines = [
   { symbol = "BTCUSDT", interval = "1m" },
   { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
 [marketdata.feeds.binance-futures]
-klines = [{ symbol = "BTCUSDT", interval = "1m" }]
-depth = ["BTCUSDT"]
-trades = ["BTCUSDT"]
-tickers = ["BTCUSDT"]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
-# MAX: klines and trades only (its adapter has no order book or 24h ticker yet).
+# MAX: no 24h ticker yet. Also the TWD markets and its own MAX token.
 [marketdata.feeds.max]
 klines = [
   { symbol = "BTCUSDT", interval = "1m" },
   { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
   { symbol = "USDTTWD", interval = "1m" },
+  { symbol = "MAXTWD", interval = "1m" },
+  { symbol = "MAXUSDT", interval = "1m" },
 ]
-trades = ["BTCUSDT", "ETHUSDT", "USDTTWD"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
 
-# Kraken: public market data (REST OHLC keeps only the latest 720 candles).
+# Kraken: the same USDT pairs as the other exchanges (for side-by-side
+# comparison), plus its deepest USD books for BTC and ETH. REST OHLC keeps
+# only the latest 720 candles.
 [marketdata.feeds.kraken]
 klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
   { symbol = "BTCUSD", interval = "1m" },
   { symbol = "ETHUSD", interval = "1m" },
 ]
-depth = ["BTCUSD", "ETHUSD"]
-trades = ["BTCUSD", "ETHUSD"]
-tickers = ["BTCUSD", "ETHUSD"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]

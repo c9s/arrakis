@@ -70,7 +70,7 @@ shape:
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
 | [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin, USDT-M futures (perpetuals, one-way mode, reduce-only): signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin, futures listen key on the `/private` host) |
-| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket |
+| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket, order books checked by update id |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE` |
@@ -296,7 +296,9 @@ Other requests: `unsubscribe`, `topics`, `klines` (`topic`, `limit`),
 from a tab bar at the top. The first, Markets, shows every published topic:
 watchlist with 24h change, candlestick chart, order book and depth, a trade
 tape with taker buy/sell flow, spot/perp basis, 24h statistics, and the
-health of each stream (seq, rate, resyncs). It needs Node 20.9+:
+health of each stream (seq, rate, resyncs). Compare puts one symbol's order
+books and trades on several exchanges side by side (only symbols every chosen
+exchange publishes), with the best bid and ask across them. It needs Node 20.9+:
 
 ```sh
 arrakis marketdata serve -c examples/marketdata.toml   # in one terminal

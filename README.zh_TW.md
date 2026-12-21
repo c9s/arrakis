@@ -61,7 +61,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連 |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿、U 本位永續合約（單向持倉、reduce-only）：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2，合約走 `/private` 的 futures listen key） |
-| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket |
+| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket、以 update id 檢查連續性的 order book |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現貨：簽章 REST（passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供）、以 token 連線的公開與私有 WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現貨與全倉槓桿（API v5，`testnet = true` 為模擬交易）；passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供 |
@@ -269,7 +269,9 @@ REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/
 
 [`web/`](web) 是建在這個 WebSocket 上的 Next.js dashboard，最上方的 tab bar
 切換不同的 dashboard。第一個是 Markets：附 24h 漲跌的自選清單、K 線圖、order book 與深度圖、
-含主動買賣力道的成交明細、現貨／永續價差、24h 統計，以及每條串流的健康狀態（seq、速率、resync）。需要 Node 20.9+：
+含主動買賣力道的成交明細、現貨／永續價差、24h 統計，以及每條串流的健康狀態（seq、速率、resync）。
+Compare 以多欄並排顯示同一個 symbol 在多家交易所的 order book 與成交（只列出所選交易所共通的 symbol），
+並標出各家之中最高的買價與最低的賣價。需要 Node 20.9+：
 
 ```sh
 arrakis marketdata serve -c examples/marketdata.toml   # 一個終端機
