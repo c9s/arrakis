@@ -43,10 +43,10 @@ export function useConnection(): MarketDataClient {
   return client;
 }
 
-/** Holds `topics` while mounted. */
+/** Holds `topics` while mounted; empty strings (no topic) are skipped. */
 export function useRetain(topics: readonly string[]): void {
   const client = useClient();
-  const key = topics.join("\n");
+  const key = topics.filter(Boolean).join("\n");
   useEffect(() => {
     if (!key) return;
     return client.retain(key.split("\n"));
