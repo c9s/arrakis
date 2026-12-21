@@ -16,6 +16,10 @@ market = "usdt_futures"
 exchange = "max"
 market = "spot"
 
+[sessions.kraken]
+exchange = "kraken"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
@@ -45,3 +49,13 @@ klines = [
   { symbol = "USDTTWD", interval = "1m" },
 ]
 trades = ["BTCUSDT", "ETHUSDT", "USDTTWD"]
+
+# Kraken: public market data (REST OHLC keeps only the latest 720 candles).
+[marketdata.feeds.kraken]
+klines = [
+  { symbol = "BTCUSD", interval = "1m" },
+  { symbol = "ETHUSD", interval = "1m" },
+]
+depth = ["BTCUSD", "ETHUSD"]
+trades = ["BTCUSD", "ETHUSD"]
+tickers = ["BTCUSD", "ETHUSD"]
