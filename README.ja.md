@@ -68,6 +68,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget 現物（API v2）。成行買いは拒否されます（Bitget は見積通貨建てのため） |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack 現物：ED25519 署名の REST（`BACKPACK_API_SECRET` は base64 の seed）、公開・プライベート WebSocket |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現物（API v2、exchange ウォレット）：HMAC-SHA384 の REST、公開・認証済み WebSocket |
+| [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken 現物の公開マーケットデータ（REST + WebSocket v2）：ローソク足、約定、checksum で検証する板、24h ティッカー。取引は未対応 |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現物（`testnet = true` で sandbox）：署名付き REST、WebSocket feed。ローソク足は約定から集計 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | テスト専用：記録した HTTP リクエストとレスポンス（bbgo testdata 形式）を再生し、adapter をオフラインでエンドツーエンドにテスト |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | マーケットデータの中核：venue をキーにした topic、順序どおりに保持し欠損を自動で埋めるローソク足系列、板（現在は Binance の depth に対応）。engine とマーケットデータサービスで共有 |
@@ -221,7 +222,7 @@ docker stop -t 30 arrakis                         # SIGTERM：穏やかに終了
 です。1 つのプロセスで 1 つの取引所でも複数の取引所でも配信できます。どの
 topic にも venue が含まれます（例：`binance:spot:kline:BTCUSDT:1m`、
 `binance-testnet:usdt_futures:depth:BTCUSDT`）。24h ティッカーは今のところ
-Binance のみで、ほかの取引所では起動時に拒否されます。
+Binance と Kraken のみで、ほかの取引所では起動時に拒否されます。
 
 ```toml
 [sessions.binance]
@@ -335,11 +336,12 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] Backpack 現物
 - [x] Bitfinex 現物
 - [x] Coinbase 現物
+- [x] Kraken 現物の公開マーケットデータ（取引は次）
 - [x] マーケットデータの中核：欠損を埋めるローソク足系列、板（Binance）
 - [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
 - [x] WebSocket のマーケットデータサービス（JSON、同じポート）
 - [x] Web ダッシュボード（Next.js）：リアルタイム相場、板、ストリームの状態
-- [x] マーケットデータサービス：公開約定と 24h ティッカー（ティッカーは Binance のみ）
+- [x] マーケットデータサービス：公開約定と 24h ティッカー（ティッカーは Binance と Kraken）
 - [ ] マーケットデータサービス：戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ

@@ -14,8 +14,8 @@ use pb::update::Payload;
 use tracing::info;
 
 use crate::{
-    Need, backpack, binance, bitfinex, bitget, bybit, coinbase, kucoin, max, okx, shutdown_signal,
-    with_exchange,
+    Need, backpack, binance, bitfinex, bitget, bybit, coinbase, kraken, kucoin, max, okx,
+    shutdown_signal, with_exchange,
 };
 
 pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result<()> {

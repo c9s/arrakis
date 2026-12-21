@@ -77,6 +77,7 @@ shape:
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote) |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack spot: ED25519-signed REST (`BACKPACK_API_SECRET` is the base64 seed), public and private WebSocket |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex spot (API v2, exchange wallet): HMAC-SHA384 REST, public and authenticated WebSocket |
+| [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken spot public market data (REST + WebSocket v2): klines, trades, checksum-verified order books, 24h tickers; no trading yet |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; klines built from trades |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | Market data core: venue-keyed topics, kline series kept in order with gap backfill, order books (Binance depth today); shared by the engine and the market data service |
@@ -240,7 +241,7 @@ the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
 `binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance
-only so far; other exchanges refuse them at startup.
+and Kraken so far; other exchanges refuse them at startup.
 
 ```toml
 [sessions.binance]
@@ -360,11 +361,12 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Backpack spot
 - [x] Bitfinex spot
 - [x] Coinbase spot
+- [x] Kraken spot public market data (trading next)
 - [x] Market data core: kline series with gap backfill, order books (Binance)
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
 - [x] Web dashboards (Next.js): live markets, order books, stream health
-- [x] Market data service: public trades and 24h tickers (Binance tickers)
+- [x] Market data service: public trades and 24h tickers (Binance and Kraken tickers)
 - [ ] Market data service: strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts

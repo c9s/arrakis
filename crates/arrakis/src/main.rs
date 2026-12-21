@@ -17,6 +17,7 @@ use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
+use arrakis_exchange_kraken::{Kraken, KrakenConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_exchange_okx::{Okx, OkxConfig};
@@ -251,6 +252,10 @@ macro_rules! with_exchange {
                 let $ex = coinbase(name, session, need)?;
                 $body
             }
+            ExchangeId::Kraken => {
+                let $ex = kraken(name, session, need)?;
+                $body
+            }
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }};
@@ -309,6 +314,19 @@ fn bitfinex(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<B
     }
     let config = BitfinexConfig::new(session.market_type(), credentials(name, session, need)?);
     Bitfinex::new(config).with_context(|| format!("session {name:?}"))
+}
+
+fn kraken(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Kraken> {
+    if session.testnet {
+        bail!("session {name:?}: Kraken has no testnet");
+    }
+    if need == Need::Trading {
+        bail!(
+            "session {name:?}: Kraken supports public market data only so far (marketdata serve)"
+        );
+    }
+    Kraken::new(KrakenConfig::new(session.market_type()))
+        .with_context(|| format!("session {name:?}"))
 }
 
 fn coinbase(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Coinbase> {

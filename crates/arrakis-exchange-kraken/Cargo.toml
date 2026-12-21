@@ -1,0 +1,25 @@
+[package]
+name = "arrakis-exchange-kraken"
+description = "Kraken adapter for arrakis: spot public market data (REST and WebSocket v2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-exchange.workspace = true
+arrakis-types.workspace = true
+jiff.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+rust_decimal_macros.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
