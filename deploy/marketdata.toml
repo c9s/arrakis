@@ -12,6 +12,10 @@ market = "spot"
 exchange = "binance"
 market = "usdt_futures"
 
+[sessions.max]
+exchange = "max"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
@@ -32,3 +36,12 @@ klines = [{ symbol = "BTCUSDT", interval = "1m" }]
 depth = ["BTCUSDT"]
 trades = ["BTCUSDT"]
 tickers = ["BTCUSDT"]
+
+# MAX: klines and trades only (its adapter has no order book or 24h ticker yet).
+[marketdata.feeds.max]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "USDTTWD", interval = "1m" },
+]
+trades = ["BTCUSDT", "ETHUSDT", "USDTTWD"]
