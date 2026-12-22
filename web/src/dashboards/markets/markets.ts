@@ -1,7 +1,7 @@
 import { decimalsFor, decimalsForMagnitude } from "@/lib/format";
 import type { TopicState } from "@/lib/marketdata/client";
 import type { KLineSeries } from "@/lib/marketdata/klines";
-import { intervalSeconds, parseTopic, type KLine, type Ticker } from "@/lib/marketdata/protocol";
+import { intervalSeconds, parseTopic, type KLine, type Ticker, type Trade } from "@/lib/marketdata/protocol";
 
 /** One symbol on one venue, and the topics published for it. */
 export interface Market {
@@ -198,4 +198,35 @@ export function topTenthCut(values: readonly number[]): number {
   const p90 = sorted[Math.floor(sorted.length * 0.9)]!;
   const median = sorted[Math.floor(sorted.length / 2)]!;
   return p90 > median ? p90 : Infinity;
+}
+
+/** Consecutive trades at the same millisecond, price, size and side, shown as one row. */
+export interface TradeRun {
+  /** The first (newest) trade of the run. */
+  trade: Trade;
+  count: number;
+}
+
+/**
+ * Collapses runs of identical trades (one order filling against several
+ * equal orders, or split fills): same time to the millisecond, price, size
+ * and taker side, next to each other in `trades` (newest first).
+ */
+export function collapseTrades(trades: readonly Trade[]): TradeRun[] {
+  const runs: TradeRun[] = [];
+  for (const trade of trades) {
+    const last = runs[runs.length - 1]?.trade;
+    if (
+      last &&
+      last.time === trade.time &&
+      last.price === trade.price &&
+      last.quantity === trade.quantity &&
+      last.side === trade.side
+    ) {
+      runs[runs.length - 1]!.count++;
+    } else {
+      runs.push({ trade, count: 1 });
+    }
+  }
+  return runs;
 }

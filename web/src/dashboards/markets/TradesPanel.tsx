@@ -5,7 +5,7 @@ import { useNow, useTopic } from "@/lib/marketdata/react";
 import { useSizeUnit } from "@/lib/marketdata/settings";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import { largeTradeFloor, topTenthCut, type Market } from "./markets";
+import { collapseTrades, largeTradeFloor, topTenthCut, venueLabel, type Market } from "./markets";
 import styles from "./markets.module.css";
 import { SizeUnitToggle } from "./SizeUnitToggle";
 
@@ -21,7 +21,9 @@ export function TradesPanel({ market }: { market: Market }) {
   const now = useNow(1000);
   const tape = state?.trades;
   const sample = tape ? tape.recent(SAMPLE) : [];
-  const rows = sample.slice(0, ROWS);
+  // Identical trades in the same millisecond show as one row with a count.
+  const runs = collapseTrades(sample).slice(0, ROWS);
+  const rows = runs.map((r) => r.trade);
   const priceDecimals = decimalsFor(rows.map((t) => t.price));
   const amount = useSizeUnit() === "amount";
   const [base, quote] = splitSymbol(market.symbol);
@@ -48,7 +50,10 @@ export function TradesPanel({ market }: { market: Market }) {
     <section aria-label="Trades" className={`${styles.panel} ${styles.trades}`}>
       <div className={styles.head}>
         <h2 className={styles.title}>
-          Trades<small>{market.symbol}</small>
+          Trades
+          <small>
+            {venueLabel(market.exchange, market.product, market.testnet)} · {market.symbol}
+          </small>
         </h2>
         {market.trades && state?.status === "live" && (
           <span className="muted mono" style={{ fontSize: 11 }}>
@@ -69,7 +74,7 @@ export function TradesPanel({ market }: { market: Market }) {
           </div>
           <div className={styles.tape} role="list" aria-label={`Latest ${market.symbol} trades`}>
             {rows.length === 0 && <p className={styles.placeholder}>Waiting for trades…</p>}
-            {rows.map((t) => (
+            {runs.map(({ trade: t, count }) => (
               <div
                 key={t.id}
                 role="listitem"
@@ -77,7 +82,14 @@ export function TradesPanel({ market }: { market: Market }) {
               >
                 <span className="muted">{utcTime(t.time)}</span>
                 <span className={t.side === "buy" ? "up" : "down"}>{fmt(Number(t.price), priceDecimals)}</span>
-                <span>{fmt(value(t), qtyDecimals)}</span>
+                <span>
+                  {count > 1 && (
+                    <span className={styles.repeat} title={`${count} identical trades in the same millisecond`}>
+                      ×{count}
+                    </span>
+                  )}
+                  {fmt(value(t), qtyDecimals)}
+                </span>
               </div>
             ))}
           </div>

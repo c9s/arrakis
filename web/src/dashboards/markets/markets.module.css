@@ -25,6 +25,8 @@
 }
 .title { margin: 0; font-size: 13px; font-weight: 600; }
 .title small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+.title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repeat { color: var(--accent); font-size: 11px; margin-right: 6px; }
 .note { margin: auto 0 0; padding: 8px 12px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
 .placeholder { padding: 24px 12px; color: var(--muted); font-size: 12px; }
 

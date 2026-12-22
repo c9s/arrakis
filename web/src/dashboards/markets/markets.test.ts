@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { counterpart, defaultMarket, groupMarkets, largeTradeFloor, quoteFromTicker, topTenthCut } from "./markets";
+import { collapseTrades, counterpart, defaultMarket, groupMarkets, largeTradeFloor, quoteFromTicker, topTenthCut } from "./markets";
 
 const topics = [
   "binance:usdt_futures:depth:BTCUSDT",
@@ -60,5 +60,35 @@ describe("large trades", () => {
     expect(largeTradeFloor("USD")).toBe(10_000);
     expect(largeTradeFloor("TWD")).toBeUndefined();
     expect(largeTradeFloor(undefined)).toBeUndefined();
+  });
+});
+
+describe("collapseTrades", () => {
+  const t = (id: string, time: number, price: string, quantity: string, side: "buy" | "sell" = "buy") => ({
+    id,
+    time,
+    price,
+    quantity,
+    side,
+  });
+
+  it("joins neighbours with the same millisecond, price, size and side", () => {
+    const runs = collapseTrades([
+      t("5", 1000, "10", "1"),
+      t("4", 1000, "10", "1"),
+      t("3", 1000, "10", "1"),
+      t("2", 1000, "10", "2"),
+      t("1", 999, "10", "2"),
+    ]);
+    expect(runs.map((r) => [r.trade.id, r.count])).toEqual([
+      ["5", 3],
+      ["2", 1],
+      ["1", 1],
+    ]);
+  });
+
+  it("keeps different sides and non-neighbours apart", () => {
+    const runs = collapseTrades([t("3", 1, "10", "1", "buy"), t("2", 1, "10", "1", "sell"), t("1", 1, "10", "1", "buy")]);
+    expect(runs.map((r) => r.count)).toEqual([1, 1, 1]);
   });
 });
