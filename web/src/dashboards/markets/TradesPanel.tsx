@@ -5,7 +5,7 @@ import { useNow, useTopic } from "@/lib/marketdata/react";
 import { useSizeUnit } from "@/lib/marketdata/settings";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import type { Market } from "./markets";
+import { largeTradeFloor, topTenthCut, type Market } from "./markets";
 import styles from "./markets.module.css";
 import { SizeUnitToggle } from "./SizeUnitToggle";
 
@@ -24,17 +24,22 @@ export function TradesPanel({ market }: { market: Market }) {
   const rows = sample.slice(0, ROWS);
   const priceDecimals = decimalsFor(rows.map((t) => t.price));
   const amount = useSizeUnit() === "amount";
-  const qtyDecimals = amount
-    ? amountDecimals(splitSymbol(market.symbol)[1])
-    : Math.min(decimalsFor(rows.map((t) => t.quantity)), 6);
+  const [base, quote] = splitSymbol(market.symbol);
+  const qtyDecimals = amount ? amountDecimals(quote) : Math.min(decimalsFor(rows.map((t) => t.quantity)), 6);
+  const notional = (t: { price: string; quantity: string }) => Number(t.price) * Number(t.quantity);
   /** What the size column shows: base size, or price × size. */
-  const value = (t: { price: string; quantity: string }) =>
-    amount ? Number(t.price) * Number(t.quantity) : Number(t.quantity);
-  // Trades in the top tenth by size of the sample stand out (none when sizes barely vary).
-  const sizes = sample.map(value).sort((a, b) => a - b);
-  const p90 = sizes.length >= 10 ? sizes[Math.floor(sizes.length * 0.9)]! : Infinity;
-  const median = sizes[Math.floor(sizes.length / 2)] ?? 0;
-  const large = p90 > median ? p90 : Infinity;
+  const value = (t: { price: string; quantity: string }) => (amount ? notional(t) : Number(t.quantity));
+  // Large: in the top tenth by size of the sample (none when sizes barely
+  // vary), and worth at least the floor (10,000 in dollar quotes).
+  const cut = topTenthCut(sample.map(value));
+  const floor = largeTradeFloor(quote);
+  const isLarge = (t: { price: string; quantity: string }) =>
+    value(t) >= cut && (floor === undefined || notional(t) >= floor);
+  // The cut in the shown unit, for the footer (the floor in base size is at the latest price).
+  const latestPrice = rows[0] ? Number(rows[0].price) : undefined;
+  const floorShown = floor === undefined ? 0 : amount ? floor : latestPrice ? floor / latestPrice : 0;
+  const shownCut = Math.max(cut, floorShown);
+  const unit = (amount ? quote : base) ?? "";
   const flow = tape && now !== null ? tape.flow(now - FLOW_WINDOW_MS) : undefined;
   const total = flow ? flow.buy + flow.sell : 0;
   const buyShare = total > 0 ? flow!.buy / total : undefined;
@@ -68,7 +73,7 @@ export function TradesPanel({ market }: { market: Market }) {
               <div
                 key={t.id}
                 role="listitem"
-                className={`${styles.bookRow} ${value(t) >= large ? styles.largeTrade : ""}`}
+                className={`${styles.bookRow} ${isLarge(t) ? styles.largeTrade : ""}`}
               >
                 <span className="muted">{utcTime(t.time)}</span>
                 <span className={t.side === "buy" ? "up" : "down"}>{fmt(Number(t.price), priceDecimals)}</span>
@@ -91,13 +96,19 @@ export function TradesPanel({ market }: { market: Market }) {
                 </>
               )}
             </p>
-            <p className={`${styles.largeNote} mono`}>
-              <b>Bold</b> = top 10% by {amount ? "amount" : "size"} of the last {fmt(sample.length, 0)} trades
-              {large === Infinity
-                ? sizes.length < 10
+            <p
+              className={`${styles.largeNote} mono`}
+              title={`Bold: in the top 10% by ${amount ? "amount" : "size"} of the last ${sample.length} trades${
+                floor === undefined ? "" : ` and worth at least ${fmt(floor, 0)} ${quote}`
+              }`}
+            >
+              <b>Bold</b> = top 10% of last {fmt(sample.length, 0)}
+              {floor !== undefined && `, ≥ ${fmt(floor, 0)} ${quote}`}
+              {cut === Infinity
+                ? sample.length < 10
                   ? " · too few trades yet"
                   : " · sizes too even, none marked"
-                : ` · ${amount ? "amount" : "size"} ≥ ${fmt(large, qtyDecimals)}`}
+                : ` · now ≥ ${fmt(shownCut, qtyDecimals)} ${unit}`}
             </p>
           </div>
         </>

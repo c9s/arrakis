@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { counterpart, defaultMarket, groupMarkets, quoteFromTicker } from "./markets";
+import { counterpart, defaultMarket, groupMarkets, largeTradeFloor, quoteFromTicker, topTenthCut } from "./markets";
 
 const topics = [
   "binance:usdt_futures:depth:BTCUSDT",
@@ -44,5 +44,21 @@ describe("quoteFromTicker", () => {
     expect(q).toMatchObject({ last: 40100, basis: "24h", since: 5, decimals: 1 });
     expect(q.change).toBeCloseTo(0.0025);
     expect(quoteFromTicker(null)).toBeUndefined();
+  });
+});
+
+describe("large trades", () => {
+  it("cuts at the 90th percentile when the top tenth stands out", () => {
+    const values = [1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 9];
+    expect(topTenthCut(values)).toBe(5);
+    expect(topTenthCut([1, 2, 3])).toBe(Infinity);
+    expect(topTenthCut(Array(20).fill(2))).toBe(Infinity);
+  });
+
+  it("needs 10,000 in dollar quotes only", () => {
+    expect(largeTradeFloor("USDT")).toBe(10_000);
+    expect(largeTradeFloor("USD")).toBe(10_000);
+    expect(largeTradeFloor("TWD")).toBeUndefined();
+    expect(largeTradeFloor(undefined)).toBeUndefined();
   });
 });

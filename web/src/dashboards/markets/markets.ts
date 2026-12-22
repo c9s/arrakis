@@ -171,3 +171,31 @@ export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefi
     decimals: klineDecimals(series.list),
   };
 }
+
+/** A large trade is worth at least this much, in USD terms. */
+export const LARGE_TRADE_MIN_USD = 10_000;
+
+/** Quotes counted 1:1 as USD for the large-trade floor. */
+const USD_QUOTES = new Set(["USDT", "USDC", "FDUSD", "USD"]);
+
+/**
+ * The minimum notional (price × size, in `quote`) of a large trade: 10,000
+ * for dollar quotes; none for other quotes (TWD, BTC, …), which would need a
+ * conversion rate.
+ */
+export function largeTradeFloor(quote: string | undefined): number | undefined {
+  return quote && USD_QUOTES.has(quote) ? LARGE_TRADE_MIN_USD : undefined;
+}
+
+/**
+ * The 90th percentile of `values` (the top tenth is at or above it), or
+ * Infinity when there are under 10 values or the top tenth does not stand
+ * out from the median.
+ */
+export function topTenthCut(values: readonly number[]): number {
+  if (values.length < 10) return Infinity;
+  const sorted = [...values].sort((a, b) => a - b);
+  const p90 = sorted[Math.floor(sorted.length * 0.9)]!;
+  const median = sorted[Math.floor(sorted.length / 2)]!;
+  return p90 > median ? p90 : Infinity;
+}
