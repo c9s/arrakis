@@ -1,31 +1,17 @@
 //! Order book depth: the diff stream (`<symbol>@depth@100ms`) kept in sync
-//! with REST snapshots, following Binance's documented procedure.
-//!
-//! - Buffer diffs from the stream; fetch a snapshot (`lastUpdateId`).
-//! - Drop buffered diffs the snapshot already includes (`u <= lastUpdateId`).
-//! - The first diff applied must bridge the snapshot: `U <= lastUpdateId + 1`.
-//! - After that, spot diffs must continue with `U <= previous u + 1`;
-//!   futures diffs carry `pu`, which must equal the previous `u`.
-//! - On a break the book is stale: buffer again and fetch a new snapshot.
-//!
-//! [`DepthSync`] is that procedure as a pure state machine; the stream task
-//! feeds it diffs and snapshots and forwards the [`BookUpdate`]s it yields.
+//! with REST snapshots by [`arrakis_exchange::diff_book`]: spot diffs chain
+//! by first id, futures diffs by `pu`. This module parses diffs and fetches
+//! snapshots.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
-use arrakis_types::{
-    BookLevels, BookUpdate, ExchangeError, Price, PriceLevel, Quantity, Symbol, Timestamp,
-};
+use arrakis_types::{BookLevels, ExchangeError, Price, PriceLevel, Quantity, Symbol, Timestamp};
 use serde::Deserialize;
+
+pub(crate) use arrakis_exchange::diff_book::DepthDiff;
 
 use crate::model::CombinedMessage;
 use crate::rest::RestClient;
-
-/// Diffs kept while waiting for a snapshot: 100s at 100ms. If a snapshot
-/// takes longer, the oldest are dropped and the next snapshot bridges or
-/// is retried.
-const MAX_BUFFER: usize = 1_000;
 
 /// Levels per snapshot (request weight 50 on spot, 20 on futures).
 pub(crate) const SNAPSHOT_LIMIT: u16 = 1000;
@@ -57,131 +43,6 @@ impl DepthSource<'_> {
             .await
             .map(|d| d.into_levels(symbol.clone()));
         (symbol, result)
-    }
-}
-
-/// One `depthUpdate` from the diff stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DepthDiff {
-    /// `U`: first update id in the event.
-    pub first: u64,
-    /// `u`: final update id in the event; `levels.update_id` too.
-    pub last: u64,
-    /// `pu`: final update id of the previous event (futures only).
-    pub prev: Option<u64>,
-    pub levels: BookLevels,
-}
-
-#[derive(Debug)]
-enum State {
-    /// No usable book: diffs wait here for a snapshot.
-    Buffering(VecDeque<DepthDiff>),
-    /// In sync up to `last`. `fresh` until the first diff after the
-    /// snapshot, which is checked against the snapshot rather than `pu`.
-    Synced { last: u64, fresh: bool },
-}
-
-/// What to do after a diff.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum OnDiff {
-    Update(BookUpdate),
-    /// Already included in the book.
-    Ignored,
-    /// Buffered: a snapshot is needed (unless one is being fetched).
-    /// `stale` when the book was in sync until this diff broke the chain.
-    NeedSnapshot {
-        stale: bool,
-    },
-}
-
-/// What to do after a snapshot.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum OnSnapshot {
-    /// In sync: forward these, the snapshot first. Empty if the book was in
-    /// sync already (a late snapshot is dropped).
-    Synced(Vec<BookUpdate>),
-    /// The snapshot is older than the buffered diffs reach back: fetch
-    /// another.
-    Retry,
-}
-
-/// One symbol's diff stream, synchronised with snapshots.
-#[derive(Debug)]
-pub(crate) struct DepthSync {
-    futures: bool,
-    state: State,
-}
-
-impl DepthSync {
-    pub(crate) fn new(futures: bool) -> Self {
-        Self {
-            futures,
-            state: State::Buffering(VecDeque::new()),
-        }
-    }
-
-    pub(crate) fn on_diff(&mut self, diff: DepthDiff) -> OnDiff {
-        match &mut self.state {
-            State::Buffering(buffer) => {
-                buffer.push_back(diff);
-                if buffer.len() > MAX_BUFFER {
-                    buffer.pop_front();
-                }
-                OnDiff::NeedSnapshot { stale: false }
-            }
-            State::Synced { last, fresh } => {
-                if diff.last <= *last {
-                    return OnDiff::Ignored;
-                }
-                let continues = if self.futures && !*fresh {
-                    diff.prev == Some(*last)
-                } else {
-                    diff.first <= *last + 1
-                };
-                if continues {
-                    *last = diff.last;
-                    *fresh = false;
-                    OnDiff::Update(BookUpdate::Delta(diff.levels))
-                } else {
-                    tracing::warn!(
-                        symbol = %diff.levels.symbol,
-                        expected = *last + 1,
-                        first = diff.first,
-                        prev = ?diff.prev,
-                        "binance depth gap; resyncing"
-                    );
-                    self.state = State::Buffering(VecDeque::from([diff]));
-                    OnDiff::NeedSnapshot { stale: true }
-                }
-            }
-        }
-    }
-
-    /// `snapshot.update_id` is the snapshot's `lastUpdateId`.
-    pub(crate) fn on_snapshot(&mut self, snapshot: BookLevels) -> OnSnapshot {
-        let State::Buffering(buffer) = &mut self.state else {
-            return OnSnapshot::Synced(Vec::new());
-        };
-        let mut buffered = std::mem::take(buffer);
-        self.state = State::Synced {
-            last: snapshot.update_id,
-            fresh: true,
-        };
-        let mut out = vec![BookUpdate::Snapshot(snapshot)];
-        while let Some(diff) = buffered.pop_front() {
-            match self.on_diff(diff) {
-                OnDiff::Update(update) => out.push(update),
-                OnDiff::Ignored => {}
-                OnDiff::NeedSnapshot { .. } => {
-                    // Back to buffering, with the rest behind the failed diff.
-                    if let State::Buffering(buffer) = &mut self.state {
-                        buffer.extend(buffered);
-                    }
-                    return OnSnapshot::Retry;
-                }
-            }
-        }
-        OnSnapshot::Synced(out)
     }
 }
 
@@ -261,128 +122,6 @@ mod tests {
     use rust_decimal_macros::dec;
 
     use super::*;
-
-    fn diff(first: u64, last: u64, prev: Option<u64>) -> DepthDiff {
-        DepthDiff {
-            first,
-            last,
-            prev,
-            levels: BookLevels {
-                symbol: Symbol::new("BNBBTC"),
-                bids: vec![],
-                asks: vec![],
-                update_id: last,
-                event_time: Timestamp::from_millis(0),
-            },
-        }
-    }
-
-    fn snapshot(id: u64) -> BookLevels {
-        BookLevels {
-            symbol: Symbol::new("BNBBTC"),
-            bids: vec![],
-            asks: vec![],
-            update_id: id,
-            event_time: Timestamp::from_millis(0),
-        }
-    }
-
-    /// The update ids of what came out, `0` standing for the snapshot.
-    fn ids(updates: &[BookUpdate]) -> Vec<u64> {
-        updates
-            .iter()
-            .map(|u| match u {
-                BookUpdate::Snapshot(_) => 0,
-                BookUpdate::Delta(l) => l.update_id,
-                BookUpdate::Stale { .. } => panic!("unexpected stale"),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn spot_buffers_until_a_bridging_snapshot() {
-        let mut s = DepthSync::new(false);
-        for (first, last) in [(100, 105), (106, 110), (111, 115)] {
-            assert_eq!(
-                s.on_diff(diff(first, last, None)),
-                OnDiff::NeedSnapshot { stale: false }
-            );
-        }
-        // lastUpdateId 107: drop 100..105, apply 106..110 (bridges 108), 111..115.
-        let OnSnapshot::Synced(out) = s.on_snapshot(snapshot(107)) else {
-            panic!("expected sync");
-        };
-        assert_eq!(ids(&out), [0, 110, 115]);
-        assert!(matches!(s.on_diff(diff(116, 120, None)), OnDiff::Update(_)));
-        assert_eq!(s.on_diff(diff(116, 120, None)), OnDiff::Ignored);
-    }
-
-    #[test]
-    fn snapshot_older_than_the_buffer_is_retried() {
-        let mut s = DepthSync::new(false);
-        s.on_diff(diff(200, 210, None));
-        s.on_diff(diff(211, 220, None));
-        assert_eq!(s.on_snapshot(snapshot(150)), OnSnapshot::Retry);
-        // Nothing was lost: a newer snapshot bridges the same buffer.
-        let OnSnapshot::Synced(out) = s.on_snapshot(snapshot(205)) else {
-            panic!("expected sync");
-        };
-        assert_eq!(ids(&out), [0, 210, 220]);
-        // A late duplicate snapshot changes nothing.
-        assert_eq!(s.on_snapshot(snapshot(300)), OnSnapshot::Synced(vec![]));
-    }
-
-    #[test]
-    fn spot_gap_goes_stale_and_resyncs() {
-        let mut s = DepthSync::new(false);
-        s.on_diff(diff(1, 10, None));
-        s.on_snapshot(snapshot(5));
-        assert_eq!(
-            s.on_diff(diff(15, 20, None)),
-            OnDiff::NeedSnapshot { stale: true }
-        );
-        assert_eq!(
-            s.on_diff(diff(21, 25, None)),
-            OnDiff::NeedSnapshot { stale: false }
-        );
-        let OnSnapshot::Synced(out) = s.on_snapshot(snapshot(18)) else {
-            panic!("expected sync");
-        };
-        assert_eq!(ids(&out), [0, 20, 25]);
-    }
-
-    #[test]
-    fn futures_chain_by_previous_id() {
-        let mut s = DepthSync::new(true);
-        s.on_diff(diff(90, 100, Some(89)));
-        // First after the snapshot is checked against lastUpdateId (95).
-        let OnSnapshot::Synced(out) = s.on_snapshot(snapshot(95)) else {
-            panic!("expected sync");
-        };
-        assert_eq!(ids(&out), [0, 100]);
-        // Futures ids are not contiguous; `pu` links events.
-        assert!(matches!(
-            s.on_diff(diff(130, 140, Some(100))),
-            OnDiff::Update(_)
-        ));
-        assert_eq!(
-            s.on_diff(diff(150, 160, Some(145))),
-            OnDiff::NeedSnapshot { stale: true }
-        );
-    }
-
-    #[test]
-    fn buffer_is_bounded() {
-        let mut s = DepthSync::new(false);
-        for i in 0..(MAX_BUFFER as u64 + 10) {
-            s.on_diff(diff(i * 10 + 1, i * 10 + 10, None));
-        }
-        let State::Buffering(buffer) = &s.state else {
-            panic!("expected buffering");
-        };
-        assert_eq!(buffer.len(), MAX_BUFFER);
-        assert_eq!(buffer[0].first, 101);
-    }
 
     #[test]
     fn parses_spot_and_futures_diffs() {

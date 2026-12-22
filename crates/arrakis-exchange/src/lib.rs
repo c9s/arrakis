@@ -14,6 +14,7 @@
 pub mod auth;
 mod backoff;
 mod credentials;
+pub mod diff_book;
 pub mod http;
 mod sink;
 pub mod ws;

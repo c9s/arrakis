@@ -1,22 +1,22 @@
 //! Market data (combined stream) and user data (WebSocket API) streams.
 
-use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use arrakis_exchange::diff_book::{Chain, DiffBooks};
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, BookUpdate, MarketEvent, MarketType, PriceLevel, PublicTrade, Side,
-    Subscription, Symbol, Ticker, Timestamp, TradeId,
+    AccountEvent, BookTicker, MarketEvent, MarketType, PriceLevel, PublicTrade, Side, Subscription,
+    Symbol, Ticker, Timestamp, TradeId,
 };
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 
 use crate::convert;
-use crate::depth::{DepthSource, DepthSync, OnDiff, OnSnapshot, parse_depth_message};
+use crate::depth::{DepthSource, parse_depth_message};
 use crate::model::ListenKey;
 use crate::model::{
     CombinedMessage, ExecutionReport, FuturesOrderUpdate, OutboundAccountPosition, UserEventType,
@@ -115,9 +115,6 @@ pub(crate) async fn run_futures_market_stream(
     futures_util::future::join_all(streams).await;
 }
 
-/// Pause before fetching a depth snapshot again after a failure.
-const SNAPSHOT_RETRY: Duration = Duration::from_secs(1);
-
 async fn market_connection(
     url: &str,
     idle: Duration,
@@ -127,17 +124,19 @@ async fn market_connection(
     let mut ws = WsConnection::connect(url, ws_options(idle)).await?;
     tracing::info!(session = %sink.session(), "binance market stream connected");
     ws.mark_connected(sink).await?;
-    // Order books start over on every connection: diffs from before it
-    // cannot be bridged.
-    let mut books: HashMap<Symbol, DepthSync> = HashMap::new();
-    let mut fetching: HashSet<Symbol> = HashSet::new();
+    let chain = if depth.futures {
+        Chain::PrevId
+    } else {
+        Chain::FirstId
+    };
+    let mut books = DiffBooks::new("binance", chain);
     let mut snapshots = FuturesUnordered::new();
     loop {
-        tokio::select! {
+        let step = tokio::select! {
             text = ws.recv(sink) => {
                 let text = text?;
-                let diff = match parse_depth_message(&text) {
-                    Ok(Some(diff)) => diff,
+                match parse_depth_message(&text) {
+                    Ok(Some(diff)) => books.on_diff(diff),
                     Ok(None) => {
                         match parse_market_message(&text) {
                             Ok(Some(event)) => sink.market(event).await?,
@@ -150,53 +149,17 @@ async fn market_connection(
                         tracing::warn!(error = %e, message = %text, "bad depth message");
                         continue;
                     }
-                };
-                let symbol = diff.levels.symbol.clone();
-                let book = books
-                    .entry(symbol.clone())
-                    .or_insert_with(|| DepthSync::new(depth.futures));
-                match book.on_diff(diff) {
-                    OnDiff::Update(update) => sink.market(MarketEvent::Book(update)).await?,
-                    OnDiff::Ignored => {}
-                    OnDiff::NeedSnapshot { stale } => {
-                        if stale {
-                            let update = BookUpdate::Stale { symbol: symbol.clone() };
-                            sink.market(MarketEvent::Book(update)).await?;
-                        }
-                        if fetching.insert(symbol.clone()) {
-                            snapshots.push(depth.fetch(symbol, Duration::ZERO));
-                        }
-                    }
                 }
             }
             Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
-                let snapshot = match result {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => {
-                        tracing::warn!(%symbol, %error, "binance depth snapshot failed; retrying");
-                        snapshots.push(depth.fetch(symbol, SNAPSHOT_RETRY));
-                        continue;
-                    }
-                };
-                let Some(book) = books.get_mut(&symbol) else {
-                    continue;
-                };
-                match book.on_snapshot(snapshot) {
-                    OnSnapshot::Synced(updates) => {
-                        fetching.remove(&symbol);
-                        if !updates.is_empty() {
-                            tracing::info!(%symbol, "binance order book in sync");
-                        }
-                        for update in updates {
-                            sink.market(MarketEvent::Book(update)).await?;
-                        }
-                    }
-                    OnSnapshot::Retry => {
-                        tracing::debug!(%symbol, "binance depth snapshot older than the stream; retrying");
-                        snapshots.push(depth.fetch(symbol, SNAPSHOT_RETRY));
-                    }
-                }
+                books.on_snapshot(symbol, result)
             }
+        };
+        for update in step.updates {
+            sink.market(MarketEvent::Book(update)).await?;
+        }
+        if let Some((symbol, delay)) = step.fetch {
+            snapshots.push(depth.fetch(symbol, delay));
         }
     }
 }
