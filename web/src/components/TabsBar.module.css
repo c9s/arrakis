@@ -56,8 +56,23 @@
 .wait { color: var(--warn); border-color: #5a4220; background: #241b0e; }
 .off { color: var(--down); border-color: #5a2a2e; background: #241214; }
 
+.refresh { display: inline-flex; align-items: center; gap: 6px; }
+.rate { display: flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.rate button {
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 6px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.rate button + button { border-left: 1px solid var(--line); }
+.rate button:hover { color: var(--text); }
+.rate button[aria-pressed="true"] { color: var(--text); background: var(--line); }
+
 @media (max-width: 760px) {
-  .endpoint { display: none; }
+  .endpoint, .refreshLabel { display: none; }
   .bar { gap: 10px; }
 }
 @media (max-width: 520px) {

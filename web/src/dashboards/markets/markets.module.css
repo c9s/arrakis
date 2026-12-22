@@ -36,21 +36,6 @@
   border-radius: 3px;
   white-space: nowrap;
 }
-.headRight { display: flex; align-items: center; gap: 8px; }
-.rate { display: flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
-.rate button {
-  font: inherit;
-  font-family: var(--font-mono), monospace;
-  font-size: 10px;
-  padding: 1px 5px;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-.rate button + button { border-left: 1px solid var(--line); }
-.rate button:hover { color: inherit; }
-.rate button[aria-pressed="true"] { color: inherit; background: var(--line); }
 .chipLive { color: var(--up); border-color: var(--up-line); }
 .chipWait { color: var(--warn); border-color: #5a4220; }
 .chipError { color: var(--down); border-color: #5a2a2e; }

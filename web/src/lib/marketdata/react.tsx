@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { MarketDataClient, type TopicState } from "./client";
+import { useRefreshInterval } from "./settings";
 import { Throttle } from "./throttle";
 
 const ClientContext = createContext<MarketDataClient | null>(null);
@@ -55,24 +56,27 @@ export function useRetain(topics: readonly string[]): void {
 }
 
 /**
- * Holds one topic and re-renders when it changes: at most once per animation
- * frame, or once per `minIntervalMs` when given (the newest state is always
- * rendered in the end).
+ * Re-renders when `read()` changes, at most once per animation frame, and at
+ * most once per refresh interval (the global setting, or `minIntervalMs`).
+ * The newest state is always rendered after a burst. `identity` names what
+ * `read` looks at: a new identity reads afresh at once.
  */
-export function useTopic(topic: string | undefined, minIntervalMs = 0): TopicState | undefined {
+function useThrottledVersion(identity: string, read: () => string, minIntervalMs?: number): void {
   const client = useClient();
-  useRetain(topic ? [topic] : []);
+  const globalMs = useRefreshInterval();
+  const ms = minIntervalMs ?? globalMs;
+  const readRef = useRef(read);
+  readRef.current = read;
   // The version last let through; rendering reads it, so a change held back
   // by the throttle does not render until the throttle releases it.
-  const shown = useRef({ topic, version: -1 });
+  const shown = useRef<{ identity: string; version: string | undefined }>({ identity, version: undefined });
   const subscribe = useCallback(
     (listener: () => void) => {
-      const throttle = new Throttle(minIntervalMs);
+      const throttle = new Throttle(ms);
       const unlisten = client.listen(() => {
-        const version = topic ? client.versionOf(topic) : -1;
-        if (version === shown.current.version) return;
+        if (readRef.current() === shown.current.version) return;
         throttle.offer(() => {
-          shown.current = { topic, version: topic ? client.versionOf(topic) : -1 };
+          shown.current = { identity, version: readRef.current() };
           listener();
         });
       });
@@ -81,40 +85,43 @@ export function useTopic(topic: string | undefined, minIntervalMs = 0): TopicSta
         throttle.dispose();
       };
     },
-    [client, topic, minIntervalMs],
+    [client, identity, ms],
   );
   useSyncExternalStore(
     subscribe,
     () => {
-      if (shown.current.topic !== topic || shown.current.version === -1) {
-        shown.current = { topic, version: topic ? client.versionOf(topic) : -1 };
+      if (shown.current.identity !== identity || shown.current.version === undefined) {
+        shown.current = { identity, version: read() };
       }
       return shown.current.version;
     },
-    noVersion,
+    () => "",
   );
+}
+
+/** Holds one topic and re-renders when it changes (throttled, see the refresh setting). */
+export function useTopic(topic: string | undefined, minIntervalMs?: number): TopicState | undefined {
+  const client = useClient();
+  useRetain(topic ? [topic] : []);
+  useThrottledVersion(topic ?? "", () => String(topic ? client.versionOf(topic) : -1), minIntervalMs);
   return topic ? client.state(topic) : undefined;
 }
 
-/** Holds several topics and re-renders when any changes. */
-export function useTopics(topics: readonly string[]): (TopicState | undefined)[] {
+/** Holds several topics and re-renders when any changes (throttled). */
+export function useTopics(topics: readonly string[], minIntervalMs?: number): (TopicState | undefined)[] {
   const client = useClient();
   useRetain(topics);
-  useSyncExternalStore(
-    client.listen,
-    () => topics.map((t) => client.versionOf(t)).join(","),
-    () => "",
-  );
+  useThrottledVersion(topics.join("\n"), () => topics.map((t) => client.versionOf(t)).join(","), minIntervalMs);
   return topics.map((t) => client.state(t));
 }
 
-/** Every retained topic, for the stream health view; re-renders on any change. */
-export function useAllTopics(): TopicState[] {
+/** Every retained topic, for the stream health view; re-renders on any change (throttled). */
+export function useAllTopics(minIntervalMs?: number): TopicState[] {
   const client = useClient();
-  useSyncExternalStore(
-    client.listen,
+  useThrottledVersion(
+    "*",
     () => client.allStates().map((s) => s.version).join(",") + "|" + client.metaVersion,
-    () => "",
+    minIntervalMs,
   );
   return client.allStates();
 }

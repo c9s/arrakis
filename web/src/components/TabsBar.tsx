@@ -7,6 +7,7 @@ import { dashboardHref, dashboards } from "@/dashboards/registry";
 import { utcTime } from "@/lib/format";
 import type { ConnectionStatus } from "@/lib/marketdata/client";
 import { useConnection, useNow } from "@/lib/marketdata/react";
+import { REFRESH_INTERVALS, intervalLabel, setRefreshInterval, useRefreshInterval } from "@/lib/marketdata/settings";
 
 import styles from "./TabsBar.module.css";
 
@@ -24,6 +25,7 @@ export function TabsBar() {
   const client = useConnection();
   const now = useNow(1000);
   const status = STATUS[client.status];
+  const refresh = useRefreshInterval();
 
   return (
     <header className={styles.bar}>
@@ -58,6 +60,22 @@ export function TabsBar() {
           {status.label}
         </span>
         <span className={`${styles.endpoint} muted`}>{client.endpoint}</span>
+        <span className={styles.refresh}>
+          <span className={`${styles.refreshLabel} muted`}>REFRESH</span>
+          <span className={styles.rate} role="group" aria-label="Refresh rate">
+            {REFRESH_INTERVALS.map((ms) => (
+              <button
+                key={ms}
+                type="button"
+                aria-pressed={ms === refresh}
+                title={ms === 0 ? "Redraw on every frame" : `Redraw at most once per ${intervalLabel(ms)}`}
+                onClick={() => setRefreshInterval(ms)}
+              >
+                {intervalLabel(ms)}
+              </button>
+            ))}
+          </span>
+        </span>
         <span>
           <span className="muted">RTT </span>
           {client.status === "open" && client.rtt !== undefined ? `${client.rtt} ms` : "—"}
