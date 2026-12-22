@@ -1,4 +1,7 @@
 import type { Market, VenueGroup } from "@/dashboards/markets/markets";
+import { splitSymbol } from "@/lib/symbols";
+
+export { splitSymbol, symbolLabel } from "@/lib/symbols";
 
 /** Venues shown first, when the service publishes them. */
 export const DEFAULT_VENUES = ["binance:spot", "kraken:spot", "max:spot"] as const;
@@ -34,22 +37,6 @@ export function commonSymbols(venues: readonly VenueGroup[], selected: readonly 
 }
 
 const MAJORS = ["BTC", "ETH", "XRP", "SOL"];
-const QUOTES = ["USDT", "USDC", "FDUSD", "USD", "TWD", "EUR", "BTC", "ETH"];
-
-/** `BTCUSDT` -> `["BTC", "USDT"]`; unknown quotes leave the symbol whole. */
-export function splitSymbol(symbol: string): [string, string | undefined] {
-  const quote = QUOTES.filter((q) => symbol.endsWith(q) && symbol.length > q.length).sort(
-    (a, b) => b.length - a.length,
-  )[0];
-  return quote ? [symbol.slice(0, -quote.length), quote] : [symbol, undefined];
-}
-
-/** `BTC/USDT`. */
-export function symbolLabel(symbol: string): string {
-  const [base, quote] = splitSymbol(symbol);
-  return quote ? `${base}/${quote}` : symbol;
-}
-
 function symbolOrder(a: string, b: string): number {
   const rank = (s: string) => {
     const i = MAJORS.indexOf(splitSymbol(s)[0]);

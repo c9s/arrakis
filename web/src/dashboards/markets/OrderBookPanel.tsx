@@ -4,9 +4,12 @@ import { age, decimalsFor, fmt } from "@/lib/format";
 import type { BookLevel } from "@/lib/marketdata/book";
 import type { TopicState } from "@/lib/marketdata/client";
 import { useNow, useTopic } from "@/lib/marketdata/react";
+import { useSizeUnit } from "@/lib/marketdata/settings";
+import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
 import type { Market } from "./markets";
 import styles from "./markets.module.css";
+import { SizeUnitToggle } from "./SizeUnitToggle";
 
 const DEPTH = 12;
 
@@ -24,8 +27,22 @@ export function OrderBookPanel({ market }: { market: Market }) {
   const book = state?.book;
   const { bids, asks } = book ? book.top(DEPTH) : { bids: [], asks: [] };
   const priceDecimals = decimalsFor([...bids, ...asks].map((l) => l.price));
-  const qtyDecimals = Math.min(decimalsFor([...bids, ...asks].map((l) => l.quantity)), 6);
-  const maxCum = Math.max(bids[bids.length - 1]?.cumulative ?? 0, asks[asks.length - 1]?.cumulative ?? 0) || 1;
+  const amount = useSizeUnit() === "amount";
+  const baseDecimals = Math.min(decimalsFor([...bids, ...asks].map((l) => l.quantity)), 6);
+  const qtyDecimals = amount ? amountDecimals(splitSymbol(market.symbol)[1]) : baseDecimals;
+  const totalDecimals = amount ? qtyDecimals : Math.min(qtyDecimals, 3);
+  // What each row shows: base size and its running total, or price × size.
+  const shown = (side: BookLevel[]) => {
+    let total = 0;
+    return side.map((level) => {
+      const value = amount ? level.p * level.q : level.q;
+      total += value;
+      return { level, value, total };
+    });
+  };
+  const askRows = shown(asks);
+  const bidRows = shown(bids);
+  const maxCum = Math.max(bidRows[bidRows.length - 1]?.total ?? 0, askRows[askRows.length - 1]?.total ?? 0) || 1;
   const bestBid = bids[0];
   const bestAsk = asks[0];
   const synced = !!book?.synced && state?.status === "live";
@@ -33,15 +50,15 @@ export function OrderBookPanel({ market }: { market: Market }) {
   const mid = bestBid && bestAsk ? (bestAsk.p + bestBid.p) / 2 : undefined;
   const chip = bookChip(state);
 
-  const row = (level: BookLevel, side: "bid" | "ask") => (
+  const row = ({ level, value, total }: { level: BookLevel; value: number; total: number }, side: "bid" | "ask") => (
     <div key={level.price} className={styles.bookRow}>
       <div
         className={`${styles.bar} ${side === "bid" ? styles.barBid : styles.barAsk}`}
-        style={{ width: `${(level.cumulative / maxCum) * 100}%` }}
+        style={{ width: `${(total / maxCum) * 100}%` }}
       />
       <span className={side === "bid" ? "up" : "down"}>{fmt(level.p, priceDecimals)}</span>
-      <span>{fmt(level.q, qtyDecimals)}</span>
-      <span className="muted">{fmt(level.cumulative, Math.min(qtyDecimals, 3))}</span>
+      <span>{fmt(value, qtyDecimals)}</span>
+      <span className="muted">{fmt(total, totalDecimals)}</span>
     </div>
   );
 
@@ -61,12 +78,12 @@ export function OrderBookPanel({ market }: { market: Market }) {
         <>
           <div className={styles.bookCols}>
             <span>Price</span>
-            <span>Size</span>
+            <SizeUnitToggle symbol={market.symbol} />
             <span>Total</span>
           </div>
           <div className={styles.ladder}>
             <div className={synced ? undefined : styles.unsynced}>
-              {[...asks].reverse().map((l) => row(l, "ask"))}
+              {[...askRows].reverse().map((r) => row(r, "ask"))}
               <div className={styles.spread}>
                 <span className={styles.mid}>{fmt(mid, priceDecimals + 1)}</span>
                 <span className="muted mono" style={{ fontSize: 11 }}>
@@ -74,7 +91,7 @@ export function OrderBookPanel({ market }: { market: Market }) {
                   {spread !== undefined && mid ? ` · ${fmt((spread / mid) * 1e4, 3)} bp` : ""}
                 </span>
               </div>
-              {bids.map((l) => row(l, "bid"))}
+              {bidRows.map((r) => row(r, "bid"))}
             </div>
             {!synced && <div className={styles.overlay}>{state?.status === "stale" ? "RESYNCING" : "WAITING FOR SNAPSHOT"}</div>}
           </div>

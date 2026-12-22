@@ -132,9 +132,19 @@
 
 /* Order book */
 .book { flex: 1 0 300px; max-width: 340px; }
-.bookCols, .bookRow { display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 0 12px; }
+.bookCols, .bookRow { display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 6px; padding: 0 12px; }
 .bookCols { padding-top: 6px; padding-bottom: 4px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .bookCols span:not(:first-child), .bookRow span:not(:first-child) { text-align: right; }
+.unitToggle {
+  all: unset;
+  cursor: pointer;
+  text-align: right;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.unitToggle:hover, .unitToggle[aria-pressed="true"] { color: var(--accent); }
+.unitToggle span { font-size: 10px; }
+.unitToggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .bookRow { position: relative; font-family: var(--font-mono), monospace; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .bookRow span { position: relative; }
 .bar { position: absolute; right: 0; top: 1px; bottom: 1px; }

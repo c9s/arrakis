@@ -2,9 +2,12 @@
 
 import { decimalsFor, fmt, utcTime } from "@/lib/format";
 import { useNow, useTopic } from "@/lib/marketdata/react";
+import { useSizeUnit } from "@/lib/marketdata/settings";
+import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
 import type { Market } from "./markets";
 import styles from "./markets.module.css";
+import { SizeUnitToggle } from "./SizeUnitToggle";
 
 /** More rows than fit: the panel clips to the height its row gives it. */
 const ROWS = 60;
@@ -20,9 +23,15 @@ export function TradesPanel({ market }: { market: Market }) {
   const sample = tape ? tape.recent(SAMPLE) : [];
   const rows = sample.slice(0, ROWS);
   const priceDecimals = decimalsFor(rows.map((t) => t.price));
-  const qtyDecimals = Math.min(decimalsFor(rows.map((t) => t.quantity)), 6);
+  const amount = useSizeUnit() === "amount";
+  const qtyDecimals = amount
+    ? amountDecimals(splitSymbol(market.symbol)[1])
+    : Math.min(decimalsFor(rows.map((t) => t.quantity)), 6);
+  /** What the size column shows: base size, or price × size. */
+  const value = (t: { price: string; quantity: string }) =>
+    amount ? Number(t.price) * Number(t.quantity) : Number(t.quantity);
   // Trades in the top tenth by size of the sample stand out (none when sizes barely vary).
-  const sizes = sample.map((t) => Number(t.quantity)).sort((a, b) => a - b);
+  const sizes = sample.map(value).sort((a, b) => a - b);
   const p90 = sizes.length >= 10 ? sizes[Math.floor(sizes.length * 0.9)]! : Infinity;
   const median = sizes[Math.floor(sizes.length / 2)] ?? 0;
   const large = p90 > median ? p90 : Infinity;
@@ -51,7 +60,7 @@ export function TradesPanel({ market }: { market: Market }) {
           <div className={styles.bookCols}>
             <span>Time (UTC)</span>
             <span>Price</span>
-            <span>Size</span>
+            <SizeUnitToggle symbol={market.symbol} compact />
           </div>
           <div className={styles.tape} role="list" aria-label={`Latest ${market.symbol} trades`}>
             {rows.length === 0 && <p className={styles.placeholder}>Waiting for trades…</p>}
@@ -59,11 +68,11 @@ export function TradesPanel({ market }: { market: Market }) {
               <div
                 key={t.id}
                 role="listitem"
-                className={`${styles.bookRow} ${Number(t.quantity) >= large ? styles.largeTrade : ""}`}
+                className={`${styles.bookRow} ${value(t) >= large ? styles.largeTrade : ""}`}
               >
                 <span className="muted">{utcTime(t.time)}</span>
                 <span className={t.side === "buy" ? "up" : "down"}>{fmt(Number(t.price), priceDecimals)}</span>
-                <span>{fmt(Number(t.quantity), qtyDecimals)}</span>
+                <span>{fmt(value(t), qtyDecimals)}</span>
               </div>
             ))}
           </div>
@@ -83,12 +92,12 @@ export function TradesPanel({ market }: { market: Market }) {
               )}
             </p>
             <p className={`${styles.largeNote} mono`}>
-              <b>Bold</b> = top 10% by size of the last {fmt(sample.length, 0)} trades
+              <b>Bold</b> = top 10% by {amount ? "amount" : "size"} of the last {fmt(sample.length, 0)} trades
               {large === Infinity
                 ? sizes.length < 10
                   ? " · too few trades yet"
                   : " · sizes too even, none marked"
-                : ` · size ≥ ${fmt(large, qtyDecimals)}`}
+                : ` · ${amount ? "amount" : "size"} ≥ ${fmt(large, qtyDecimals)}`}
             </p>
           </div>
         </>
