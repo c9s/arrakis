@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { MarketDataClient, type TopicState } from "./client";
+import { Throttle } from "./throttle";
 
 const ClientContext = createContext<MarketDataClient | null>(null);
 
@@ -53,13 +54,43 @@ export function useRetain(topics: readonly string[]): void {
   }, [client, key]);
 }
 
-/** Holds one topic and re-renders when it changes. */
-export function useTopic(topic: string | undefined): TopicState | undefined {
+/**
+ * Holds one topic and re-renders when it changes: at most once per animation
+ * frame, or once per `minIntervalMs` when given (the newest state is always
+ * rendered in the end).
+ */
+export function useTopic(topic: string | undefined, minIntervalMs = 0): TopicState | undefined {
   const client = useClient();
   useRetain(topic ? [topic] : []);
+  // The version last let through; rendering reads it, so a change held back
+  // by the throttle does not render until the throttle releases it.
+  const shown = useRef({ topic, version: -1 });
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const throttle = new Throttle(minIntervalMs);
+      const unlisten = client.listen(() => {
+        const version = topic ? client.versionOf(topic) : -1;
+        if (version === shown.current.version) return;
+        throttle.offer(() => {
+          shown.current = { topic, version: topic ? client.versionOf(topic) : -1 };
+          listener();
+        });
+      });
+      return () => {
+        unlisten();
+        throttle.dispose();
+      };
+    },
+    [client, topic, minIntervalMs],
+  );
   useSyncExternalStore(
-    client.listen,
-    () => (topic ? client.versionOf(topic) : -1),
+    subscribe,
+    () => {
+      if (shown.current.topic !== topic || shown.current.version === -1) {
+        shown.current = { topic, version: topic ? client.versionOf(topic) : -1 };
+      }
+      return shown.current.version;
+    },
     noVersion,
   );
   return topic ? client.state(topic) : undefined;

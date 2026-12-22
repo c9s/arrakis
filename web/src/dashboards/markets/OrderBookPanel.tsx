@@ -4,6 +4,7 @@ import { age, decimalsFor, fmt } from "@/lib/format";
 import type { BookLevel } from "@/lib/marketdata/book";
 import type { TopicState } from "@/lib/marketdata/client";
 import { useNow, useTopic } from "@/lib/marketdata/react";
+import { BOOK_INTERVALS, intervalLabel, setBookInterval, useBookInterval } from "@/lib/marketdata/settings";
 
 import type { Market } from "./markets";
 import styles from "./markets.module.css";
@@ -19,7 +20,8 @@ export function bookChip(state: TopicState | undefined): { label: string; classN
 }
 
 export function OrderBookPanel({ market }: { market: Market }) {
-  const state = useTopic(market.depth);
+  const interval = useBookInterval();
+  const state = useTopic(market.depth, interval);
   const now = useNow(1000);
   const book = state?.book;
   const { bids, asks } = book ? book.top(DEPTH) : { bids: [], asks: [] };
@@ -51,7 +53,24 @@ export function OrderBookPanel({ market }: { market: Market }) {
         <h2 className={styles.title}>
           Order book<small>{market.symbol}</small>
         </h2>
-        {market.depth && <span className={`${styles.chip} ${chip.className}`}>{chip.label}</span>}
+        {market.depth && (
+          <div className={styles.headRight}>
+            <div className={styles.rate} role="group" aria-label="Refresh rate">
+              {BOOK_INTERVALS.map((ms) => (
+                <button
+                  key={ms}
+                  type="button"
+                  aria-pressed={ms === interval}
+                  title={ms === 0 ? "Every frame" : `At most once per ${intervalLabel(ms)}`}
+                  onClick={() => setBookInterval(ms)}
+                >
+                  {intervalLabel(ms)}
+                </button>
+              ))}
+            </div>
+            <span className={`${styles.chip} ${chip.className}`}>{chip.label}</span>
+          </div>
+        )}
       </div>
       {!market.depth ? (
         <p className={styles.placeholder}>No depth topic is published for {market.symbol} on {market.venue}.</p>
