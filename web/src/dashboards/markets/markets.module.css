@@ -69,6 +69,8 @@
 .flow { padding: 8px 12px; border-top: 1px solid var(--line); }
 .flowBar { height: 4px; border-radius: 2px; background: var(--down); overflow: hidden; }
 .flowBuy { height: 100%; background: var(--up); transition: width 0.3s ease; }
+.largeNote { margin: 4px 0 0; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.largeNote b { color: var(--text); font-weight: 600; }
 .flowText { margin: 6px 0 0; font-size: 11px; display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
 .filter {
   width: 120px;

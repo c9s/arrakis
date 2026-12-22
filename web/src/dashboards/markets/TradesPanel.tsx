@@ -8,6 +8,8 @@ import styles from "./markets.module.css";
 
 /** More rows than fit: the panel clips to the height its row gives it. */
 const ROWS = 60;
+/** Trades the large-trade threshold is taken from (more than are shown, for a steadier cut). */
+const SAMPLE = 120;
 const FLOW_WINDOW_MS = 60_000;
 
 /** Time and sales for the selected market, newest first, with taker flow over the last minute. */
@@ -15,11 +17,12 @@ export function TradesPanel({ market }: { market: Market }) {
   const state = useTopic(market.trades);
   const now = useNow(1000);
   const tape = state?.trades;
-  const rows = tape ? tape.recent(ROWS) : [];
+  const sample = tape ? tape.recent(SAMPLE) : [];
+  const rows = sample.slice(0, ROWS);
   const priceDecimals = decimalsFor(rows.map((t) => t.price));
   const qtyDecimals = Math.min(decimalsFor(rows.map((t) => t.quantity)), 6);
-  // Trades in the top tenth by size stand out (none when sizes barely vary).
-  const sizes = rows.map((t) => Number(t.quantity)).sort((a, b) => a - b);
+  // Trades in the top tenth by size of the sample stand out (none when sizes barely vary).
+  const sizes = sample.map((t) => Number(t.quantity)).sort((a, b) => a - b);
   const p90 = sizes.length >= 10 ? sizes[Math.floor(sizes.length * 0.9)]! : Infinity;
   const median = sizes[Math.floor(sizes.length / 2)] ?? 0;
   const large = p90 > median ? p90 : Infinity;
@@ -78,6 +81,14 @@ export function TradesPanel({ market }: { market: Market }) {
                   <span className="down">Sell {fmt((1 - buyShare) * 100, 0)}%</span>
                 </>
               )}
+            </p>
+            <p className={`${styles.largeNote} mono`}>
+              <b>Bold</b> = top 10% by size of the last {fmt(sample.length, 0)} trades
+              {large === Infinity
+                ? sizes.length < 10
+                  ? " · too few trades yet"
+                  : " · sizes too even, none marked"
+                : ` · size ≥ ${fmt(large, qtyDecimals)}`}
             </p>
           </div>
         </>
