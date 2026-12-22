@@ -251,3 +251,60 @@ pub struct WsBalanceUpdate {
     #[serde(rename = "S", default)]
     pub staked: Decimal,
 }
+
+/// `depth.<symbol>`: one diff of the order book.
+#[derive(Debug, Deserialize)]
+pub struct WsDepth {
+    #[serde(rename = "s")]
+    pub symbol: String,
+    /// First update id in the event.
+    #[serde(rename = "U")]
+    pub first: u64,
+    /// Final update id in the event.
+    #[serde(rename = "u")]
+    pub last: u64,
+    #[serde(rename = "b")]
+    pub bids: Vec<(Decimal, Decimal)>,
+    #[serde(rename = "a")]
+    pub asks: Vec<(Decimal, Decimal)>,
+    /// Engine time, microseconds.
+    #[serde(rename = "T")]
+    pub time: i64,
+}
+
+/// `ticker.<symbol>`: rolling 24h statistics.
+#[derive(Debug, Deserialize)]
+pub struct WsTicker {
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "o")]
+    pub open: Decimal,
+    #[serde(rename = "h")]
+    pub high: Decimal,
+    #[serde(rename = "l")]
+    pub low: Decimal,
+    #[serde(rename = "c")]
+    pub last: Decimal,
+    /// Base asset volume.
+    #[serde(rename = "v")]
+    pub volume: Decimal,
+    /// Quote asset volume.
+    #[serde(rename = "V")]
+    pub quote_volume: Decimal,
+    #[serde(rename = "n", default)]
+    pub trades: u64,
+    /// Event time, microseconds.
+    #[serde(rename = "E")]
+    pub time: i64,
+}
+
+/// `GET /api/v1/depth`: the order book (ids as strings, time in microseconds).
+#[derive(Debug, Deserialize)]
+pub struct RestDepth {
+    #[serde(rename = "lastUpdateId")]
+    pub last_update_id: String,
+    pub bids: Vec<(Decimal, Decimal)>,
+    pub asks: Vec<(Decimal, Decimal)>,
+    #[serde(default)]
+    pub timestamp: Option<i64>,
+}

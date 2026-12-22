@@ -151,6 +151,7 @@ dependencies = [
  "arrakis-types",
  "dotenvy",
  "ed25519-dalek",
+ "futures-util",
  "jiff",
  "reqwest",
  "rust_decimal",

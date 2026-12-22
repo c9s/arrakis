@@ -1,5 +1,6 @@
 //! Backpack WebSocket (`wss://ws.backpack.exchange`): public streams
-//! (`bookTicker.<symbol>`, `trade.<symbol>`, `kline.<interval>.<symbol>`)
+//! (`bookTicker.<symbol>`, `trade.<symbol>`, `kline.<interval>.<symbol>`,
+//! `depth.<symbol>`, `ticker.<symbol>`)
 //! and the signed account streams, all on one endpoint.
 //!
 //! Frames are `{"stream": name, "data": payload}`. A successful subscribe
@@ -7,20 +8,27 @@
 //! a connection counts as up once its subscribe is sent, and an error frame
 //! ends it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
+use arrakis_exchange::diff_book::{Chain, DepthDiff, DiffBooks};
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, Interval, MarketEvent, Price, PriceLevel, PublicTrade, Quantity,
-    Side, Subscription, TradeId,
+    AccountEvent, Amount, BookTicker, Interval, MarketEvent, Price, PriceLevel, PublicTrade,
+    Quantity, Side, Subscription, Symbol, Ticker, TradeId,
 };
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::convert::{self, ClientIds};
-use crate::model::{Envelope, WsBalanceUpdate, WsBookTicker, WsKLine, WsOrderUpdate, WsTrade};
+use crate::depth;
+use crate::model::{
+    Envelope, WsBalanceUpdate, WsBookTicker, WsDepth, WsKLine, WsOrderUpdate, WsTicker, WsTrade,
+};
 use crate::rest::RestClient;
 
 pub(crate) const ORDER_UPDATES: &str = "account.orderUpdate";
@@ -44,12 +52,8 @@ pub(crate) fn stream_name(sub: &Subscription, local_symbol: &str) -> Result<Stri
         Subscription::KLine { interval, .. } => {
             format!("kline.{}.{local_symbol}", interval.as_str())
         }
-        Subscription::Depth { .. } => {
-            return Err("Backpack order book depth is not supported yet".into());
-        }
-        Subscription::Ticker { .. } => {
-            return Err("Backpack 24h tickers are not supported yet".into());
-        }
+        Subscription::Depth { .. } => format!("depth.{local_symbol}"),
+        Subscription::Ticker { .. } => format!("ticker.{local_symbol}"),
     })
 }
 
@@ -61,38 +65,71 @@ pub(crate) fn subscribe_message(streams: &[String], signature: Option<[String; 4
     message
 }
 
-pub(crate) async fn run_market_stream(url: &str, streams: Vec<String>, sink: EventSink) {
+/// `depth_symbols`: Backpack's name for each symbol with a depth
+/// subscription, for snapshots.
+pub(crate) async fn run_market_stream(
+    url: &str,
+    rest: &RestClient,
+    streams: Vec<String>,
+    depth_symbols: HashMap<Symbol, String>,
+    sink: EventSink,
+) {
     if streams.is_empty() {
         return;
     }
     reconnect_loop("backpack-market", &sink, || {
-        market_connection(url, &streams, &sink)
+        market_connection(url, rest, &streams, &depth_symbols, &sink)
     })
     .await;
 }
 
 async fn market_connection(
     url: &str,
+    rest: &RestClient,
     streams: &[String],
+    depth_symbols: &HashMap<Symbol, String>,
     sink: &EventSink,
 ) -> Result<(), StreamError> {
     let mut ws = WsConnection::connect(url, options()).await?;
     ws.send_json(&subscribe_message(streams, None)).await?;
     tracing::info!(session = %sink.session(), ?streams, "backpack market stream subscribed");
     ws.mark_connected(sink).await?;
+    let mut books = DiffBooks::new("backpack", Chain::FirstId);
+    let mut snapshots = FuturesUnordered::new();
     loop {
-        let text = ws.recv(sink).await?;
-        match parse_market_message(&text) {
-            Ok(Parsed::Events(events)) => {
-                for event in events {
-                    sink.market(event).await?;
+        let step = tokio::select! {
+            text = ws.recv(sink) => {
+                let text = text?;
+                match parse_market_message(&text) {
+                    Ok(Parsed::Events(events)) => {
+                        for event in events {
+                            sink.market(event).await?;
+                        }
+                        continue;
+                    }
+                    Ok(Parsed::Depth(diff)) => books.on_diff(diff),
+                    Ok(Parsed::Error(message)) => {
+                        return Err(ws.error(format!("Backpack error: {message}")));
+                    }
+                    Ok(Parsed::Ignored) => continue,
+                    Err(e) => {
+                        tracing::warn!(error = %e, message = %text, "bad Backpack market message");
+                        continue;
+                    }
                 }
             }
-            Ok(Parsed::Error(message)) => {
-                return Err(ws.error(format!("Backpack error: {message}")));
+            Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
+                books.on_snapshot(symbol, result)
             }
-            Ok(Parsed::Ignored) => {}
-            Err(e) => tracing::warn!(error = %e, message = %text, "bad Backpack market message"),
+        };
+        for update in step.updates {
+            sink.market(MarketEvent::Book(update)).await?;
+        }
+        if let Some((symbol, delay)) = step.fetch {
+            match depth_symbols.get(&symbol) {
+                Some(local) => snapshots.push(depth::fetch(rest, symbol, local.clone(), delay)),
+                None => tracing::warn!(%symbol, "Backpack depth diff for an unsubscribed symbol"),
+            }
         }
     }
 }
@@ -136,7 +173,8 @@ async fn user_connection(
             Ok(Parsed::Error(message)) => {
                 return Err(ws.error(format!("Backpack error: {message}")));
             }
-            Ok(Parsed::Ignored) => {}
+            // User streams carry no depth.
+            Ok(Parsed::Ignored | Parsed::Depth(_)) => {}
             Err(e) => tracing::error!(error = %e, message = %text, "bad Backpack user message"),
         }
     }
@@ -145,6 +183,8 @@ async fn user_connection(
 #[derive(Debug, PartialEq)]
 pub(crate) enum Parsed<T> {
     Events(Vec<T>),
+    /// An order book diff, for [`DiffBooks`] (market streams only).
+    Depth(DepthDiff),
     Error(String),
     Ignored,
 }
@@ -171,7 +211,7 @@ fn payload<T: DeserializeOwned>(data: Value) -> Result<T, String> {
 fn passthrough<T>(p: Parsed<()>) -> Parsed<T> {
     match p {
         Parsed::Error(message) => Parsed::Error(message),
-        Parsed::Events(_) | Parsed::Ignored => Parsed::Ignored,
+        Parsed::Events(_) | Parsed::Depth(_) | Parsed::Ignored => Parsed::Ignored,
     }
 }
 
@@ -225,6 +265,23 @@ pub(crate) fn parse_market_message(text: &str) -> Result<Parsed<MarketEvent>, St
                 None => return Ok(Parsed::Events(vec![])),
             }
         }
+        "depth" => return Ok(Parsed::Depth(depth::diff(payload::<WsDepth>(data)?))),
+        "ticker" => {
+            let t: WsTicker = payload(data)?;
+            let updated_at = convert::micros(t.time);
+            MarketEvent::Ticker(Ticker {
+                symbol: convert::symbol(&t.symbol),
+                open: Price::new(t.open),
+                high: Price::new(t.high),
+                low: Price::new(t.low),
+                last: Price::new(t.last),
+                volume: Quantity::new(t.volume),
+                quote_volume: Amount::new(t.quote_volume),
+                trade_count: t.trades,
+                window_start: updated_at - Duration::from_secs(24 * 60 * 60),
+                updated_at,
+            })
+        }
         _ => return Ok(Parsed::Ignored),
     };
     Ok(Parsed::Events(vec![event]))
@@ -277,6 +334,39 @@ mod tests {
     const PRIVATE: &str = include_str!("../tests/testdata/backpack_ws_private_raw.jsonl");
 
     #[test]
+    fn depth_diffs_ticker_and_snapshot_parse() {
+        let diff = r#"{"data":{"E":1788367430265241,"T":1788367430264934,"U":4330360996,"a":[["99.00","225.81"]],"b":[["98.10","0"]],"e":"depth","s":"SOL_USDC","u":4330360999},"stream":"depth.SOL_USDC"}"#;
+        let Parsed::Depth(d) = parse_market_message(diff).unwrap() else {
+            panic!("expected a diff");
+        };
+        assert_eq!(
+            (d.first, d.last, d.levels.update_id),
+            (4330360996, 4330360999, 4330360999)
+        );
+        assert_eq!(d.levels.asks[0].quantity, Quantity::new(dec!(225.81)));
+        assert_eq!(d.levels.bids[0].quantity, Quantity::new(dec!(0)));
+        assert_eq!(d.levels.event_time.as_millis(), 1788367430264);
+
+        let ticker = r#"{"data":{"E":1788367430549233,"V":"1498114.9234","c":"98.98","e":"ticker","h":"101.19","l":"97.38","n":6796,"o":"100.87","s":"SOL_USDC","v":"15089.56"},"stream":"ticker.SOL_USDC"}"#;
+        let Parsed::Events(e) = parse_market_message(ticker).unwrap() else {
+            panic!("expected a ticker");
+        };
+        let MarketEvent::Ticker(t) = &e[0] else {
+            panic!("expected a ticker");
+        };
+        assert_eq!(t.open, Price::new(dec!(100.87)));
+        assert_eq!(t.last, Price::new(dec!(98.98)));
+        assert_eq!(t.volume, Quantity::new(dec!(15089.56)));
+        assert_eq!(t.trade_count, 6796);
+
+        let body = r#"{"asks":[["45156.7","0.60729"]],"bids":[["45156.6","0.05222"]],"lastUpdateId":"4986230855","timestamp":1797947099985899}"#;
+        let raw: crate::model::RestDepth = serde_json::from_str(body).unwrap();
+        let l = depth::snapshot(Symbol::new("BTCUSDC"), raw).unwrap();
+        assert_eq!(l.update_id, 4986230855);
+        assert_eq!(l.asks[0].price, Price::new(dec!(45156.7)));
+    }
+
+    #[test]
     fn stream_names_and_subscribe_messages() {
         let symbol = Symbol::new("SOLUSDC");
         let subs = [
@@ -313,6 +403,7 @@ mod tests {
     #[test]
     fn every_recorded_public_frame_parses() {
         let (mut tickers, mut trades, mut klines, mut empty, mut ignored) = (0, 0, 0, 0, 0);
+        let (mut diffs, mut day_tickers) = (0, 0);
         for line in PUBLIC.lines().filter(|l| !l.trim().is_empty()) {
             match parse_market_message(line).unwrap_or_else(|e| panic!("{e}: {line}")) {
                 Parsed::Events(events) if events.is_empty() => empty += 1,
@@ -327,9 +418,18 @@ mod tests {
                         assert_eq!(k.interval, Interval::M1);
                         klines += 1;
                     }
-                    MarketEvent::Book(_) => panic!("Backpack streams no depth"),
-                    MarketEvent::Ticker(_) => panic!("Backpack streams no 24h tickers"),
+                    MarketEvent::Book(_) => panic!("depth comes as Parsed::Depth"),
+                    MarketEvent::Ticker(t) => {
+                        assert_eq!(t.symbol.as_str(), "SOLUSDC");
+                        assert!(t.low <= t.last && t.last <= t.high);
+                        day_tickers += 1;
+                    }
                 },
+                Parsed::Depth(d) => {
+                    assert_eq!(d.levels.symbol.as_str(), "SOLUSDC");
+                    assert!(d.first <= d.last && d.prev.is_none());
+                    diffs += 1;
+                }
                 Parsed::Ignored => ignored += 1,
                 Parsed::Error(e) => panic!("{e}"),
             }
@@ -339,7 +439,8 @@ mod tests {
             klines > 0 && empty > 0,
             "klines {klines}, empty (no-trade) klines {empty}"
         );
-        assert_eq!(ignored, 9, "depth, ticker and mark price frames");
+        assert_eq!((diffs, day_tickers), (3, 3));
+        assert_eq!(ignored, 3, "mark price frames");
     }
 
     #[test]

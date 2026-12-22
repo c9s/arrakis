@@ -19,6 +19,7 @@
 //!   prices for them).
 
 mod convert;
+mod depth;
 mod model;
 mod rest;
 mod stream;
@@ -298,22 +299,30 @@ impl ExchangeApi for Backpack {
             .collect())
     }
 
+    /// Every public channel is supported, depth and 24h tickers included.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         let mut streams = Vec::with_capacity(subscriptions.len());
+        let mut depth_symbols = HashMap::new();
         for sub in &subscriptions {
-            match self
+            let local = self
                 .local_symbol(sub.symbol())
                 .await
-                .map_err(|e| e.to_string())
-                .and_then(|local| stream::stream_name(sub, &local))
-            {
+                .map_err(|e| e.to_string());
+            if let (Subscription::Depth { symbol }, Ok(local)) = (sub, &local) {
+                depth_symbols.insert(symbol.clone(), local.clone());
+            }
+            match local.and_then(|local| stream::stream_name(sub, &local)) {
                 Ok(name) => streams.push(name),
                 Err(error) => {
                     tracing::error!(session = %sink.session(), symbol = %sub.symbol(), %error, "Backpack subscription skipped");
                 }
             }
         }
-        stream::run_market_stream(&self.ws_url, streams, sink).await;
+        stream::run_market_stream(&self.ws_url, &self.rest, streams, depth_symbols, sink).await;
     }
 
     async fn run_user_stream(&self, sink: EventSink) {

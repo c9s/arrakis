@@ -12,8 +12,8 @@ use std::time::Duration;
 use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_types::{
-    Event, ExchangeError, Interval, MarketEvent, MarketType, OrderId, SessionId, StreamKind,
-    Subscription, Symbol, Timestamp,
+    BookUpdate, Event, ExchangeError, Interval, MarketEvent, MarketType, OrderId, SessionId,
+    StreamKind, Subscription, Symbol, Timestamp,
 };
 use tokio::sync::mpsc;
 
@@ -96,6 +96,70 @@ async fn public_markets_and_klines() {
         "hourly page from {}: first {} last {}",
         start, page[0].start_time, page[4].start_time
     );
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn market_stream_keeps_order_books_and_tickers() {
+    let ex = backpack();
+    let symbol = Symbol::new("BTCUSDC");
+    let (tx, mut rx) = mpsc::channel(1024);
+    let sink = EventSink::new(SessionId::new("backpack"), StreamKind::Market, tx);
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker { symbol },
+    ];
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+    let (mut snapshot, mut deltas, mut ticker) = (false, 0, false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !(snapshot && deltas >= 20 && ticker) {
+        let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            panic!("timed out: snapshot={snapshot} deltas={deltas} ticker={ticker}");
+        };
+        match event {
+            Event::Market {
+                event: MarketEvent::Book(update),
+                ..
+            } => match update {
+                BookUpdate::Snapshot(l) => {
+                    println!(
+                        "snapshot id {} bids {} asks {}",
+                        l.update_id,
+                        l.bids.len(),
+                        l.asks.len()
+                    );
+                    let best_bid = l.bids.iter().map(|b| b.price).max().unwrap();
+                    let best_ask = l.asks.iter().map(|a| a.price).min().unwrap();
+                    assert!(best_bid < best_ask);
+                    snapshot = true;
+                }
+                BookUpdate::Delta(_) => {
+                    assert!(snapshot, "a delta before the snapshot");
+                    deltas += 1;
+                }
+                BookUpdate::Stale { .. } => panic!("order book went stale"),
+            },
+            Event::Market {
+                event: MarketEvent::Ticker(t),
+                ..
+            } if !ticker => {
+                println!(
+                    "24h ticker open {} last {} volume {}",
+                    t.open, t.last, t.volume
+                );
+                assert!(t.low <= t.last && t.last <= t.high);
+                ticker = true;
+            }
+            _ => {}
+        }
+    }
+    drop(rx);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops")
+        .unwrap();
 }
 
 #[tokio::test]
