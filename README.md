@@ -68,14 +68,14 @@ shape:
 | Crate | What lives there |
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
-| [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff |
+| [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff, order books from diff streams and snapshots (`diff_book`, shared by Binance and Backpack) |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin, USDT-M futures (perpetuals, one-way mode, reduce-only): signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin, futures listen key on the `/private` host) |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket, order books checked by update id |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE` |
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote) |
-| [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack spot: ED25519-signed REST (`BACKPACK_API_SECRET` is the base64 seed), public and private WebSocket |
+| [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack spot: ED25519-signed REST (`BACKPACK_API_SECRET` is the base64 seed), public and private WebSocket, order books by update id, 24h tickers |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex spot (API v2, exchange wallet): HMAC-SHA384 REST, public and authenticated WebSocket |
 | [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken spot public market data (REST + WebSocket v2): klines, trades, checksum-verified order books, 24h tickers; no trading yet |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; klines built from trades |
@@ -240,8 +240,8 @@ rolling 24h tickers over gRPC and WebSocket from
 the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
-`binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance
-and Kraken so far; other exchanges refuse them at startup.
+`binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance,
+Kraken and Backpack so far; other exchanges refuse them at startup.
 
 ```toml
 [sessions.binance]
@@ -368,7 +368,7 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
 - [x] Web dashboards (Next.js): live markets, order books, stream health
-- [x] Market data service: public trades and 24h tickers (Binance and Kraken tickers)
+- [x] Market data service: public trades and 24h tickers (Binance, Kraken and Backpack tickers)
 - [ ] Market data service: strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts

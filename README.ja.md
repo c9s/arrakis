@@ -59,14 +59,14 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | Crate | 内容 |
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | ドメイン型：マーケット、注文、約定、ローソク足、残高、そして `Event` と `Command` メッセージ |
-| [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、コマンド実行、イベント出力、指数バックオフによる再接続 |
+| [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、コマンド実行、イベント出力、指数バックオフによる再接続、差分ストリームとスナップショットによる板（`diff_book`、Binance と Backpack で共用） |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現物、クロス／分離マージン、USDT-M 無期限先物（片方向ポジション、reduce-only）：署名付き REST、マーケット stream、板（depth）同期、アカウント stream（現物は WebSocket API、マージンは margin listen key V2、先物は `/private` の futures listen key） |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現物と M ウォレット（マージン）：API v3（キーごとに単調増加する nonce）、公開および認証済み WebSocket、update id で連続性を確かめる板 |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現物（API v5 統合アカウント）：署名付き REST、公開・プライベート WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現物：署名付き REST（passphrase は `<PREFIX>_API_PASSPHRASE` から）、トークンで接続する公開・プライベート WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現物とクロスマージン（API v5、`testnet = true` でデモトレード）。passphrase は `<PREFIX>_API_PASSPHRASE` から |
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget 現物（API v2）。成行買いは拒否されます（Bitget は見積通貨建てのため） |
-| [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack 現物：ED25519 署名の REST（`BACKPACK_API_SECRET` は base64 の seed）、公開・プライベート WebSocket |
+| [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack 現物：ED25519 署名の REST（`BACKPACK_API_SECRET` は base64 の seed）、公開・プライベート WebSocket、update id で同期する板、24h ティッカー |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現物（API v2、exchange ウォレット）：HMAC-SHA384 の REST、公開・認証済み WebSocket |
 | [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken 現物の公開マーケットデータ（REST + WebSocket v2）：ローソク足、約定、checksum で検証する板、24h ティッカー。取引は未対応 |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現物（`testnet = true` で sandbox）：署名付き REST、WebSocket feed。ローソク足は約定から集計 |
@@ -222,7 +222,7 @@ docker stop -t 30 arrakis                         # SIGTERM：穏やかに終了
 です。1 つのプロセスで 1 つの取引所でも複数の取引所でも配信できます。どの
 topic にも venue が含まれます（例：`binance:spot:kline:BTCUSDT:1m`、
 `binance-testnet:usdt_futures:depth:BTCUSDT`）。24h ティッカーは今のところ
-Binance と Kraken のみで、ほかの取引所では起動時に拒否されます。
+Binance、Kraken、Backpack のみで、ほかの取引所では起動時に拒否されます。
 
 ```toml
 [sessions.binance]
@@ -342,7 +342,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC のマーケットデータサービス：ローソク足と板、snapshot と連番付きの更新
 - [x] WebSocket のマーケットデータサービス（JSON、同じポート）
 - [x] Web ダッシュボード（Next.js）：リアルタイム相場、板、ストリームの状態
-- [x] マーケットデータサービス：公開約定と 24h ティッカー（ティッカーは Binance と Kraken）
+- [x] マーケットデータサービス：公開約定と 24h ティッカー（ティッカーは Binance、Kraken、Backpack）
 - [ ] マーケットデータサービス：戦略からの購読、その上に pricing／feature engine
 - [ ] 同じ engine でのバックテスト
 - [ ] 永続化：sqlx による約定履歴の保存、再起動後の戦略状態の引き継ぎ

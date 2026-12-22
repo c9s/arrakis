@@ -20,6 +20,10 @@ market = "spot"
 exchange = "kraken"
 market = "spot"
 
+[sessions.backpack]
+exchange = "backpack"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
@@ -83,3 +87,16 @@ klines = [
 depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
+
+# Backpack lists the majors against USDC only (and USDT/USDC).
+[marketdata.feeds.backpack]
+klines = [
+  { symbol = "BTCUSDC", interval = "1m" },
+  { symbol = "ETHUSDC", interval = "1m" },
+  { symbol = "XRPUSDC", interval = "1m" },
+  { symbol = "SOLUSDC", interval = "1m" },
+  { symbol = "USDTUSDC", interval = "1m" },
+]
+depth = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
+trades = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
+tickers = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
