@@ -72,7 +72,7 @@
 .rate button[aria-pressed="true"] { color: var(--text); background: var(--line); }
 
 @media (max-width: 760px) {
-  .endpoint, .refreshLabel { display: none; }
+  .refreshLabel { display: none; }
   .bar { gap: 10px; }
 }
 @media (max-width: 520px) {

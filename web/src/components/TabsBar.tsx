@@ -55,11 +55,10 @@ export function TabsBar() {
       </nav>
       <div className={styles.spacer} />
       <div className={`${styles.meta} mono`}>
-        <span className={`${styles.pill} ${status.tone}`} role="status">
+        <span className={`${styles.pill} ${status.tone}`} role="status" title={client.endpoint}>
           <span className={styles.dot} aria-hidden="true" />
           {status.label}
         </span>
-        <span className={`${styles.endpoint} muted`}>{client.endpoint}</span>
         <span className={styles.refresh}>
           <span className={`${styles.refreshLabel} muted`}>REFRESH</span>
           <span className={styles.rate} role="group" aria-label="Refresh rate">
