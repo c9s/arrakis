@@ -183,6 +183,16 @@
 .eventList li { display: flex; gap: 8px; min-width: 0; }
 .eventText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+@media (min-width: 701px) {
+  /* The chart is at least half the viewport and sets the row's height with
+     the order book; the left column takes that height instead of adding its
+     own (contain: size), so a long watchlist scrolls inside its panel rather
+     than stretching the row. */
+  .canvas { min-height: max(380px, 50vh); }
+  .left { contain: size; min-height: 560px; }
+  .watchlist { flex: 0 1 auto; min-height: 120px; overflow-y: auto; }
+}
+
 @media (max-width: 700px) {
   .book { max-width: none; }
   /* One column: watchlist, chart, book, then trades. */
