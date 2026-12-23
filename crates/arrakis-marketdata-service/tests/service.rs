@@ -9,6 +9,7 @@ use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery};
 use arrakis_marketdata::Topic;
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
+use arrakis_marketdata_service::stats::Stats;
 use arrakis_marketdata_service::{MarketDataService, ServiceError, ServiceOptions};
 use arrakis_types::{
     Amount, BalanceMap, BookLevels, BookUpdate, ConnectionState, Decimal, ExchangeError,
@@ -459,6 +460,71 @@ async fn books_snapshot_deltas_and_staleness() {
     assert!(matches!(stale.payload, Some(Payload::BookStale(_))));
     assert!(!h.book().await.synced);
     h.stop().await;
+}
+
+/// `/stats` counts what the goal of zero resyncs is measured by: book
+/// gaps and drops per topic, connects and disconnects per source.
+#[tokio::test]
+async fn stats_count_updates_resyncs_and_reconnects() {
+    let mut h = Harness::start(&[DEPTH, TRADE], ServiceOptions::default()).await;
+    let mut stream = h.subscribe(&[DEPTH], 0).await;
+    next(&mut stream).await; // no book yet
+
+    let snapshot = || {
+        MarketEvent::Book(BookUpdate::Snapshot(levels(
+            10,
+            vec![level(dec!(99), dec!(2))],
+            vec![level(dec!(101), dec!(1))],
+        )))
+    };
+    h.send(snapshot());
+    h.send(MarketEvent::Book(BookUpdate::Stale {
+        symbol: Symbol::new("BTCUSDT"),
+    }));
+    h.send(snapshot());
+    h.feed.send(Feed::Disconnect).unwrap();
+    for seq in 1..=4 {
+        assert_eq!(next(&mut stream).await.seq, seq);
+    }
+
+    let stats = get_stats(h.addr).await;
+    assert!(stats.started_at > 0 && stats.now >= stats.started_at);
+    assert_eq!(stats.sessions.len(), 1);
+    let s = &stats.sessions[0];
+    assert_eq!(
+        (s.session.as_str(), s.connects, s.disconnects),
+        ("binance", 1, 1)
+    );
+    assert!(s.last_connected.is_some() && s.last_disconnected.is_some());
+
+    let topics: Vec<&str> = stats.topics.iter().map(|t| t.topic.as_str()).collect();
+    assert_eq!(topics, [DEPTH, TRADE], "sorted");
+    let depth = &stats.topics[0];
+    assert_eq!(
+        (depth.updates, depth.gaps, depth.drops, depth.resyncs()),
+        (4, 1, 1, 2)
+    );
+    assert!(depth.last_update.is_some() && depth.last_stale.is_some());
+    let trade = &stats.topics[1];
+    assert_eq!((trade.updates, trade.resyncs()), (0, 0));
+    assert_eq!(trade.last_update, None);
+    h.stop().await;
+}
+
+async fn get_stats(addr: std::net::SocketAddr) -> Stats {
+    let mut http = tokio::net::TcpStream::connect(addr).await.unwrap();
+    http.write_all(b"GET /stats HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    http.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains("content-type: application/json"),
+        "{response}"
+    );
+    let (_, body) = response.split_once("\r\n\r\n").unwrap();
+    serde_json::from_str(body).unwrap()
 }
 
 #[tokio::test]

@@ -78,7 +78,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、訂單追蹤、部位，以及 tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |
 | [`arrakis-strategy`](crates/arrakis-strategy) | 編譯期策略註冊表與內建策略（`emacross`） |
-| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics` |
+| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats` |
 
 ## 寫一個策略
 
@@ -251,7 +251,9 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 REST 回補，再送出更新的 K 線。Schema 在 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto)；
 伺服器支援 gRPC reflection，所以不用這個檔案也能直接用 `grpcurl`、`grpcui`。
 
-同一個 port 也提供 `/ws` 的 WebSocket（JSON，給瀏覽器和腳本用）與 `/healthz`。
+同一個 port 也提供 `/ws` 的 WebSocket（JSON，給瀏覽器和腳本用）、`/healthz`，
+以及 `/stats`：啟動以來的健康計數（串流重連、order book 重新同步、每個 topic
+最後更新時間），可用 `arrakis marketdata stats` 查看。
 一條連線可以隨時訂閱、取消訂閱任意多個 topic；更新的規則跟 gRPC 相同：
 
 ```json

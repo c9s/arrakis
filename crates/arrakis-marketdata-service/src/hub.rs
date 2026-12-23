@@ -18,11 +18,12 @@ use arrakis_marketdata::{BookApplied, MarketData, OrderBook, Pushed, Topic};
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_types::{
     BookUpdate, ConnectionState, Event, ExchangeError, KLine, MarketEvent, PublicTrade, SessionId,
-    StreamKind, Subscription, Ticker, Venue,
+    StreamKind, Subscription, Ticker, Timestamp, Venue,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::source::Source;
+use crate::stats::{SessionStats, StaleCause, Stats, TopicStats};
 
 /// One update as every subscriber of its topic receives it, shared by
 /// reference: built once, and encoded for each transport at most once.
@@ -70,6 +71,9 @@ pub(crate) enum Request {
     },
     Topics {
         reply: oneshot::Sender<Vec<Topic>>,
+    },
+    Stats {
+        reply: oneshot::Sender<Stats>,
     },
 }
 
@@ -132,6 +136,10 @@ impl HubHandle {
     pub async fn topics(&self) -> Result<Vec<Topic>, HubError> {
         self.call(|reply| Request::Topics { reply }).await
     }
+
+    pub async fn stats(&self) -> Result<Stats, HubError> {
+        self.call(|reply| Request::Stats { reply }).await
+    }
 }
 
 /// A published topic's fan-out state.
@@ -147,6 +155,7 @@ struct Channel {
     owner: SessionId,
     /// What the hub keeps for the topic besides `MarketData`.
     kept: Kept,
+    stats: TopicStats,
 }
 
 /// Per-topic state that snapshots need and `MarketData` does not hold.
@@ -185,6 +194,8 @@ pub(crate) struct Hub {
     md: MarketData,
     channels: HashMap<Topic, Channel>,
     sources: HashMap<SessionId, Arc<dyn Source>>,
+    session_stats: HashMap<SessionId, SessionStats>,
+    started_at: i64,
     backfill_tx: mpsc::UnboundedSender<Backfilled>,
     backfill_rx: mpsc::UnboundedReceiver<Backfilled>,
 }
@@ -212,15 +223,22 @@ impl Hub {
                     tx,
                     owner,
                     kept: Kept::new(&topic.channel, trade_history),
+                    stats: TopicStats::new(topic.to_string()),
                 };
                 (topic, channel)
             })
             .collect();
         let (backfill_tx, backfill_rx) = mpsc::unbounded_channel();
+        let session_stats = sources
+            .keys()
+            .map(|id| (id.clone(), SessionStats::new(id.to_string())))
+            .collect();
         Self {
             md,
             channels,
             sources,
+            session_stats,
+            started_at: now(),
             backfill_tx,
             backfill_rx,
         }
@@ -296,6 +314,23 @@ impl Hub {
                 topics.sort();
                 let _ = reply.send(topics);
             }
+            Request::Stats { reply } => {
+                let _ = reply.send(self.stats());
+            }
+        }
+    }
+
+    fn stats(&self) -> Stats {
+        let mut sessions: Vec<SessionStats> = self.session_stats.values().cloned().collect();
+        sessions.sort_by(|a, b| a.session.cmp(&b.session));
+        let mut topics: Vec<TopicStats> =
+            self.channels.values().map(|ch| ch.stats.clone()).collect();
+        topics.sort_by(|a, b| a.topic.cmp(&b.topic));
+        Stats {
+            started_at: self.started_at,
+            now: now(),
+            sessions,
+            topics,
         }
     }
 
@@ -363,6 +398,7 @@ impl Hub {
             .get_mut(topic)
             .expect("published topics exist");
         ch.seq += 1;
+        ch.stats.updated(now());
         let update = Arc::new(Published {
             update: pb::Update {
                 topic: Some(ch.wire.clone()),
@@ -423,8 +459,19 @@ impl Hub {
             Event::Connection {
                 session,
                 stream: StreamKind::Market,
-                state: ConnectionState::Disconnected,
-            } => self.invalidate_books(&session),
+                state,
+            } => {
+                let now = now();
+                if let Some(stats) = self.session_stats.get_mut(&session) {
+                    match state {
+                        ConnectionState::Connected => stats.connected(now),
+                        ConnectionState::Disconnected => stats.disconnected(now),
+                    }
+                }
+                if state == ConnectionState::Disconnected {
+                    self.invalidate_books(&session);
+                }
+            }
             _ => {}
         }
     }
@@ -551,7 +598,10 @@ impl Hub {
         let book = self.md.book_mut(topic).expect("depth topics are tracked");
         let payload = match book.apply(update) {
             BookApplied::Ignored => return,
-            BookApplied::Stale => Payload::BookStale(pb::BookStale {}),
+            BookApplied::Stale => {
+                self.stale(topic, StaleCause::Gap);
+                Payload::BookStale(pb::BookStale {})
+            }
             BookApplied::Updated => match update {
                 // Sent from the book, so levels arrive sorted best first.
                 BookUpdate::Snapshot(_) => Payload::BookSnapshot(book_levels(book, usize::MAX)),
@@ -576,10 +626,25 @@ impl Hub {
         for topic in stale {
             let book = self.md.book_mut(&topic).expect("depth topics are tracked");
             if book.invalidate() == BookApplied::Stale {
+                self.stale(&topic, StaleCause::Drop);
                 self.publish(&topic, pb::update::Payload::BookStale(pb::BookStale {}));
             }
         }
     }
+}
+
+impl Hub {
+    fn stale(&mut self, topic: &Topic, cause: StaleCause) {
+        let now = now();
+        if let Some(ch) = self.channels.get_mut(topic) {
+            ch.stats.stale(cause, now);
+        }
+    }
+}
+
+/// Wall-clock milliseconds, for the stats.
+fn now() -> i64 {
+    Timestamp::now().as_millis()
 }
 
 /// `0` asks for everything.

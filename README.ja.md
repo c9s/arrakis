@@ -78,7 +78,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-engine`](crates/arrakis-engine) | engine、`Strategy` trait、注文追跡、ポジション、そして tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定ファイル：session、戦略インスタンス、runtime 設定。読み込み時に検証 |
 | [`arrakis-strategy`](crates/arrakis-strategy) | コンパイル時の戦略レジストリと組み込み戦略（`emacross`） |
-| [`arrakis`](crates/arrakis) | コマンドラインツール：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics` |
+| [`arrakis`](crates/arrakis) | コマンドラインツール：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats` |
 
 ## 戦略を書く
 
@@ -256,7 +256,9 @@ arrakis marketdata tail --history 5 binance:spot:kline:BTCUSDT:1m binance:spot:d
 `grpcurl` や `grpcui` が使えます。
 
 同じポートで `/ws` の WebSocket（JSON、ブラウザやスクリプト向け）と
-`/healthz` も提供します。1 本の接続で任意の数の topic をいつでも購読・
+`/healthz`、`/stats`（起動以降のヘルスカウンター：ストリームの再接続、
+オーダーブックの再同期、topic ごとの最終更新。`arrakis marketdata stats` で表示）
+も提供します。1 本の接続で任意の数の topic をいつでも購読・
 購読解除でき、更新のルールは gRPC と同じです：
 
 ```json

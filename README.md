@@ -87,7 +87,7 @@ shape:
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | The TOML config: sessions, strategy instances, runtime settings; validated on load |
 | [`arrakis-strategy`](crates/arrakis-strategy) | The compile-time strategy registry and the built-in strategies (`emacross`) |
-| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics` |
+| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats` |
 
 ## Writing a strategy
 
@@ -275,8 +275,10 @@ backfilled from REST before newer klines go out. The schema is
 [`marketdata.proto`](crates/arrakis-marketdata-proto/proto/arrakis/marketdata/v1/marketdata.proto);
 the server supports gRPC reflection, so `grpcurl` and `grpcui` work without it.
 
-The same port serves WebSocket at `/ws` (JSON, for browsers and scripts)
-and `/healthz`. One connection can subscribe and unsubscribe any number of
+The same port serves WebSocket at `/ws` (JSON, for browsers and scripts),
+`/healthz`, and `/stats`: health counters since start (stream reconnects,
+order book resyncs, last update per topic), which `arrakis marketdata stats`
+prints. One connection can subscribe and unsubscribe any number of
 topics; updates follow the same rules as over gRPC:
 
 ```json

@@ -4,7 +4,7 @@
 //! core ([`arrakis_marketdata`]) up to date; subscribers get it over gRPC
 //! (schema: `arrakis-marketdata-proto`) or WebSocket (JSON at `/ws`, same
 //! port; see the `ws` module docs for the protocol). `/healthz` answers
-//! `ok`. One process can serve one exchange or several: every topic
+//! `ok`; `/stats` answers health counters as JSON ([`stats::Stats`]). One process can serve one exchange or several: every topic
 //! carries its venue.
 //!
 //! ```ignore
@@ -22,6 +22,7 @@
 mod grpc;
 mod hub;
 mod source;
+pub mod stats;
 mod subscriptions;
 mod ws;
 
@@ -41,6 +42,21 @@ use crate::grpc::Grpc;
 use crate::hub::{Hub, HubHandle};
 use crate::source::{ExchangeSource, Source};
 use crate::ws::WsState;
+
+async fn stats(
+    axum::extract::State(state): axum::extract::State<WsState>,
+) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    match state.hub.stats().await {
+        Ok(stats) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::to_string(&stats).expect("stats serialize"),
+        )
+            .into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
 
 /// Most klines one REST request returns on most exchanges.
 const MAX_KLINE_PAGE: usize = 1000;
@@ -215,6 +231,7 @@ impl MarketDataService {
         let web = axum::Router::new()
             .route("/ws", axum::routing::get(ws::upgrade))
             .route("/healthz", axum::routing::get(|| async { "ok" }))
+            .route("/stats", axum::routing::get(stats))
             .with_state(WsState {
                 hub: hub_handle,
                 max_topics: options.ws_max_topics.max(1),

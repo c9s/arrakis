@@ -6,7 +6,7 @@ or a tunnel (e.g. a host-installed `cloudflared`) in front.
 
 | unit | program | listens on |
 |---|---|---|
-| `arrakis-marketdata.service` | `arrakis marketdata serve -c marketdata.toml` | `127.0.0.1:50051` (gRPC, `/ws`, `/healthz`) |
+| `arrakis-marketdata.service` | `arrakis marketdata serve -c marketdata.toml` | `127.0.0.1:50051` (gRPC, `/ws`, `/healthz`, `/stats`) |
 | `arrakis-web.service` | Next.js standalone server on Node.js | `127.0.0.1:3000` |
 
 Both run as the `arrakis` system user (no shell, no home) with systemd's
@@ -80,4 +80,5 @@ systemctl status arrakis-marketdata arrakis-web
 journalctl -u arrakis-marketdata -f
 cat /opt/arrakis/marketdata/current/REVISION
 curl -s 127.0.0.1:50051/healthz
+/opt/arrakis/marketdata/current/arrakis marketdata stats   # reconnects, book resyncs, idle topics
 ```

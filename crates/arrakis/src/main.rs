@@ -96,6 +96,19 @@ enum MarketdataCommand {
         #[command(flatten)]
         server: ServerArg,
     },
+    /// A server's health counters since it started: per source, market stream connects and
+    /// disconnects; per topic, updates and order book resyncs (gaps, drops). Shows only topics
+    /// with resyncs or no recent update, unless `--all`.
+    Stats {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Every topic.
+        #[arg(long)]
+        all: bool,
+        /// The raw JSON from `/stats`.
+        #[arg(long, conflicts_with = "all")]
+        json: bool,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -138,6 +151,9 @@ fn main() -> anyhow::Result<()> {
         }) => return rt.block_on(marketdata::tail(&server.url, topics, *history)),
         Command::Marketdata(MarketdataCommand::Topics { server }) => {
             return rt.block_on(marketdata::topics(&server.url));
+        }
+        Command::Marketdata(MarketdataCommand::Stats { server, all, json }) => {
+            return rt.block_on(marketdata::stats(&server.url, *all, *json));
         }
         _ => {}
     }
