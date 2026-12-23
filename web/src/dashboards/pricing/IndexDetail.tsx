@@ -100,7 +100,22 @@ export function IndexDetail({ name }: { name: string }) {
             <dd className="mono">{age(health.ageMs)} ago</dd>
           </div>
         </dl>
-        <HealthBadge tone={health.tone} label={health.label} />
+        <div className={styles.summarySide}>
+          {health.tone === "ok" ? (
+            <HealthBadge tone={health.tone} label={health.label} />
+          ) : (
+            <Link href="/pricing/health" title="See why on the Health page">
+              <HealthBadge tone={health.tone} label={`${health.label} →`} />
+            </Link>
+          )}
+          <nav className={styles.jumps} aria-label={`More on ${symbolLabel(value.name)}`}>
+            <Link href={`/pricing/execution?asset=${value.name}`}>Cost to trade →</Link>
+            <Link href={`/pricing/spreads?asset=${value.name}`}>Spreads →</Link>
+            {client.topics?.includes(`mark:${value.name}-PERP`) && (
+              <Link href={`/pricing/derivatives?asset=${value.name}`}>Perpetual →</Link>
+            )}
+          </nav>
+        </div>
       </section>
       <IndexCharts topic={topic} />
       <SourcesTable value={value} now={now} />
@@ -230,7 +245,15 @@ function SourcesTable({ value, now }: { value: IndexPrice; now: number | null })
                     </span>
                     {s.status === "included" ? `${(weight * 100).toFixed(1)}%` : "—"}
                   </td>
-                  <td>{STATUS_LABELS[s.status]}</td>
+                  <td>
+                    {s.status === "included" ? (
+                      STATUS_LABELS[s.status]
+                    ) : (
+                      <Link href="/pricing/health" title="See this source on the Health page">
+                        {STATUS_LABELS[s.status]} →
+                      </Link>
+                    )}
+                  </td>
                   <td>{spread === undefined ? "—" : `${fmt(spread, spread < 0.1 ? 3 : 2)} bps`}</td>
                   <td title={band === undefined ? undefined : `within ±${band * 100}% of the mid`}>
                     {compact(num(q?.liquidity.bid_in_currency))} / {compact(num(q?.liquidity.ask_in_currency))}
