@@ -230,3 +230,58 @@ export function collapseTrades(trades: readonly Trade[]): TradeRun[] {
   }
   return runs;
 }
+
+/** An order book level is marked when it holds at least this much, in USD terms. */
+export const LARGE_LEVEL_MIN_USD = 20_000;
+
+/** The minimum notional (price × size, in `quote`) of a marked book level; none outside dollar quotes. */
+export function largeLevelFloor(quote: string | undefined): number | undefined {
+  return quote && USD_QUOTES.has(quote) ? LARGE_LEVEL_MIN_USD : undefined;
+}
+
+/**
+ * A run of identical fills (same millisecond, price, size, side) worth at
+ * least this much in total, over at least `ICEBERG_MIN_FILLS` fills, is
+ * marked as a possible iceberg: a hidden order showing one fixed slice,
+ * refilled after each fill, gives exactly that pattern when a taker sweeps it.
+ * Several equal resting orders give it too, hence "possible".
+ */
+export const ICEBERG_MIN_USD = 10_000;
+export const ICEBERG_MIN_FILLS = 3;
+
+/** A collapsed run, classified. */
+export interface ClassifiedRun extends TradeRun {
+  /** price × size × count, in quote. */
+  notional: number;
+  /** The single trade is large (top tenth of the sample, and over the floor). */
+  large: boolean;
+  /** Possible iceberg (see `ICEBERG_MIN_USD`). */
+  iceberg: boolean;
+}
+
+/**
+ * Collapses `sample` (newest first) into runs and marks the large trades and
+ * possible icebergs. `cut` is the top-tenth notional (Infinity when there is
+ * none), `floor` the dollar floor (undefined outside dollar quotes). One rule
+ * for the Trades panel and the Large trades panel.
+ */
+export function classifyTrades(
+  sample: readonly Trade[],
+  quote: string | undefined,
+): { runs: ClassifiedRun[]; cut: number; floor: number | undefined } {
+  const notional = (t: Trade) => Number(t.price) * Number(t.quantity);
+  const cut = topTenthCut(sample.map(notional));
+  const floor = largeTradeFloor(quote);
+  const icebergFloor = quote && USD_QUOTES.has(quote) ? ICEBERG_MIN_USD : undefined;
+  const runs = collapseTrades(sample).map((run) => {
+    const one = notional(run.trade);
+    const total = one * run.count;
+    return {
+      ...run,
+      notional: total,
+      large: one >= cut && (floor === undefined || one >= floor),
+      iceberg: icebergFloor !== undefined && run.count >= ICEBERG_MIN_FILLS && total >= icebergFloor,
+    };
+  });
+  return { runs, cut, floor };
+}

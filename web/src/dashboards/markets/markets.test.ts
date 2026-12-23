@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { collapseTrades, counterpart, defaultMarket, groupMarkets, largeTradeFloor, quoteFromTicker, topTenthCut } from "./markets";
+import {
+  classifyTrades,
+  collapseTrades,
+  counterpart,
+  defaultMarket,
+  groupMarkets,
+  largeLevelFloor,
+  largeTradeFloor,
+  quoteFromTicker,
+  topTenthCut,
+} from "./markets";
 
 const topics = [
   "binance:usdt_futures:depth:BTCUSDT",
@@ -90,5 +100,35 @@ describe("collapseTrades", () => {
   it("keeps different sides and non-neighbours apart", () => {
     const runs = collapseTrades([t("3", 1, "10", "1", "buy"), t("2", 1, "10", "1", "sell"), t("1", 1, "10", "1", "buy")]);
     expect(runs.map((r) => r.count)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("classifyTrades", () => {
+  const trade = (id: number, price: string, quantity: string, time = id) => ({ id: String(id), price, quantity, side: "buy" as const, time });
+
+  it("marks large trades over the floor and possible icebergs", () => {
+    // 20 small trades of 100 USDT, one of 12,000, and three identical 4,000 fills in one millisecond.
+    const sample = [
+      trade(100, "100", "120"),
+      trade(99, "100", "40", 50),
+      trade(98, "100", "40", 50),
+      trade(97, "100", "40", 50),
+      ...Array.from({ length: 20 }, (_, i) => trade(i, "100", "1")),
+    ];
+    const { runs, floor } = classifyTrades(sample, "USDT");
+    expect(floor).toBe(10_000);
+    expect(runs[0]).toMatchObject({ large: true, iceberg: false, notional: 12_000 });
+    expect(runs[1]).toMatchObject({ count: 3, iceberg: true, notional: 12_000 });
+    expect(runs.slice(2).some((r) => r.large || r.iceberg)).toBe(false);
+  });
+
+  it("needs three fills and 10,000 in all for an iceberg, and a dollar quote", () => {
+    const two = [trade(2, "100", "60", 5), trade(1, "100", "60", 5)];
+    expect(classifyTrades(two, "USDT").runs[0]!.iceberg).toBe(false);
+    const small = [trade(3, "100", "30", 5), trade(2, "100", "30", 5), trade(1, "100", "30", 5)];
+    expect(classifyTrades(small, "USDT").runs[0]!.iceberg).toBe(false);
+    const twd = [trade(3, "100", "40", 5), trade(2, "100", "40", 5), trade(1, "100", "40", 5)];
+    expect(classifyTrades(twd, "TWD").runs[0]!.iceberg).toBe(false);
+    expect([largeLevelFloor("USDT"), largeLevelFloor("TWD")]).toEqual([20_000, undefined]);
   });
 });

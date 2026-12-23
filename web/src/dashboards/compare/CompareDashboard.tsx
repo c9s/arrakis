@@ -11,6 +11,7 @@ import { useConnection, useTopics } from "@/lib/marketdata/react";
 
 import { commonSymbols, compareQuotes, compareVenues, defaultVenues, symbolLabel } from "./compare";
 import styles from "./compare.module.css";
+import { LargeTradesPanel } from "./LargeTradesPanel";
 
 /** One symbol across venues: a summary, then each venue's book and trades side by side. */
 export function CompareDashboard() {
@@ -90,6 +91,11 @@ export function CompareDashboard() {
       {columns.length > 0 && symbol && (
         <>
           <Summary symbol={symbol} columns={columns} />
+          <LargeTradesPanel
+            key={symbol}
+            symbol={symbol}
+            columns={columns.map(({ group, market }) => ({ label: group.label, market }))}
+          />
           <div className={styles.columns} style={{ ["--cols" as string]: columns.length }}>
             {columns.map(({ group, market }) => (
               <div key={market.id} className={styles.column}>

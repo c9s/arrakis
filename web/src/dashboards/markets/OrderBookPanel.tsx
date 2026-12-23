@@ -7,7 +7,7 @@ import { useNow, useTopic } from "@/lib/marketdata/react";
 import { useSizeUnit } from "@/lib/marketdata/settings";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import type { Market } from "./markets";
+import { largeLevelFloor, type Market } from "./markets";
 import styles from "./markets.module.css";
 import { SizeUnitToggle } from "./SizeUnitToggle";
 
@@ -49,9 +49,14 @@ export function OrderBookPanel({ market }: { market: Market }) {
   const spread = bestBid && bestAsk ? bestAsk.p - bestBid.p : undefined;
   const mid = bestBid && bestAsk ? (bestAsk.p + bestBid.p) / 2 : undefined;
   const chip = bookChip(state);
+  // Levels holding at least 20,000 (dollar quotes) stand out.
+  const levelFloor = largeLevelFloor(splitSymbol(market.symbol)[1]);
 
   const row = ({ level, value, total }: { level: BookLevel; value: number; total: number }, side: "bid" | "ask") => (
-    <div key={level.price} className={styles.bookRow}>
+    <div
+      key={level.price}
+      className={levelFloor !== undefined && level.p * level.q >= levelFloor ? `${styles.bookRow} ${styles.largeLevel}` : styles.bookRow}
+    >
       <div
         className={`${styles.bar} ${side === "bid" ? styles.barBid : styles.barAsk}`}
         style={{ width: `${(total / maxCum) * 100}%` }}
@@ -101,6 +106,11 @@ export function OrderBookPanel({ market }: { market: Market }) {
             {!synced && <div className={styles.overlay}>{state?.status === "stale" ? "RESYNCING" : "WAITING FOR SNAPSHOT"}</div>}
           </div>
           <p className={`${styles.note} mono`}>
+            {levelFloor !== undefined && (
+              <>
+                <b className={styles.largeLevelKey}>Bold</b> ≥ {fmt(levelFloor, 0)} {splitSymbol(market.symbol)[1]} ·{" "}
+              </>
+            )}
             update_id {book?.updateId ? fmt(book.updateId, 0) : "—"} · {now !== null && state?.lastAt ? `${age(now - state.lastAt)} ago` : "—"}
           </p>
         </>

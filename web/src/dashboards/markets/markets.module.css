@@ -216,3 +216,19 @@
 @media (prefers-reduced-motion: reduce) {
   .flowBuy { transition: none; }
 }
+.largeLevel { font-weight: 600; }
+.largeLevel span:nth-child(3) { color: var(--text); }
+.largeLevelKey { color: var(--text); font-weight: 600; }
+.iceberg {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #9dc8f7;
+  border: 1px solid #24405e;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
