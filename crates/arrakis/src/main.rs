@@ -1,6 +1,7 @@
 //! `arrakis`: run trading strategies from a TOML config.
 
 mod marketdata;
+mod pricing;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -68,6 +69,21 @@ enum Command {
     /// The market data service: publish over gRPC, or read from one.
     #[command(subcommand)]
     Marketdata(MarketdataCommand),
+    /// The pricing engine: index, median and mark prices, depth quotes from a market data server.
+    #[command(subcommand)]
+    Pricing(PricingCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum PricingCommand {
+    /// Subscribe to a market data server and print prices as JSON lines
+    /// (one object per update) until Ctrl-C or SIGTERM.
+    Run {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Pricing config (TOML), e.g. deploy/pricing.toml.
+        config: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -128,6 +144,8 @@ fn main() -> anyhow::Result<()> {
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
+        // Logs on stderr: stdout is for what a command prints (pricing JSON lines).
+        .with_writer(std::io::stderr)
         .init();
 
     // Single-threaded: the engine is one loop, and the I/O tasks around it
@@ -155,6 +173,9 @@ fn main() -> anyhow::Result<()> {
         Command::Marketdata(MarketdataCommand::Stats { server, all, json }) => {
             return rt.block_on(marketdata::stats(&server.url, *all, *json));
         }
+        Command::Pricing(PricingCommand::Run { server, config }) => {
+            return rt.block_on(pricing::run(&server.url, config));
+        }
         _ => {}
     }
 
@@ -167,7 +188,9 @@ fn main() -> anyhow::Result<()> {
         Command::Marketdata(MarketdataCommand::Serve { listen }) => {
             rt.block_on(marketdata::serve(config, listen))
         }
-        Command::Strategies | Command::Marketdata(_) => unreachable!("handled above"),
+        Command::Strategies | Command::Marketdata(_) | Command::Pricing(_) => {
+            unreachable!("handled above")
+        }
     }
 }
 

@@ -1,0 +1,114 @@
+# Pricing config for the deployed host: what `arrakis pricing run` prices,
+# from the topics deploy/marketdata.toml publishes.
+#
+# Every source book also gets its own quote: best bid/ask, the average price
+# of taking [depth].notional from each side, the value within [depth].band of
+# the mid, and all of them after the venue's taker fee.
+
+min_interval_ms = 100
+# Kraken's USD books count as USDC (which tracks USD), so they convert to
+# USDT at the USDC/USDT rate like Backpack's; USDT itself trades off par.
+pegs = [["USD", "USDC"]]
+
+[depth]
+notional = 10000
+currency = "USD"
+band = 0.01
+
+# Taker fees at each venue's base tier.
+[fees]
+"binance:spot" = 0.001
+"binance:usdt_futures" = 0.0005
+"kraken:spot" = 0.004
+"max:spot" = 0.0015
+"backpack:spot" = 0.001
+
+[[fx]]
+book = "binance:spot:depth:USDCUSDT"
+[[fx]]
+book = "max:spot:depth:USDTTWD"
+
+[[indexes]]
+name = "BTCUSDT"
+quote = "USDT"
+also = ["TWD"]
+sources = [
+  "binance:spot:depth:BTCUSDT",
+  "binance:spot:depth:BTCUSDC",
+  "kraken:spot:depth:BTCUSDT",
+  "kraken:spot:depth:BTCUSD",
+  "max:spot:depth:BTCUSDT",
+  "backpack:spot:depth:BTCUSDC",
+]
+
+[[indexes]]
+name = "ETHUSDT"
+quote = "USDT"
+also = ["TWD"]
+sources = [
+  "binance:spot:depth:ETHUSDT",
+  "binance:spot:depth:ETHUSDC",
+  "kraken:spot:depth:ETHUSDT",
+  "kraken:spot:depth:ETHUSD",
+  "max:spot:depth:ETHUSDT",
+  "backpack:spot:depth:ETHUSDC",
+]
+
+[[indexes]]
+name = "XRPUSDT"
+quote = "USDT"
+also = ["TWD"]
+sources = [
+  "binance:spot:depth:XRPUSDT",
+  "binance:spot:depth:XRPUSDC",
+  "kraken:spot:depth:XRPUSDT",
+  "max:spot:depth:XRPUSDT",
+  "backpack:spot:depth:XRPUSDC",
+]
+
+[[indexes]]
+name = "SOLUSDT"
+quote = "USDT"
+also = ["TWD"]
+sources = [
+  "binance:spot:depth:SOLUSDT",
+  "binance:spot:depth:SOLUSDC",
+  "kraken:spot:depth:SOLUSDT",
+  "max:spot:depth:SOLUSDT",
+  "backpack:spot:depth:SOLUSDC",
+]
+
+[[indexes]]
+name = "USDCUSDT"
+quote = "USDT"
+also = ["TWD"]
+max_deviation = 0.002
+sources = [
+  "binance:spot:depth:USDCUSDT",
+  "kraken:spot:depth:USDCUSDT",
+  "max:spot:depth:USDCUSDT",
+]
+
+[[marks]]
+name = "BTCUSDT-PERP"
+index = "BTCUSDT"
+book = "binance:usdt_futures:depth:BTCUSDT"
+trades = "binance:usdt_futures:trade:BTCUSDT"
+
+[[marks]]
+name = "ETHUSDT-PERP"
+index = "ETHUSDT"
+book = "binance:usdt_futures:depth:ETHUSDT"
+trades = "binance:usdt_futures:trade:ETHUSDT"
+
+[[marks]]
+name = "XRPUSDT-PERP"
+index = "XRPUSDT"
+book = "binance:usdt_futures:depth:XRPUSDT"
+trades = "binance:usdt_futures:trade:XRPUSDT"
+
+[[marks]]
+name = "SOLUSDT-PERP"
+index = "SOLUSDT"
+book = "binance:usdt_futures:depth:SOLUSDT"
+trades = "binance:usdt_futures:trade:SOLUSDT"

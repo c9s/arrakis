@@ -19,6 +19,7 @@
 //! snapshot (its `seq` jumps) instead of slowing the hub or other
 //! subscribers.
 
+pub mod client;
 mod grpc;
 mod hub;
 mod source;

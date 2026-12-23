@@ -87,7 +87,8 @@ shape:
 | [`arrakis-engine`](crates/arrakis-engine) | The engine, the `Strategy` trait, order tracking, positions, and the tokio `Runtime` |
 | [`arrakis-config`](crates/arrakis-config) | The TOML config: sessions, strategy instances, runtime settings; validated on load |
 | [`arrakis-strategy`](crates/arrakis-strategy) | The compile-time strategy registry and the built-in strategies (`emacross`) |
-| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats` |
+| [`arrakis-pricing`](crates/arrakis-pricing) | Pricing from order books, free of I/O: cross-venue median and index prices, mark prices, TWD conversion, the price of taking a notional (10,000 USD) from each side, liquidity within 1% of the mid, taker-fee-adjusted quotes |
+| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats`, `pricing run` |
 
 ## Writing a strategy
 

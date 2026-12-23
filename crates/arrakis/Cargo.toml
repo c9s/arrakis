@@ -24,13 +24,15 @@ arrakis-exchange-kraken.workspace = true
 arrakis-marketdata.workspace = true
 arrakis-marketdata-proto.workspace = true
 arrakis-marketdata-service.workspace = true
+arrakis-pricing.workspace = true
 arrakis-strategy.workspace = true
 arrakis-types.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "signal"] }
+tokio = { workspace = true, features = ["rt", "macros", "signal", "time", "sync"] }
+toml.workspace = true
 tonic.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

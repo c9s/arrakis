@@ -88,6 +88,7 @@ dependencies = [
  "arrakis-marketdata",
  "arrakis-marketdata-proto",
  "arrakis-marketdata-service",
+ "arrakis-pricing",
  "arrakis-strategy",
  "arrakis-types",
  "clap",
@@ -96,6 +97,7 @@ dependencies = [
  "rust_decimal",
  "serde_json",
  "tokio",
+ "toml",
  "tonic",
  "tracing",
  "tracing-subscriber",
@@ -383,6 +385,20 @@ dependencies = [
  "tonic",
  "tonic-reflection",
  "tracing",
+]
+
+[[package]]
+name = "arrakis-pricing"
+version = "0.2.0"
+dependencies = [
+ "arrakis-marketdata",
+ "arrakis-types",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

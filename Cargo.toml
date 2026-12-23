@@ -24,6 +24,7 @@ arrakis-exchange-kraken = { path = "crates/arrakis-exchange-kraken", version = "
 arrakis-marketdata = { path = "crates/arrakis-marketdata", version = "0.2.0" }
 arrakis-marketdata-proto = { path = "crates/arrakis-marketdata-proto", version = "0.2.0" }
 arrakis-marketdata-service = { path = "crates/arrakis-marketdata-service", version = "0.2.0" }
+arrakis-pricing = { path = "crates/arrakis-pricing", version = "0.2.0" }
 arrakis-indicator = { path = "crates/arrakis-indicator", version = "0.2.0" }
 arrakis-engine = { path = "crates/arrakis-engine", version = "0.2.0" }
 arrakis-config = { path = "crates/arrakis-config", version = "0.2.0" }

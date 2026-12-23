@@ -1102,3 +1102,57 @@ async fn a_slow_websocket_client_is_resynced_with_a_snapshot() {
     assert_eq!(bids, want);
     h.stop().await;
 }
+
+#[tokio::test]
+async fn the_rust_client_feeds_books_and_trades_and_says_when_it_drops() {
+    use arrakis_marketdata_service::client::{FeedEvent, run_feed};
+
+    let h = Harness::start(&[DEPTH, TRADE], ServiceOptions::default()).await;
+    let (tx, mut rx) = mpsc::channel(64);
+    let topics = vec![DEPTH.parse().unwrap(), TRADE.parse().unwrap()];
+    let feed = tokio::spawn(run_feed(format!("http://{}", h.addr), topics, 0, tx));
+    let next = async |rx: &mut mpsc::Receiver<FeedEvent>| {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("an event")
+            .expect("the feed runs")
+    };
+
+    let book = levels(
+        7,
+        vec![level(dec!(99), dec!(2))],
+        vec![level(dec!(101), dec!(1))],
+    );
+    // Wait until the subscription is in place: the first snapshot (no book yet) arrives.
+    let first = next(&mut rx).await;
+    assert!(matches!(first, FeedEvent::Book { .. }), "{first:?}");
+    h.send(MarketEvent::Book(BookUpdate::Snapshot(book.clone())));
+    h.send(MarketEvent::Trade(trade(1, "BTCUSDT", Side::Buy)));
+    let (mut got_book, mut got_trade) = (false, false);
+    while !(got_book && got_trade) {
+        match next(&mut rx).await {
+            FeedEvent::Book {
+                update: BookUpdate::Snapshot(levels),
+                ..
+            } if levels.update_id == 7 => {
+                assert_eq!(levels.bids, book.bids);
+                got_book = true;
+            }
+            FeedEvent::Trade { topic, trade } => {
+                assert_eq!(topic.to_string(), TRADE);
+                assert_eq!(trade.trade_id.as_str(), "1");
+                got_trade = true;
+            }
+            _ => {}
+        }
+    }
+
+    h.stop().await;
+    loop {
+        if next(&mut rx).await == FeedEvent::Disconnected {
+            break;
+        }
+    }
+    drop(rx);
+    feed.abort();
+}
