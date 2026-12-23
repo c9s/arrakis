@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 
 import { decimalsForMagnitude, fmt, signed } from "@/lib/format";
-import { History } from "@/lib/pricing/history";
 import { num, quoteTopic, type BookQuote } from "@/lib/pricing/protocol";
 import { usePrice, usePricingConnection, usePrices } from "@/lib/pricing/react";
 
@@ -13,6 +12,7 @@ import { sourceInfo } from "./pricing";
 import styles from "./pricing.module.css";
 import { bestPair, matrix, offer, spreadFill, type SpreadDepth } from "./spreads";
 import { useQueryParam } from "./useQueryParam";
+import { useRecorder } from "./useRecorder";
 
 const bpsFmt = (v: number) => `${signed(v, 2)} bps`;
 
@@ -42,7 +42,9 @@ export function SpreadsPage() {
   const notional = books.find((b) => b)?.depth.notional;
 
   // Every pair's net, one point a second, from when the page opened.
-  const pairs = usePairHistory(`${asset}|${depth}|${withFee}`, m);
+  const pairValues: Record<string, number | undefined> = {};
+  m.forEach((row, i) => row.forEach((v, j) => (pairValues[`${i}>${j}`] = v)));
+  const pairs = useRecorder(`${asset}|${depth}|${withFee}`, pairValues);
   const [pi, pj] = picked ?? (best ? [best[0], best[1]] : [0, 1]);
   const pairKey = `${pi}>${pj}`;
   const pairSeries = pairs.history.get(pairKey);
@@ -207,26 +209,3 @@ function VenueName({ info }: { info: ReturnType<typeof sourceInfo> }) {
     </span>
   );
 }
-
-/** Records every pair's net once a second; starts over when `identity` (asset, settings) changes. */
-function usePairHistory(identity: string, m: (number | undefined)[][]): { history: History; version: number } {
-  const ref = useRef<{ identity: string; history: History } | null>(null);
-  if (!ref.current || ref.current.identity !== identity) ref.current = { identity, history: new History(1800) };
-  const latest = useRef(m);
-  latest.current = m;
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    const record = () => {
-      const h = ref.current!.history;
-      const values: Record<string, number | undefined> = {};
-      latest.current.forEach((row, i) => row.forEach((v, j) => (values[`${i}>${j}`] = v)));
-      h.record(Math.floor(Date.now() / 1000), values);
-      setVersion(h.version);
-    };
-    record();
-    const timer = setInterval(record, 1000);
-    return () => clearInterval(timer);
-  }, [identity]);
-  return useMemo(() => ({ history: ref.current!.history, version }), [version, identity]);
-}
-
