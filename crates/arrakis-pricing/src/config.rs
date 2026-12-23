@@ -104,6 +104,11 @@ pub struct IndexConfig {
     pub max_deviation: Decimal,
     #[serde(default)]
     pub weighting: Weighting,
+    /// The most one source may weigh (0.4 is 40%), what is over spread over
+    /// the others in proportion; with too few sources to keep under it, they
+    /// count equally.
+    #[serde(default)]
+    pub max_weight: Option<Decimal>,
     /// Fewer sources in sync than this: no index.
     #[serde(default = "default_min_sources")]
     pub min_sources: usize,
@@ -196,6 +201,7 @@ pub struct IndexPlan {
     pub sources: Vec<BookSpec>,
     pub max_deviation: Decimal,
     pub weighting: Weighting,
+    pub max_weight: Option<Decimal>,
     pub min_sources: usize,
     pub also: Vec<String>,
 }
@@ -241,6 +247,22 @@ impl PricingConfig {
                 return Err(invalid(format!("index {} has no sources", i.name)));
             }
             positive(i.max_deviation, &format!("index {} max_deviation", i.name))?;
+            if let Some(w) = i.max_weight
+                && (w <= Decimal::ZERO || w > Decimal::ONE)
+            {
+                return Err(invalid(format!(
+                    "index {} max_weight must be in (0, 1]",
+                    i.name
+                )));
+            }
+            if i.min_sources > i.sources.len() {
+                return Err(invalid(format!(
+                    "index {} min_sources {} is more than its {} sources",
+                    i.name,
+                    i.min_sources,
+                    i.sources.len()
+                )));
+            }
             let sources = i
                 .sources
                 .iter()
@@ -259,6 +281,7 @@ impl PricingConfig {
                 sources,
                 max_deviation: i.max_deviation,
                 weighting: i.weighting,
+                max_weight: i.max_weight,
                 min_sources: i.min_sources.max(1),
                 also: i.also.clone(),
             });
@@ -445,6 +468,28 @@ mod tests {
             )
             .unwrap_err()
             .contains("mixes base")
+        );
+        assert!(
+            refused(
+                r#"[[indexes]]
+            name = "X"
+            quote = "USDT"
+            max_weight = 0
+            sources = ["binance:spot:depth:BTCUSDT"]"#
+            )
+            .unwrap_err()
+            .contains("max_weight")
+        );
+        assert!(
+            refused(
+                r#"[[indexes]]
+            name = "X"
+            quote = "USDT"
+            min_sources = 2
+            sources = ["binance:spot:depth:BTCUSDT"]"#
+            )
+            .unwrap_err()
+            .contains("min_sources")
         );
         assert!(
             refused(

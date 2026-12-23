@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 
 use crate::config::{BookSpec, Plan, Weighting};
-use crate::depth::{Side, after_fee, median, sweep, value_within};
+use crate::depth::{Side, after_fee, cap_weights, median, sweep, value_within};
 use crate::fx::Rates;
 use crate::output::{
     BookQuote, Depth, IndexPrice, IndexSource, Liquidity, MarkPrice, PriceUpdate, SourceStatus,
@@ -388,15 +388,31 @@ impl PricingEngine {
         }
         let mut index = None;
         if included >= plan.min_sources && !total.is_zero() {
-            // One division at the end, so equal weights give the exact mean.
+            let over_cap = plan
+                .max_weight
+                .filter(|cap| raw.iter().any(|w| *w > *cap * total));
             let mut sum = Decimal::ZERO;
-            for (s, w) in sources.iter_mut().zip(&raw) {
-                s.weight = *w / total;
-                if let Some(p) = s.price.filter(|_| s.status == SourceStatus::Included) {
-                    sum += p.get() * *w;
+            match over_cap {
+                // One division at the end, so equal weights give the exact mean.
+                None => {
+                    for (s, w) in sources.iter_mut().zip(&raw) {
+                        s.weight = *w / total;
+                        if let Some(p) = s.price.filter(|_| s.status == SourceStatus::Included) {
+                            sum += p.get() * *w;
+                        }
+                    }
+                    index = Some(Price::new(sum / total));
+                }
+                Some(cap) => {
+                    for (s, w) in sources.iter_mut().zip(cap_weights(&raw, cap)) {
+                        s.weight = w;
+                        if let Some(p) = s.price.filter(|_| s.status == SourceStatus::Included) {
+                            sum += p.get() * w;
+                        }
+                    }
+                    index = Some(Price::new(sum));
                 }
             }
-            index = Some(Price::new(sum / total));
         }
         let converted = index
             .map(|p| {

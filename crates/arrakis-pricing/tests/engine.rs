@@ -386,3 +386,34 @@ fn liquidity_weighting_favours_the_deeper_book() {
         "{json}"
     );
 }
+
+#[test]
+fn a_weight_cap_holds_the_deepest_book_back() {
+    let text = CONFIG.replace(
+        "max_deviation = 0.01",
+        "max_deviation = 0.01\n    weighting = \"liquidity\"\n    max_weight = 0.6",
+    );
+    let cfg: PricingConfig = toml::from_str(&text).unwrap();
+    let mut e = PricingEngine::new(cfg.plan().unwrap());
+    snapshot(&mut e, "binance:spot:depth:BTCUSDT", dec!(100000), dec!(1));
+    e.apply_book(
+        &topic("kraken:spot:depth:BTCUSD"),
+        &BookUpdate::Snapshot(BookLevels {
+            symbol: Symbol::new("BTCUSD"),
+            bids: levels(&[(dec!(100095), dec!(3000))]),
+            asks: levels(&[(dec!(100105), dec!(3000))]),
+            update_id: 1,
+            event_time: at(1),
+        }),
+    );
+    let i = index(&e.take_updates(at(0)));
+    // 3/4 by liquidity, held to 60%; Binance gets the other 40%.
+    assert_eq!(i.sources[1].weight, dec!(0.6));
+    assert_eq!(i.sources[0].weight, dec!(0.4));
+    let binance = i.sources[0].price.unwrap().get();
+    let kraken = i.sources[1].price.unwrap().get();
+    assert_eq!(
+        i.index.unwrap().get(),
+        binance * dec!(0.4) + kraken * dec!(0.6)
+    );
+}

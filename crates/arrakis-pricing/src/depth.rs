@@ -90,6 +90,55 @@ pub fn median(mut values: Vec<Decimal>) -> Option<Decimal> {
     })
 }
 
+/// Weights as shares of 1, none over `cap`: a source over it is held at
+/// it and the rest is shared by the others in proportion, until none is
+/// over. Zero weights stay zero. When `cap` cannot hold (fewer positive
+/// weights than 1 / `cap`), they count equally.
+pub fn cap_weights(raw: &[Decimal], cap: Decimal) -> Vec<Decimal> {
+    let positive = raw.iter().filter(|w| **w > Decimal::ZERO).count();
+    if positive == 0 {
+        return vec![Decimal::ZERO; raw.len()];
+    }
+    if cap * Decimal::from(positive) < Decimal::ONE {
+        let share = Decimal::ONE / Decimal::from(positive);
+        return raw
+            .iter()
+            .map(|w| {
+                if *w > Decimal::ZERO {
+                    share
+                } else {
+                    Decimal::ZERO
+                }
+            })
+            .collect();
+    }
+    let mut capped = vec![false; raw.len()];
+    loop {
+        let held = capped.iter().filter(|c| **c).count();
+        let left = Decimal::ONE - cap * Decimal::from(held);
+        let free: Decimal = raw
+            .iter()
+            .zip(&capped)
+            .filter(|(_, c)| !**c)
+            .map(|(w, _)| *w)
+            .sum();
+        let mut changed = false;
+        for (w, c) in raw.iter().zip(capped.iter_mut()) {
+            if !*c && *w > Decimal::ZERO && *w * left / free > cap {
+                *c = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return raw
+                .iter()
+                .zip(&capped)
+                .map(|(w, c)| if *c { cap } else { *w * left / free })
+                .collect();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rust_decimal_macros::dec;
@@ -188,5 +237,26 @@ mod tests {
             median(vec![dec!(4), dec!(1), dec!(3), dec!(2)]),
             Some(dec!(2.5))
         );
+    }
+
+    #[test]
+    fn capped_weights_spread_the_excess_in_proportion() {
+        // 60 / 30 / 10 under a 50% cap: 50, then 50 shared 3:1.
+        let w = cap_weights(&[dec!(60), dec!(30), dec!(10), dec!(0)], dec!(0.5));
+        assert_eq!(w, [dec!(0.5), dec!(0.375), dec!(0.125), dec!(0)]);
+        // Under the cap already: plain shares.
+        assert_eq!(
+            cap_weights(&[dec!(1), dec!(3)], dec!(0.8)),
+            [dec!(0.25), dec!(0.75)]
+        );
+        // Two sources cannot both stay under 40%: equal.
+        assert_eq!(
+            cap_weights(&[dec!(9), dec!(1)], dec!(0.4)),
+            [dec!(0.5), dec!(0.5)]
+        );
+        // Capping one can push another over: both held.
+        let w = cap_weights(&[dec!(50), dec!(40), dec!(5), dec!(5)], dec!(0.4));
+        assert_eq!(w, [dec!(0.4), dec!(0.4), dec!(0.1), dec!(0.1)]);
+        assert_eq!(cap_weights(&[dec!(0)], dec!(0.5)), [dec!(0)]);
     }
 }

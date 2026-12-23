@@ -1,6 +1,11 @@
 # Pricing config for the deployed host: what `arrakis pricing run` prices,
 # from the topics deploy/marketdata.toml publishes.
 #
+# Indexes are weighted by each book's value within [depth].band of its mid,
+# no source over max_weight, so a thin venue barely moves them and no one
+# venue makes them; a stablecoin book can sit unchanged for minutes, so books
+# are left out for being out of sync, never for being quiet.
+#
 # Every source book also gets its own quote: best bid/ask, the average price
 # of taking [depth].notional from each side, the value within [depth].band of
 # the mid, and all of them after the venue's taker fee.
@@ -32,6 +37,9 @@ book = "max:spot:depth:USDTTWD"
 name = "BTCUSDT"
 quote = "USDT"
 also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
 sources = [
   "binance:spot:depth:BTCUSDT",
   "binance:spot:depth:BTCUSDC",
@@ -45,6 +53,9 @@ sources = [
 name = "ETHUSDT"
 quote = "USDT"
 also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
 sources = [
   "binance:spot:depth:ETHUSDT",
   "binance:spot:depth:ETHUSDC",
@@ -58,6 +69,9 @@ sources = [
 name = "XRPUSDT"
 quote = "USDT"
 also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
 sources = [
   "binance:spot:depth:XRPUSDT",
   "binance:spot:depth:XRPUSDC",
@@ -70,6 +84,9 @@ sources = [
 name = "SOLUSDT"
 quote = "USDT"
 also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
 sources = [
   "binance:spot:depth:SOLUSDT",
   "binance:spot:depth:SOLUSDC",
@@ -83,6 +100,9 @@ name = "USDCUSDT"
 quote = "USDT"
 also = ["TWD"]
 max_deviation = 0.002
+weighting = "liquidity"
+max_weight = 0.5
+min_sources = 2
 sources = [
   "binance:spot:depth:USDCUSDT",
   "kraken:spot:depth:USDCUSDT",
