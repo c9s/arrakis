@@ -15,7 +15,7 @@ export const PRICING_PAGES: { title: string; question: string; href?: string }[]
   { title: "Index", question: "What is each asset worth now, and can the price be trusted?", href: "/pricing" },
   { title: "Execution", question: "Where to trade N USD, and at what cost?", href: "/pricing/execution" },
   { title: "Derivatives", question: "How far are contracts from spot?", href: "/pricing/derivatives" },
-  { title: "Spreads", question: "Do cross-venue spreads pay after fees?" },
+  { title: "Spreads", question: "Do cross-venue spreads pay after fees?", href: "/pricing/spreads" },
   { title: "FX", question: "Are the conversion rates and stablecoin pegs steady?" },
   { title: "Health", question: "Can the prices shown be trusted right now?" },
 ];
