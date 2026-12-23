@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { PricingNav } from "@/dashboards/pricing/PricingNav";
 import { PricingProvider } from "@/lib/pricing/react";
@@ -11,7 +11,9 @@ export default async function PricingLayout({ children }: { children: ReactNode 
   const url = process.env.PRICING_URL || undefined;
   return (
     <PricingProvider url={url}>
-      <PricingNav />
+      <Suspense>
+        <PricingNav />
+      </Suspense>
       {children}
     </PricingProvider>
   );
