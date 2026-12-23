@@ -22,12 +22,12 @@ export function defaultPricingUrl(): string {
 }
 
 /**
- * One client for the pricing pages. Every index is held for as long as the
+ * One client for the pricing pages. Every index and mark is held for as long as the
  * pages are open, so their history carries across pages.
  */
 export function PricingProvider({ url, children }: { url?: string; children: ReactNode }) {
   const [client] = useState(
-    () => new PricingClient(url ?? defaultPricingUrl, { keep: (topic) => topic.startsWith("index:") }),
+    () => new PricingClient(url ?? defaultPricingUrl, { keep: (topic) => topic.startsWith("index:") || topic.startsWith("mark:") }),
   );
   useEffect(() => {
     client.start();

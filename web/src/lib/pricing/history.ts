@@ -63,7 +63,8 @@ export function bps(price: number | undefined, reference: number | undefined): n
  * The numbers worth keeping from a value:
  * - index: `index`, `median`, `fx:<currency>`, and per source (by depth
  *   topic) `dev:<source>` (bps from the index) and `w:<source>` (weight);
- * - mark: `mark`, `index`, `contract_mid`, `last_trade`, `basis_bps`;
+ * - mark: `mark`, `index`, `contract_mid`, `last_trade`, `basis_bps` (the averaged
+ *   basis), `premium_bps` (contract mid vs index now);
  * - book: `mid`, `spread_bps`.
  */
 export function sample(value: PriceValue): Record<string, number | undefined> {
@@ -87,6 +88,7 @@ export function sample(value: PriceValue): Record<string, number | undefined> {
         contract_mid: num(value.contract_mid),
         last_trade: num(value.last_trade),
         basis_bps: basis !== undefined && index ? (basis / index) * 10_000 : undefined,
+        premium_bps: bps(num(value.contract_mid), index),
       };
     }
     case "book": {

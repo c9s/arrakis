@@ -293,3 +293,46 @@
 .axisText { fill: var(--muted); font-size: 10px; font-family: var(--font-mono), monospace; }
 .selectedLine { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; }
 .hoverLine { stroke: var(--text); stroke-width: 1; opacity: 0.6; }
+
+/* Derivatives. */
+.cardButton { text-align: left; font: inherit; cursor: pointer; }
+.cardButton[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.polarity { font-size: 10px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+.above { color: #f4a37a; border-color: #5c3a26; }
+.below { color: #84b9f3; border-color: #24405e; }
+
+.method { display: flex; flex-direction: column; gap: 10px; padding: 18px 12px 8px; }
+.methodLine { position: relative; height: 34px; margin: 0 8px; border-bottom: 1px solid var(--line); }
+.methodIndex {
+  position: absolute;
+  bottom: -5px;
+  width: 1px;
+  height: 30px;
+  background: var(--muted);
+}
+.methodIndex span {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.methodDot {
+  position: absolute;
+  bottom: -6px;
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 2px solid var(--muted);
+}
+.methodChosen { z-index: 1; background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
+
+.kv { display: grid; grid-template-columns: 1fr; margin: 0; }
+.kv div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-top: 1px solid var(--line-soft); font-size: 12px; }
+.kv div:first-child { border-top: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }

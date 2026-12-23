@@ -19,14 +19,14 @@ and holds every index for as long as they are open, so the charts, which
 draw from history kept in the browser (one point a second, up to an hour;
 the service sends only the latest value), carry across pages.
 
-Six pages, one question each (built: Index, Execution). The asset in view is
+Six pages, one question each (built: Index, Execution, Derivatives). The asset in view is
 kept in the URL (`?asset=`) and carried across pages.
 
 | page | question |
 |---|---|
 | Index | What is each asset worth now, and can the price be trusted? (cards; venue × index deviation matrix; per index: index and median, each source vs the index in bps, weights, sources with their books' spread, liquidity and age) |
 | Execution | Where to trade N USD, and at what cost? (the best venue first; each venue's cost vs the index split into venue, half spread, book impact and fee, from full order books swept client-side; cost by order size on a log scale, ending where a book runs out; cumulative depth within 1% stacked by venue) |
-| Derivatives | How far are contracts from spot? |
+| Derivatives | How far are contracts from spot? (a card per perpetual: mark, premium now, averaged basis, premium sparkline; the selected one's mark as the median of its three candidates on one price line, its contract book, prices and premium vs basis over time) |
 | Spreads | Do cross-venue spreads pay after fees? |
 | FX | Are the conversion rates and stablecoin pegs steady? |
 | Health | Can the prices shown be trusted right now? |
