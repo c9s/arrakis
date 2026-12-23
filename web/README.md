@@ -19,7 +19,7 @@ and holds every index for as long as they are open, so the charts, which
 draw from history kept in the browser (one point a second, up to an hour;
 the service sends only the latest value), carry across pages.
 
-Six pages, one question each (built: Index, Execution, Derivatives, Spreads, FX). The asset in view is
+Six pages, one question each (all built). The asset in view is
 kept in the URL (`?asset=`) and carried across pages.
 
 | page | question |
@@ -29,7 +29,7 @@ kept in the URL (`?asset=`) and carried across pages.
 | Derivatives | How far are contracts from spot? (a card per perpetual: mark, premium now, averaged basis, premium sparkline; the selected one's mark as the median of its three candidates on one price line, its contract book, prices and premium vs basis over time) |
 | Spreads | Do cross-venue spreads pay after fees? (the best pair now, net and before fees; a buy-row × sell-column matrix of net bps at the top of book or over the depth notional, fees on or off; a pair and its reverse over time, recorded in the page, with the share of time it paid) |
 | FX | Are the conversion rates and stablecoin pegs steady? (the rates the service converts with: USDC→USDT from the Binance book, USDT→TWD from MAX's, and the USD = USDC peg checked against USD/USDT pairs on one venue; USDT/TWD and USDC vs par over time; USDC/USDT by venue; how each currency reaches USDT and TWD) |
-| Health | Can the prices shown be trusted right now? |
+| Health | Can the prices shown be trusted right now? (a verdict and each index's state; per source, whether it was counted in its index over 5 min, 15 min or 1 h since the visit started; every source with its state, distance from the index, weight, book age, updates a second and resyncs from the market data service, the ones to look at first; the pricing and market data services' `/stats`, read through the web server's `/api/stats/<service>` since they send no CORS headers; this browser's connection) |
 
 Developing against production prices, read-only, through an SSH tunnel:
 

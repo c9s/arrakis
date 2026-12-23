@@ -21,6 +21,10 @@ export class PriceTopic {
   gaps = 0;
   /** When the last frame arrived (client clock). */
   lastAt?: number;
+  /** Frames applied, and in the last full second. */
+  messages = 0;
+  rate = 0;
+  windowCount = 0;
 
   constructor(
     readonly key: string,
@@ -67,6 +71,7 @@ export class PricingClient {
   private attempt = 0;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private pingTimer?: ReturnType<typeof setInterval>;
+  private rateTimer?: ReturnType<typeof setInterval>;
   private nextId = 1;
   private versions = 0;
   private readonly pending = new Map<number, Pending>();
@@ -102,6 +107,25 @@ export class PricingClient {
     this.attempt = 0;
     this.resolvedUrl = typeof this.url === "function" ? this.url() : this.url;
     this.connect();
+    this.rateTimer = setInterval(() => this.tickRates(), 1000);
+  }
+
+  /** Every held topic, in key order. */
+  allStates(): PriceTopic[] {
+    return [...this.states.values()].sort((a, b) => a.key.localeCompare(b.key));
+  }
+
+  private tickRates(): void {
+    let changed = false;
+    for (const state of this.states.values()) {
+      if (state.rate !== state.windowCount) {
+        state.rate = state.windowCount;
+        state.version = ++this.versions;
+        changed = true;
+      }
+      state.windowCount = 0;
+    }
+    if (changed) this.notify();
   }
 
   stop(): void {
@@ -109,6 +133,7 @@ export class PricingClient {
     this.running = false;
     clearTimeout(this.reconnectTimer);
     clearInterval(this.pingTimer);
+    clearInterval(this.rateTimer);
     const ws = this.ws;
     this.ws = null;
     ws?.close(1000, "client stopped");
@@ -318,6 +343,8 @@ export class PricingClient {
     }
     state.seq = frame.seq;
     state.lastAt = this.opts.now();
+    state.messages++;
+    state.windowCount++;
     state.value = frame.value;
     if (frame.value) state.history.record(Math.floor(frame.value.at / 1000), sample(frame.value));
     state.version = ++this.versions;
