@@ -31,6 +31,7 @@ broadcast_capacity = 1024
 trade_history = 200
 
 # Majors everywhere: BTC, ETH, XRP, SOL, and the USDC/USDT stablecoin rate.
+# Binance spot also has the majors against USDC, to compare with Backpack.
 
 [marketdata.feeds.binance]
 klines = [
@@ -39,10 +40,14 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "BTCUSDC", interval = "1m" },
+  { symbol = "ETHUSDC", interval = "1m" },
+  { symbol = "XRPUSDC", interval = "1m" },
+  { symbol = "SOLUSDC", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
 
 [marketdata.feeds.binance-futures]
 klines = [
