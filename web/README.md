@@ -1,0 +1,68 @@
+# arrakis web
+
+Dashboards over the market data service's `/ws` (Next.js + TypeScript). The
+WebSocket URL is `MARKETDATA_URL`, read on the server per request, so one build
+serves any host.
+
+```sh
+npm ci
+MARKETDATA_URL=ws://127.0.0.1:50051/ws npm run dev
+npm run typecheck && npm test && npm run build
+```
+
+## Performance
+
+Target: `/markets` and `/compare` at 1440×900 with the refresh setting at
+100 ms keep the main thread's long tasks under **50 ms in total in every
+second**, and drop no data on screen.
+
+`npm run perf` (`scripts/perf.mjs`) measures it in headless Chromium driven by
+Playwright, against a running build:
+
+```sh
+npx playwright-core install chromium-headless-shell   # once
+npm run build
+PORT=3100 MARKETDATA_URL=wss://md.spicetick.trade/ws npm start &
+npm run perf -- --base http://localhost:3100            # --cpu 4 for a slower machine
+```
+
+For each page it opens a 1440×900 window with the refresh at 100 ms
+(`--refresh`), waits for the topics and 15 s of warmup (snapshots, kline
+history, first paint), then measures 60 s (`--seconds`):
+
+- **Long tasks**: a `PerformanceObserver` for `longtask` entries (main-thread
+  tasks over 50 ms). Their time is summed per wall-clock second (a task over a
+  second boundary is split); the worst second must stay under `--budget`
+  (50 ms). Also printed: all main-thread work per second (CDP `TaskDuration`),
+  long or not, to show the headroom.
+- **Dropped data**: the client's own counters over the run must not move:
+  `gaps` (a `seq` jump it saw and resubscribed for), `resyncs` (a snapshot the
+  server sent because the page read too slowly) and closed connections.
+- **Screen lag**: each order book and trades panel renders the version of its
+  topic as `data-version`. The probe records when every update arrives; every
+  50 ms it ages the oldest update a panel does not show yet. The newest data
+  must be on screen within the refresh interval + 100 ms (200 ms), so the
+  throttle never holds the last update of a burst back.
+
+It exits 1 when a page misses any of these, or on an uncaught page error.
+`--json` prints the results as JSON. The client is on `window.__arrakis` for
+the probe (and the console).
+
+Results (Apple Silicon, production feed, 2026-12-23, 100–300 updates/s per
+page; each 60 s unless noted):
+
+| page | CPU | long tasks, worst second | main thread busy | gaps / resyncs / disconnects | screen lag max |
+|---|---|---|---|---|---|
+| /markets | ×1 | 0 ms | 108 ms/s | 0 / 0 / 0 | 94 ms |
+| /compare | ×1 | 0 ms | 149 ms/s | 0 / 0 / 0 | 101 ms |
+| /markets | ×4 | 0 ms | 63 ms/s | 0 / 0 / 0 | 95 ms |
+| /compare | ×4 | 0 ms | 61 ms/s | 0 / 0 / 0 | 95 ms |
+| /markets | ×10 (20 s) | 0 ms | 147 ms/s | 0 / 0 / 0 | 92 ms |
+| /compare | ×10 (20 s) | 0 ms | 193 ms/s | 0 / 0 / 0 | 94 ms |
+
+At ×20 `/markets` misses the budget (182 ms in its worst second, after a
+reconnect re-sent every snapshot). Before the fix in `throttle.ts` (timers
+called unbound) the trailing render after a burst threw "Illegal invocation"
+in the browser and never happened, and the throw kept the remaining listeners
+of that frame from hearing about the update: the screen stayed on older data
+until the next update.

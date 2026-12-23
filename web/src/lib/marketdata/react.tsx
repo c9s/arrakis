@@ -25,6 +25,8 @@ export function MarketDataProvider({ url, children }: { url?: string; children: 
   const [client] = useState(() => new MarketDataClient(url ?? defaultUrl));
   useEffect(() => {
     client.start();
+    // For scripts/perf.mjs (and the console): counters such as gaps and resyncs.
+    (window as { __arrakis?: MarketDataClient }).__arrakis = client;
     return () => client.stop();
   }, [client]);
   return <ClientContext.Provider value={client}>{children}</ClientContext.Provider>;

@@ -473,7 +473,16 @@ export class MarketDataClient {
     this.notifyQueued = true;
     this.opts.schedule(() => {
       this.notifyQueued = false;
-      for (const listener of this.listeners) listener();
+      for (const listener of this.listeners) {
+        // One failing view must not keep the others from hearing about it.
+        try {
+          listener();
+        } catch (error) {
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
+      }
     });
   }
 }

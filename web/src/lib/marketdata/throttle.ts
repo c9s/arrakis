@@ -11,8 +11,9 @@ export class Throttle {
   constructor(
     private readonly minMs: number,
     private readonly now: () => number = () => performance.now(),
-    private readonly later: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
-    private readonly cancel: (timer: ReturnType<typeof setTimeout>) => void = clearTimeout,
+    private readonly later: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = (run, ms) =>
+      setTimeout(run, ms),
+    private readonly cancel: (timer: ReturnType<typeof setTimeout>) => void = (timer) => clearTimeout(timer),
   ) {}
 
   /** Calls `run` now if allowed, else once when the interval has passed. */
@@ -26,7 +27,9 @@ export class Throttle {
       run();
       return;
     }
-    this.timer = this.later(() => {
+    // Called unbound: the browser's setTimeout throws as a method of another object.
+    const later = this.later;
+    this.timer = later(() => {
       this.timer = undefined;
       this.last = this.now();
       run();
@@ -34,7 +37,8 @@ export class Throttle {
   }
 
   dispose(): void {
-    if (this.timer !== undefined) this.cancel(this.timer);
+    const cancel = this.cancel;
+    if (this.timer !== undefined) cancel(this.timer);
     this.timer = undefined;
   }
 }

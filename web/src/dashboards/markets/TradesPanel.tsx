@@ -47,7 +47,12 @@ export function TradesPanel({ market }: { market: Market }) {
   const buyShare = total > 0 ? flow!.buy / total : undefined;
 
   return (
-    <section aria-label="Trades" className={`${styles.panel} ${styles.trades}`}>
+    <section
+      aria-label="Trades"
+      className={`${styles.panel} ${styles.trades}`}
+      data-topic={market.trades}
+      data-version={state?.version}
+    >
       <div className={styles.head}>
         <h2 className={styles.title}>
           Trades

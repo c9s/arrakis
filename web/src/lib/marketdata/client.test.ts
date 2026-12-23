@@ -215,4 +215,30 @@ describe("MarketDataClient", () => {
     client.stop();
     expect(next.closed?.code).toBe(1000);
   });
+
+  it("tells every listener even when one throws, and still reports the error", () => {
+    const { client, ws } = connected();
+    const failure = new Error("listener failed");
+    let heard = 0;
+    const unlisten = client.listen(() => {
+      throw failure;
+    });
+    client.listen(() => heard++);
+    const reported: unknown[] = [];
+    const queue = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((run) => {
+      try {
+        run();
+      } catch (e) {
+        reported.push(e);
+      }
+    });
+    client.retain([BOOK]);
+    ws.push({ type: "book_snapshot", topic: BOOK, seq: 1, ...levels([["100", "1"]], [["101", "1"]], 1) });
+    expect(heard).toBe(1);
+    expect(reported).toContain(failure);
+    queue.mockRestore();
+    unlisten();
+    client.stop();
+  });
 });
+

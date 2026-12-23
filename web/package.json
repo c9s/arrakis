@@ -12,12 +12,14 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "perf": "node scripts/perf.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "playwright-core": "1.66.1",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   },

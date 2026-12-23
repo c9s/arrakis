@@ -70,4 +70,29 @@ describe("Throttle", () => {
     t.advance(200);
     expect(calls).toBe(3);
   });
+
+  it("calls the timer functions unbound, as the browser's setTimeout needs", () => {
+    // A browser's setTimeout throws "Illegal invocation" when called as a
+    // method of another object; this stands in for it.
+    const pending: (() => void)[] = [];
+    function later(this: unknown, run: () => void) {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+      pending.push(run);
+      return 1 as unknown as ReturnType<typeof setTimeout>;
+    }
+    function cancel(this: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    }
+    let now = 0;
+    const throttle = new Throttle(100, () => now, later, cancel);
+    let calls = 0;
+    throttle.offer(() => calls++);
+    now = 10;
+    throttle.offer(() => calls++);
+    expect(pending).toHaveLength(1);
+    pending[0]!();
+    expect(calls).toBe(2);
+    throttle.offer(() => calls++);
+    throttle.dispose();
+  });
 });

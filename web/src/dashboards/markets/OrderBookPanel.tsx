@@ -63,7 +63,12 @@ export function OrderBookPanel({ market }: { market: Market }) {
   );
 
   return (
-    <section aria-label="Order book" className={`${styles.panel} ${styles.book}`}>
+    <section
+      aria-label="Order book"
+      className={`${styles.panel} ${styles.book}`}
+      data-topic={market.depth}
+      data-version={state?.version}
+    >
       <div className={styles.head}>
         <h2 className={styles.title}>
           Order book<small>{market.symbol}</small>
