@@ -105,7 +105,28 @@ jobs:
       - if: steps.enabled.outputs.yes
         uses: actions/checkout@v7
         with:
-          sparse-checkout: deploy
+          fetch-depth: 0
+      # Release only what this push changed, so a web or pricing change does
+      # not restart the market data service (its streams, books and warmups).
+      # A manual run, or a push whose previous commit is unknown, releases all.
+      - name: what changed
+        id: changed
+        if: steps.enabled.outputs.yes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            printf 'marketdata=true\npricing=true\nweb=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          echo "$files"
+          pick() { printf '%s\n' "$files" | grep -E "$1" | grep -Ev "${2:-^$}" | head -1; }
+          # The binary is shared, but pricing-only crates never change how market data runs.
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-pricing(-service)?/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(web/|deploy/release\.sh$)')" ] && echo web=true >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
       - if: steps.enabled.outputs.yes
         uses: actions/download-artifact@v8
         with:
@@ -135,21 +156,25 @@ jobs:
         run: |
           v=$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}
           echo "VERSION=$v" >> "$GITHUB_ENV"
-          scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/marketdata-$v.tar.gz
-          # The pricing service runs the same binary, from its own release directory.
-          scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/pricing-$v.tar.gz
-          scp dist/web.tar.gz target:/opt/arrakis/incoming/web-$v.tar.gz
           scp deploy/release.sh target:/opt/arrakis/incoming/release.sh
+          if [ -n "$MARKETDATA" ]; then scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/marketdata-$v.tar.gz; fi
+          # The pricing service runs the same binary, from its own release directory.
+          if [ -n "$PRICING" ]; then scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/pricing-$v.tar.gz; fi
+          if [ -n "$WEB" ]; then scp dist/web.tar.gz target:/opt/arrakis/incoming/web-$v.tar.gz; fi
+        env:
+          MARKETDATA: ${{ steps.changed.outputs.marketdata }}
+          PRICING: ${{ steps.changed.outputs.pricing }}
+          WEB: ${{ steps.changed.outputs.web }}
       - name: activate marketdata
-        if: steps.enabled.outputs.yes
+        if: steps.enabled.outputs.yes && steps.changed.outputs.marketdata
         run: ssh target "bash /opt/arrakis/incoming/release.sh marketdata $VERSION /opt/arrakis/incoming/marketdata-$VERSION.tar.gz"
       - name: activate pricing
-        if: steps.enabled.outputs.yes
+        if: steps.enabled.outputs.yes && steps.changed.outputs.pricing
         # Skipped (with a note) until the host has the pricing unit: deploy/bootstrap.sh.
         run: |
           ssh target "if [ -d /opt/arrakis/pricing/releases ]; then bash /opt/arrakis/incoming/release.sh pricing $VERSION /opt/arrakis/incoming/pricing-$VERSION.tar.gz; else echo 'pricing not set up on this host (run deploy/bootstrap.sh as root); skipped'; rm -f /opt/arrakis/incoming/pricing-$VERSION.tar.gz; fi"
       - name: activate web
-        if: steps.enabled.outputs.yes
+        if: steps.enabled.outputs.yes && steps.changed.outputs.web
         run: ssh target "bash /opt/arrakis/incoming/release.sh web $VERSION /opt/arrakis/incoming/web-$VERSION.tar.gz"
       - name: cleanup
         if: always() && steps.enabled.outputs.yes

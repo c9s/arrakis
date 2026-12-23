@@ -34,9 +34,13 @@ sandboxing on, and read their release through the `deploy` group.
 
 ## How a release goes live
 
-`.github/workflows/deploy.yml` builds both on every push to main that touches
+`.github/workflows/deploy.yml` builds on every push to main that touches
 them, then (if the deploy secrets are set) uploads the tarballs and runs
-`release.sh <name> <version> <tarball>` over SSH as the `deploy` user:
+`release.sh <name> <version> <tarball>` over SSH as the `deploy` user, for
+each component the push changed: market data for crates other than
+`arrakis-pricing*`, `Cargo.*`, `marketdata.toml`; pricing for crates, `Cargo.*`,
+`pricing.toml`; web for `web/`; all three for `release.sh` or a manual run
+(`workflow_dispatch`). So a web or pricing change never restarts market data.
 
 1. unpack to `releases/<version>` and point `current` at it;
 2. write `restart`: `arrakis-restart@<name>.path` sees it and restarts the
