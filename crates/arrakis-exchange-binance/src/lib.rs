@@ -24,6 +24,7 @@
 
 mod convert;
 mod depth;
+mod feed;
 mod model;
 mod rest;
 mod stream;

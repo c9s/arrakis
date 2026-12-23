@@ -87,6 +87,13 @@ impl WsConnection {
         Ok(())
     }
 
+    /// Takes over from a connection to the same stream that already
+    /// reported [`ConnectionState::Connected`] (a planned handover): errors
+    /// after this are reported as disconnects, without a second `Connected`.
+    pub fn assume_connected(&mut self) {
+        self.connected = true;
+    }
+
     pub fn is_connected(&self) -> bool {
         self.connected
     }

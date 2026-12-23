@@ -60,7 +60,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | ドメイン型：マーケット、注文、約定、ローソク足、残高、そして `Event` と `Command` メッセージ |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、コマンド実行、イベント出力、指数バックオフによる再接続、差分ストリームとスナップショットによる板（`diff_book`、Binance と Backpack で共用） |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現物、クロス／分離マージン、USDT-M 無期限先物（片方向ポジション、reduce-only）：署名付き REST、マーケット stream、板（depth）同期、アカウント stream（現物は WebSocket API、マージンは margin listen key V2、先物は `/private` の futures listen key） |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現物、クロス／分離マージン、USDT-M 無期限先物（片方向ポジション、reduce-only）：署名付き REST、マーケット stream（Binance の 24 時間制限の前に新しい接続へ引き継ぎ、板の再同期なし）、板（depth）同期、アカウント stream（現物は WebSocket API、マージンは margin listen key V2、先物は `/private` の futures listen key） |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現物と M ウォレット（マージン）：API v3（キーごとに単調増加する nonce）、公開および認証済み WebSocket、update id で連続性を確かめる板 |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現物（API v5 統合アカウント）：署名付き REST、公開・プライベート WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現物：署名付き REST（passphrase は `<PREFIX>_API_PASSPHRASE` から）、トークンで接続する公開・プライベート WebSocket |

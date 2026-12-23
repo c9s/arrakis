@@ -69,7 +69,7 @@ shape:
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | Domain types: markets, orders, trades, klines, balances; the `Event` and `Command` messages |
 | [`arrakis-exchange`](crates/arrakis-exchange) | The `ExchangeApi` trait, command execution, event sinks, reconnect with backoff, order books from diff streams and snapshots (`diff_book`, shared by Binance and Backpack) |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin, USDT-M futures (perpetuals, one-way mode, reduce-only): signed REST, market streams, user data streams (WebSocket API for spot, margin listen key V2 for margin, futures listen key on the `/private` host) |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin, USDT-M futures (perpetuals, one-way mode, reduce-only): signed REST, market streams (a new connection takes over before Binance's 24-hour limit, keeping order books in sync), user data streams (WebSocket API for spot, margin listen key V2 for margin, futures listen key on the `/private` host) |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket, order books checked by update id |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |

@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use arrakis_exchange::diff_book::{Chain, DiffBooks};
+use tokio::time::Instant;
+
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
@@ -16,7 +17,8 @@ use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 
 use crate::convert;
-use crate::depth::{DepthSource, parse_depth_message};
+use crate::depth::DepthSource;
+use crate::feed::{MarketFeed, Out};
 use crate::model::ListenKey;
 use crate::model::{
     CombinedMessage, ExecutionReport, FuturesOrderUpdate, OutboundAccountPosition, UserEventType,
@@ -115,6 +117,26 @@ pub(crate) async fn run_futures_market_stream(
     futures_util::future::join_all(streams).await;
 }
 
+/// Binance ends a market connection after 24 hours. Before that, the stream
+/// hands over to a new connection, so the order books stay in sync.
+const HANDOVER_AFTER: Duration = Duration::from_secs(23 * 60 * 60);
+
+/// How long both connections stay open during a handover. The new one's
+/// messages are held meanwhile, then replayed once the old one is closed:
+/// what both delivered is dropped as a repeat (see [`MarketFeed`]).
+const HANDOVER_OVERLAP: Duration = Duration::from_secs(5);
+
+/// When a handover fails to connect, the old connection carries on and a
+/// handover is tried again after this.
+const HANDOVER_RETRY: Duration = Duration::from_secs(60);
+
+/// The connection taking over, while both are open.
+struct Handover {
+    ws: WsConnection,
+    held: Vec<String>,
+    switch_at: Instant,
+}
+
 async fn market_connection(
     url: &str,
     idle: Duration,
@@ -124,43 +146,89 @@ async fn market_connection(
     let mut ws = WsConnection::connect(url, ws_options(idle)).await?;
     tracing::info!(session = %sink.session(), "binance market stream connected");
     ws.mark_connected(sink).await?;
-    let chain = if depth.futures {
-        Chain::PrevId
-    } else {
-        Chain::FirstId
-    };
-    let mut books = DiffBooks::new("binance", chain);
+    let mut feed = MarketFeed::new(depth.futures);
     let mut snapshots = FuturesUnordered::new();
+    let mut handover_at = Instant::now() + HANDOVER_AFTER;
+    let mut handover: Option<Handover> = None;
     loop {
-        let step = tokio::select! {
-            text = ws.recv(sink) => {
-                let text = text?;
-                match parse_depth_message(&text) {
-                    Ok(Some(diff)) => books.on_diff(diff),
-                    Ok(None) => {
-                        match parse_market_message(&text) {
-                            Ok(Some(event)) => sink.market(event).await?,
-                            Ok(None) => {}
-                            Err(e) => tracing::warn!(error = %e, message = %text, "bad market message"),
-                        }
-                        continue;
+        let switch_at = handover.as_ref().map(|h| h.switch_at);
+        let out = tokio::select! {
+            text = ws.recv(sink) => feed.on_text(&text?),
+            Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
+                feed.on_snapshot(symbol, result)
+            }
+            () = tokio::time::sleep_until(handover_at), if handover.is_none() => {
+                match WsConnection::connect(url, ws_options(idle)).await {
+                    Ok(next) => {
+                        handover = Some(Handover {
+                            ws: next,
+                            held: Vec::new(),
+                            switch_at: Instant::now() + HANDOVER_OVERLAP,
+                        });
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, message = %text, "bad depth message");
-                        continue;
+                        tracing::warn!(session = %sink.session(), error = ?e, "binance market handover failed to connect; retrying");
+                        handover_at = Instant::now() + HANDOVER_RETRY;
                     }
                 }
+                continue;
             }
-            Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
-                books.on_snapshot(symbol, result)
+            text = recv_handover(&mut handover, sink) => {
+                match text {
+                    Ok(text) => {
+                        if let Some(h) = handover.as_mut() {
+                            h.held.push(text);
+                        }
+                    }
+                    Err(StreamError::SinkClosed) => return Err(StreamError::SinkClosed),
+                    Err(e) => {
+                        tracing::warn!(session = %sink.session(), error = ?e, "binance market handover connection dropped; retrying");
+                        handover = None;
+                        handover_at = Instant::now() + HANDOVER_RETRY;
+                    }
+                }
+                continue;
+            }
+            () = sleep_until_some(switch_at) => {
+                let Some(Handover { ws: mut next, held, .. }) = handover.take() else {
+                    continue;
+                };
+                next.assume_connected();
+                // Dropping the old connection closes it.
+                ws = next;
+                handover_at = Instant::now() + HANDOVER_AFTER;
+                tracing::info!(session = %sink.session(), held = held.len(), "binance market stream handed over to a new connection");
+                let mut out = Out::default();
+                for text in &held {
+                    out.extend(feed.on_text(text));
+                }
+                out
             }
         };
-        for update in step.updates {
-            sink.market(MarketEvent::Book(update)).await?;
+        for event in out.events {
+            sink.market(event).await?;
         }
-        if let Some((symbol, delay)) = step.fetch {
+        for (symbol, delay) in out.fetch {
             snapshots.push(depth.fetch(symbol, delay));
         }
+    }
+}
+
+/// The next message on the connection taking over; never, without one.
+async fn recv_handover(
+    handover: &mut Option<Handover>,
+    sink: &EventSink,
+) -> Result<String, StreamError> {
+    match handover {
+        Some(h) => h.ws.recv(sink).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep_until_some(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

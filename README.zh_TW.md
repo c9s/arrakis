@@ -60,7 +60,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 |---|---|
 | [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連、由 diff 串流與 snapshot 維護的 order book（`diff_book`，Binance 與 Backpack 共用） |
-| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿、U 本位永續合約（單向持倉、reduce-only）：簽章 REST、行情 stream、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2，合約走 `/private` 的 futures listen key） |
+| [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿、U 本位永續合約（單向持倉、reduce-only）：簽章 REST、行情 stream（在 Binance 24 小時斷線前先換新連線接手，order book 不需重新同步）、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2，合約走 `/private` 的 futures listen key） |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket、以 update id 檢查連續性的 order book |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現貨：簽章 REST（passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供）、以 token 連線的公開與私有 WebSocket |
