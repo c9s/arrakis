@@ -10,6 +10,37 @@ MARKETDATA_URL=ws://127.0.0.1:50051/ws npm run dev
 npm run typecheck && npm test && npm run build
 ```
 
+## Pricing
+
+The Pricing pages (`/pricing`) read the pricing service's `/ws`, at
+`PRICING_URL` (also read per request; default: port 50061 on the page's
+host). One connection serves every pricing page (`app/pricing/layout.tsx`)
+and holds every index for as long as they are open, so the charts, which
+draw from history kept in the browser (one point a second, up to an hour;
+the service sends only the latest value), carry across pages.
+
+Six pages are planned, one question each; only Index is built:
+
+| page | question |
+|---|---|
+| Index | What is each asset worth now, and can the price be trusted? (cards; venue × index deviation matrix; per index: index and median, each source vs the index in bps, weights, sources with their books' spread, liquidity and age) |
+| Execution | Where to trade N USD, and at what cost? |
+| Derivatives | How far are contracts from spot? |
+| Spreads | Do cross-venue spreads pay after fees? |
+| FX | Are the conversion rates and stablecoin pegs steady? |
+| Health | Can the prices shown be trusted right now? |
+
+Developing against production prices, read-only, through an SSH tunnel:
+
+```sh
+ssh -N -L 50061:127.0.0.1:50061 root@HOST &
+PRICING_URL=ws://127.0.0.1:50061/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
+```
+
+Venue colors are fixed per exchange (`dashboards/pricing/pricing.ts`, checked
+for color-blind separation on the panel surface); a source quoted in another
+currency than its index is drawn dashed.
+
 ## Performance
 
 Target: `/markets` and `/compare` at 1440×900 with the refresh setting at

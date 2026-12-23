@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
  * One app-wide display choice, remembered in localStorage and shared by every
  * component that reads it (they all re-render when it changes).
  */
-function setting<T extends string | number>(key: string, choices: readonly T[], fallback: T, oldKeys: string[] = []) {
+export function setting<T extends string | number>(key: string, choices: readonly T[], fallback: T, oldKeys: string[] = []) {
   const listeners = new Set<() => void>();
   let current: T | undefined;
 
