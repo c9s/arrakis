@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from "react";
 
-import { groupMarkets, type Market, type VenueGroup } from "@/dashboards/markets/markets";
+import { groupMarkets, quoteFromTicker, type Market, type VenueGroup } from "@/dashboards/markets/markets";
 import { OrderBookPanel } from "@/dashboards/markets/OrderBookPanel";
 import { TradesPanel } from "@/dashboards/markets/TradesPanel";
 import mstyles from "@/dashboards/markets/markets.module.css";
-import { decimalsFor, fmt } from "@/lib/format";
+import { compact, decimalsFor, fmt, pct } from "@/lib/format";
 import { useConnection, useTopics } from "@/lib/marketdata/react";
 
 import { commonSymbols, compareQuotes, compareVenues, defaultVenues, symbolLabel } from "./compare";
@@ -111,6 +111,7 @@ export function CompareDashboard() {
 function Summary({ symbol, columns }: { symbol: string; columns: { group: VenueGroup; market: Market }[] }) {
   const depthStates = useTopics(columns.map((c) => c.market.depth ?? ""));
   const tradeStates = useTopics(columns.map((c) => c.market.trades ?? ""));
+  const tickerStates = useTopics(columns.map((c) => c.market.ticker ?? ""));
   const tops = depthStates.map((s) => (s?.status === "live" && s.book?.synced ? s.book.top(1) : undefined));
   const { rows, crossed } = compareQuotes(
     columns.map((c, i) => ({ venue: c.group.venue, bid: tops[i]?.bids[0]?.p, ask: tops[i]?.asks[0]?.p })),
@@ -139,11 +140,19 @@ function Summary({ symbol, columns }: { symbol: string; columns: { group: VenueG
               <th>Spread (bp)</th>
               <th>Mid vs avg (bp)</th>
               <th>Last</th>
+              <th>24h</th>
+              <th>24h high</th>
+              <th>24h low</th>
+              <th>24h volume</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
               const last = tradeStates[i]?.trades?.last;
+              const ticker = tickerStates[i]?.ticker;
+              const day = quoteFromTicker(ticker);
+              const dayTone = day?.change === undefined ? undefined : day.change > 0 ? "up" : day.change < 0 ? "down" : undefined;
+              const noTicker = columns[i]!.market.ticker ? "…" : "—";
               return (
                 <tr key={r.venue}>
                   <td>{columns[i]!.group.label}</td>
@@ -157,6 +166,12 @@ function Summary({ symbol, columns }: { symbol: string; columns: { group: VenueG
                   <td className={last ? (last.side === "buy" ? "up" : "down") : undefined}>
                     {last ? fmt(Number(last.price), decimals) : "—"}
                   </td>
+                  <td className={dayTone} title={columns[i]!.market.ticker ? undefined : "no ticker topic published"}>
+                    {day ? pct(day.change) : noTicker}
+                  </td>
+                  <td>{ticker ? fmt(Number(ticker.high), day!.decimals) : noTicker}</td>
+                  <td>{ticker ? fmt(Number(ticker.low), day!.decimals) : noTicker}</td>
+                  <td>{ticker ? compact(Number(ticker.volume)) : noTicker}</td>
                 </tr>
               );
             })}
@@ -164,7 +179,8 @@ function Summary({ symbol, columns }: { symbol: string; columns: { group: VenueG
         </table>
       </div>
       <p className={mstyles.note}>
-        Highlighted: the highest bid and the lowest ask across venues. Books shown only while in sync.
+        Highlighted: the highest bid and the lowest ask across venues. Books shown only while in sync. 24h: each
+        exchange&apos;s rolling ticker, volume in the base asset.
       </p>
     </section>
   );

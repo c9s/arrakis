@@ -105,6 +105,31 @@ pub struct WsKLine {
     pub x: bool,
 }
 
+/// `ticker` channel (`snapshot`, then `update` every few seconds): rolling 24h
+/// statistics. `V` is the volume converted to BTC, not in the quote asset;
+/// MAX sends neither a quote volume nor a trade count.
+#[derive(Debug, Deserialize)]
+pub struct WsTickerEvent {
+    #[serde(rename = "T")]
+    pub time: i64,
+    pub tk: WsTicker,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WsTicker {
+    #[serde(rename = "M")]
+    pub market: String,
+    #[serde(rename = "O")]
+    pub open: Decimal,
+    #[serde(rename = "H")]
+    pub high: Decimal,
+    #[serde(rename = "L")]
+    pub low: Decimal,
+    #[serde(rename = "C")]
+    pub close: Decimal,
+    pub v: Decimal,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct WsTradeEvent {
     #[serde(rename = "M")]

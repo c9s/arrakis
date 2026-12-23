@@ -80,7 +80,7 @@ pub struct Ticker {
     pub last: Price,
     /// Base asset traded in the window.
     pub volume: Quantity,
-    /// Quote asset traded in the window.
+    /// Quote asset traded in the window; 0 where the exchange does not say (MAX).
     pub quote_volume: Amount,
     /// Trades in the window; 0 where the exchange does not say.
     pub trade_count: u64,

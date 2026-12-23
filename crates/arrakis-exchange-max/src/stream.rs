@@ -6,6 +6,9 @@
 //! leave it are deleted). An update whose `fi` is not the previous `li` + 1,
 //! or a new book version `v`, is a gap: the book is reported stale and that
 //! market's book is resubscribed for a fresh snapshot.
+//!
+//! 24h tickers: the `ticker` channel, a snapshot and then an update every
+//! few seconds; MAX gives no quote volume or trade count (both 0).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
@@ -15,16 +18,16 @@ use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, Balance, BookLevels, BookTicker, BookUpdate, MarketEvent, MarketType, Price,
-    PriceLevel, PublicTrade, Quantity, Side, Subscription, Timestamp, TradeId,
+    AccountEvent, Amount, Balance, BookLevels, BookTicker, BookUpdate, MarketEvent, MarketType,
+    Price, PriceLevel, PublicTrade, Quantity, Side, Subscription, Ticker, Timestamp, TradeId,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 use crate::convert;
 use crate::model::{
-    Envelope, WsAccountEvent, WsBookEvent, WsError, WsKLineEvent, WsOrderEvent, WsTradeEvent,
-    WsTradeUpdateEvent,
+    Envelope, WsAccountEvent, WsBookEvent, WsError, WsKLineEvent, WsOrderEvent, WsTickerEvent,
+    WsTradeEvent, WsTradeUpdateEvent,
 };
 
 fn options() -> WsOptions {
@@ -65,10 +68,7 @@ pub(crate) fn subscribe_message(subs: &[Subscription]) -> Value {
                 Subscription::BookTicker { .. } => book_channel(&market, 1),
                 Subscription::Trade { .. } => json!({"channel": "trade", "market": market}),
                 Subscription::Depth { .. } => book_channel(&market, BOOK_DEPTH),
-                Subscription::Ticker { .. } => {
-                    tracing::error!(%market, "MAX 24h tickers are not supported yet; skipped");
-                    return None;
-                }
+                Subscription::Ticker { .. } => json!({"channel": "ticker", "market": market}),
             })
         })
         .collect();
@@ -279,6 +279,24 @@ impl Book {
     }
 }
 
+fn ticker(e: &WsTickerEvent) -> Ticker {
+    let t = &e.tk;
+    let updated_at = Timestamp::from_millis(e.time);
+    Ticker {
+        symbol: convert::symbol(&t.market),
+        open: Price::new(t.open),
+        high: Price::new(t.high),
+        low: Price::new(t.low),
+        last: Price::new(t.close),
+        volume: Quantity::new(t.v),
+        // Not sent (`V` is the volume in BTC).
+        quote_volume: Amount::ZERO,
+        trade_count: 0,
+        window_start: updated_at - Duration::from_secs(24 * 60 * 60),
+        updated_at,
+    }
+}
+
 pub(crate) fn parse_market_message(
     text: &str,
     books: &mut Books,
@@ -312,6 +330,10 @@ pub(crate) fn parse_market_message(
                     })
                 })
                 .collect()
+        }
+        Some("ticker") => {
+            let e: WsTickerEvent = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            vec![MarketEvent::Ticker(ticker(&e))]
         }
         Some("book") => {
             let e: WsBookEvent = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -481,6 +503,47 @@ mod tests {
         assert_eq!(
             msg["subscriptions"][2],
             json!({"channel": "trade", "market": "btcusdt"})
+        );
+    }
+
+    #[test]
+    fn ticker_subscription_and_messages() {
+        let msg = subscribe_message(&[Subscription::Ticker {
+            symbol: arrakis_types::Symbol::new("MAXTWD"),
+        }]);
+        assert_eq!(
+            msg["subscriptions"],
+            json!([{"channel": "ticker", "market": "maxtwd"}])
+        );
+
+        // Captured from wss://max-stream.maicoin.com/ws (2026-12-23).
+        let snapshot = r#"{"c":"ticker","M":"maxtwd","e":"snapshot","tk":{"M":"maxtwd","O":"1.9635","H":"2.0372","L":"1.851","C":"1.8928","v":"363608.33","V":"0.44365221"},"T":1798035979988}"#;
+        let update = r#"{"c":"ticker","M":"btcusdt","e":"update","tk":{"M":"btcusdt","O":"45324.1","H":"49540.2","L":"44971.42","C":"46761.72","v":"17.6509","V":"17.6509"},"T":1798035982379}"#;
+        let parse = |text| match parse_market_message(text, &mut Books::default()).unwrap() {
+            Parsed::Events(events) => match &events[..] {
+                [MarketEvent::Ticker(t)] => t.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        let t = parse(snapshot);
+        assert_eq!(t.symbol.as_str(), "MAXTWD");
+        assert_eq!(
+            (t.open.get(), t.high.get(), t.low.get(), t.last.get()),
+            (dec!(1.9635), dec!(2.0372), dec!(1.851), dec!(1.8928))
+        );
+        // `V` is the volume in BTC, not a quote volume: neither is taken from it.
+        assert_eq!(t.volume.get(), dec!(363608.33));
+        assert_eq!((t.quote_volume.get(), t.trade_count), (dec!(0), 0));
+        assert_eq!(t.updated_at.as_millis(), 1798035979988);
+        assert_eq!(
+            t.updated_at.as_millis() - t.window_start.as_millis(),
+            24 * 60 * 60 * 1000
+        );
+        let t = parse(update);
+        assert_eq!(
+            (t.symbol.as_str(), t.last.get()),
+            ("BTCUSDT", dec!(46761.72))
         );
     }
 

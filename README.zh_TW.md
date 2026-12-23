@@ -61,7 +61,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-types`](crates/arrakis-types) | 領域型別：市場、訂單、成交、K 線、餘額，以及 `Event` 與 `Command` 訊息 |
 | [`arrakis-exchange`](crates/arrakis-exchange) | `ExchangeApi` trait、指令執行、事件輸出、指數退避重連、由 diff 串流與 snapshot 維護的 order book（`diff_book`，Binance 與 Backpack 共用） |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance 現貨、全倉與逐倉槓桿、U 本位永續合約（單向持倉、reduce-only）：簽章 REST、行情 stream（在 Binance 24 小時斷線前先換新連線接手，order book 不需重新同步）、帳戶 stream（現貨走 WebSocket API，槓桿走 margin listen key V2，合約走 `/private` 的 futures listen key） |
-| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket、以 update id 檢查連續性的 order book |
+| [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX 現貨與 M 錢包（槓桿）：API v3（每把金鑰各自遞增的 nonce）、公開與驗證過的 WebSocket、以 update id 檢查連續性的 order book、24h ticker |
 | [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit 現貨（API v5 統一帳戶）：簽章 REST、公開與私有 WebSocket |
 | [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin 現貨：簽章 REST（passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供）、以 token 連線的公開與私有 WebSocket |
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現貨與全倉槓桿（API v5，`testnet = true` 為模擬交易）；passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供 |
@@ -221,7 +221,7 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 order book、公開成交與 24 小時滾動 ticker。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
 交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
 `binance-testnet:usdt_futures:depth:BTCUSDT`。24h ticker 目前支援 Binance、
-Kraken 與 Backpack，其他交易所會在啟動時拒絕。
+Kraken、MAX 與 Backpack，其他交易所會在啟動時拒絕。
 
 ```toml
 [sessions.binance]
@@ -338,7 +338,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
 - [x] WebSocket 行情服務（JSON，同一個 port）
 - [x] Web dashboard（Next.js）：即時行情、order book、串流健康狀態
-- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken 與 Backpack）
+- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken、MAX 與 Backpack）
 - [ ] 行情服務：策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態

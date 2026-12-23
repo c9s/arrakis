@@ -61,7 +61,7 @@ depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
-# MAX: no 24h ticker yet. Also the TWD markets and its own MAX token.
+# MAX: also the TWD markets and its own MAX token.
 [marketdata.feeds.max]
 klines = [
   { symbol = "BTCUSDT", interval = "1m" },
@@ -75,6 +75,7 @@ klines = [
 ]
 depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
 
 # Kraken: the same USDT pairs as the other exchanges (for side-by-side
 # comparison), plus its deepest USD books for BTC and ETH. REST OHLC keeps

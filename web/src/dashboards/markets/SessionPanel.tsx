@@ -42,8 +42,9 @@ function TickerStats({ market, ticker, error }: { market: Market; ticker: Ticker
   const last = Number(ticker?.last);
   const change = ticker && open > 0 ? last / open - 1 : undefined;
   const volume = Number(ticker?.volume);
-  const quoteVolume = Number(ticker?.quote_volume);
-  const vwap = volume > 0 ? quoteVolume / volume : undefined;
+  // MAX sends no quote volume (0): unknown, not zero turnover.
+  const quoteVolume = Number(ticker?.quote_volume) > 0 ? Number(ticker?.quote_volume) : undefined;
+  const vwap = volume > 0 && quoteVolume !== undefined ? quoteVolume / volume : undefined;
   const tone = change === undefined ? "" : change > 0 ? "up" : change < 0 ? "down" : "";
 
   return (

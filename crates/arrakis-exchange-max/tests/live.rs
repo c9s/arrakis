@@ -74,7 +74,7 @@ async fn public_markets_and_klines() {
 
 #[tokio::test]
 #[ignore = "network"]
-async fn market_stream_delivers_book_trades_and_klines() {
+async fn market_stream_delivers_book_trades_klines_and_tickers() {
     let ex = max(MarketType::Spot);
     let symbol = Symbol::new("BTCUSDT");
     let (tx, mut rx) = mpsc::channel(256);
@@ -87,14 +87,17 @@ async fn market_stream_delivers_book_trades_and_klines() {
             symbol: symbol.clone(),
             interval: Interval::M1,
         },
+        Subscription::Ticker {
+            symbol: symbol.clone(),
+        },
         Subscription::Trade { symbol },
     ];
     let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
-    let (mut connected, mut ticker, mut kline) = (false, false, false);
+    let (mut connected, mut ticker, mut kline, mut day) = (false, false, false, false);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while !(connected && ticker && kline) {
+    while !(connected && ticker && kline && day) {
         let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
-            panic!("timed out: connected={connected} ticker={ticker} kline={kline}");
+            panic!("timed out: connected={connected} ticker={ticker} kline={kline} day={day}");
         };
         match event {
             Event::Connection { .. } => connected = true,
@@ -112,6 +115,18 @@ async fn market_stream_delivers_book_trades_and_klines() {
             } if !kline => {
                 println!("kline {} {} close {}", k.interval, k.start_time, k.close);
                 kline = true;
+            }
+            Event::Market {
+                event: MarketEvent::Ticker(t),
+                ..
+            } if !day => {
+                println!(
+                    "24h ticker last {} high {} low {} volume {}",
+                    t.last, t.high, t.low, t.volume
+                );
+                assert_eq!(t.symbol.as_str(), "BTCUSDT");
+                assert!(t.low <= t.last && t.last <= t.high);
+                day = true;
             }
             _ => {}
         }
