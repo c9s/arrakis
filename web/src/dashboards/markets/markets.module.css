@@ -232,3 +232,6 @@
   border-radius: 2px;
   vertical-align: 1px;
 }
+/* Dust levels recede: price and size dimmed, the bar (cumulative) kept as is. */
+.dustLevel > span { opacity: 0.38; }
+.dustLevel:hover > span { opacity: 1; }

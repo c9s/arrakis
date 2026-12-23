@@ -7,7 +7,7 @@ import { useNow, useTopic } from "@/lib/marketdata/react";
 import { useSizeUnit } from "@/lib/marketdata/settings";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import { largeLevelFloor, type Market } from "./markets";
+import { dustLevelCeiling, largeLevelFloor, type Market } from "./markets";
 import styles from "./markets.module.css";
 import { SizeUnitToggle } from "./SizeUnitToggle";
 
@@ -51,11 +51,19 @@ export function OrderBookPanel({ market }: { market: Market }) {
   const chip = bookChip(state);
   // Levels holding at least 20,000 (dollar quotes) stand out.
   const levelFloor = largeLevelFloor(splitSymbol(market.symbol)[1]);
+  // Levels worth under 30 (dust: often 0.0001 BTC quotes) recede, still in place and in the totals.
+  const dust = dustLevelCeiling(splitSymbol(market.symbol)[1]);
+  const levelClass = (level: BookLevel) => {
+    const notional = level.p * level.q;
+    if (levelFloor !== undefined && notional >= levelFloor) return `${styles.bookRow} ${styles.largeLevel}`;
+    if (dust !== undefined && notional < dust) return `${styles.bookRow} ${styles.dustLevel}`;
+    return styles.bookRow;
+  };
 
   const row = ({ level, value, total }: { level: BookLevel; value: number; total: number }, side: "bid" | "ask") => (
     <div
       key={level.price}
-      className={levelFloor !== undefined && level.p * level.q >= levelFloor ? `${styles.bookRow} ${styles.largeLevel}` : styles.bookRow}
+      className={levelClass(level)}
     >
       <div
         className={`${styles.bar} ${side === "bid" ? styles.barBid : styles.barAsk}`}
@@ -108,7 +116,8 @@ export function OrderBookPanel({ market }: { market: Market }) {
           <p className={`${styles.note} mono`}>
             {levelFloor !== undefined && (
               <>
-                <b className={styles.largeLevelKey}>Bold</b> ≥ {fmt(levelFloor, 0)} {splitSymbol(market.symbol)[1]} ·{" "}
+                <b className={styles.largeLevelKey}>Bold</b> ≥ {fmt(levelFloor, 0)}
+                {dust !== undefined && <> · dim &lt; {fmt(dust, 0)}</>} {splitSymbol(market.symbol)[1]} ·{" "}
               </>
             )}
             update_id {book?.updateId ? fmt(book.updateId, 0) : "—"} · {now !== null && state?.lastAt ? `${age(now - state.lastAt)} ago` : "—"}

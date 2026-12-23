@@ -6,6 +6,7 @@ import {
   counterpart,
   defaultMarket,
   groupMarkets,
+  dustLevelCeiling,
   largeLevelFloor,
   largeTradeFloor,
   quoteFromTicker,
@@ -130,5 +131,6 @@ describe("classifyTrades", () => {
     const twd = [trade(3, "100", "40", 5), trade(2, "100", "40", 5), trade(1, "100", "40", 5)];
     expect(classifyTrades(twd, "TWD").runs[0]!.iceberg).toBe(false);
     expect([largeLevelFloor("USDT"), largeLevelFloor("TWD")]).toEqual([20_000, undefined]);
+    expect([dustLevelCeiling("USDC"), dustLevelCeiling("TWD")]).toEqual([30, undefined]);
   });
 });

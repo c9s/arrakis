@@ -234,6 +234,14 @@ export function collapseTrades(trades: readonly Trade[]): TradeRun[] {
 /** An order book level is marked when it holds at least this much, in USD terms. */
 export const LARGE_LEVEL_MIN_USD = 20_000;
 
+/** A book level worth less than this, in USD terms, is dust: shown dimmed. */
+export const DUST_LEVEL_MAX_USD = 30;
+
+/** The notional (in `quote`) below which a book level is dimmed; none outside dollar quotes. */
+export function dustLevelCeiling(quote: string | undefined): number | undefined {
+  return quote && USD_QUOTES.has(quote) ? DUST_LEVEL_MAX_USD : undefined;
+}
+
 /** The minimum notional (price × size, in `quote`) of a marked book level; none outside dollar quotes. */
 export function largeLevelFloor(quote: string | undefined): number | undefined {
   return quote && USD_QUOTES.has(quote) ? LARGE_LEVEL_MIN_USD : undefined;
