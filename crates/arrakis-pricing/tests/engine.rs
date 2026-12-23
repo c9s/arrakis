@@ -125,6 +125,33 @@ fn inputs_are_every_book_and_trade_topic() {
 }
 
 #[test]
+fn every_output_has_a_topic() {
+    let mut e = engine();
+    let topics = e.topics();
+    assert_eq!(
+        topics.len(),
+        4 + 1 + 1 + 1,
+        "four source books, the contract book, one index, one mark"
+    );
+    assert_eq!(topics[0], "quote:binance:spot:BTCUSDT");
+    assert!(topics.contains(&"quote:binance:usdt_futures:BTCUSDT".to_string()));
+    assert_eq!(
+        topics[5..],
+        ["index:BTCUSDT".to_string(), "mark:BTCUSDT-PERP".to_string()][..]
+    );
+    usual_books(&mut e);
+    snapshot(
+        &mut e,
+        "binance:usdt_futures:depth:BTCUSDT",
+        dec!(100050),
+        dec!(0.5),
+    );
+    for u in e.take_updates(at(0)) {
+        assert!(topics.contains(&u.topic()), "{}", u.topic());
+    }
+}
+
+#[test]
 fn index_converts_sources_drops_outliers_and_converts_out() {
     let mut e = engine();
     usual_books(&mut e);

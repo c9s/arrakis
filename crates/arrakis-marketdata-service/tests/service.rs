@@ -1123,7 +1123,9 @@ async fn the_rust_client_feeds_books_and_trades_and_says_when_it_drops() {
         vec![level(dec!(99), dec!(2))],
         vec![level(dec!(101), dec!(1))],
     );
-    // Wait until the subscription is in place: the first snapshot (no book yet) arrives.
+    // Wait until the subscription is in place: connected, then the first
+    // snapshot (no book yet) arrives.
+    assert_eq!(next(&mut rx).await, FeedEvent::Connected);
     let first = next(&mut rx).await;
     assert!(matches!(first, FeedEvent::Book { .. }), "{first:?}");
     h.send(MarketEvent::Book(BookUpdate::Snapshot(book.clone())));

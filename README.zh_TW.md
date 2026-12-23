@@ -79,7 +79,8 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-config`](crates/arrakis-config) | TOML 設定檔：session、策略實例、runtime 設定；載入時即驗證 |
 | [`arrakis-strategy`](crates/arrakis-strategy) | 編譯期策略註冊表與內建策略（`emacross`） |
 | [`arrakis-pricing`](crates/arrakis-pricing) | 由 order book 計算價格，不含 I/O：跨交易所中位數價與指數價、mark price、TWD 換算、兩側吃下固定金額（如一萬美元）的成交均價、mid 上下 1% 內的流動性總值、扣除 taker fee 後的報價 |
-| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats`、`pricing run` |
+| [`arrakis-pricing-service`](crates/arrakis-pricing-service) | 定價即服務，獨立 process：行情進，價格以 topic 經 gRPC（`arrakis.pricing.v1`）與 WebSocket 出（先送 snapshot，再送有序號的更新） |
+| [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats`、`pricing run`/`serve` |
 
 ## 寫一個策略
 

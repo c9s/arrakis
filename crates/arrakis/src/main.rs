@@ -84,6 +84,17 @@ enum PricingCommand {
         /// Pricing config (TOML), e.g. deploy/pricing.toml.
         config: PathBuf,
     },
+    /// Publish prices per topic over gRPC (arrakis.pricing.v1) and WebSocket
+    /// (/ws), from a market data server, until Ctrl-C or SIGTERM.
+    Serve {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Listen address.
+        #[arg(long, default_value = "127.0.0.1:50061")]
+        listen: SocketAddr,
+        /// Pricing config (TOML), e.g. deploy/pricing.toml.
+        config: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -175,6 +186,13 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Pricing(PricingCommand::Run { server, config }) => {
             return rt.block_on(pricing::run(&server.url, config));
+        }
+        Command::Pricing(PricingCommand::Serve {
+            server,
+            listen,
+            config,
+        }) => {
+            return rt.block_on(pricing::serve(&server.url, *listen, config));
         }
         _ => {}
     }

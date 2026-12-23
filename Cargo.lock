@@ -89,6 +89,7 @@ dependencies = [
  "arrakis-marketdata-proto",
  "arrakis-marketdata-service",
  "arrakis-pricing",
+ "arrakis-pricing-service",
  "arrakis-strategy",
  "arrakis-types",
  "clap",
@@ -399,6 +400,35 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "arrakis-pricing-service"
+version = "0.2.0"
+dependencies = [
+ "arrakis-marketdata",
+ "arrakis-marketdata-proto",
+ "arrakis-marketdata-service",
+ "arrakis-pricing",
+ "arrakis-types",
+ "axum",
+ "futures-util",
+ "prost",
+ "protox",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tokio-tungstenite 0.30.0",
+ "toml",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tonic-reflection",
+ "tracing",
 ]
 
 [[package]]

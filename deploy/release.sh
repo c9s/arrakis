@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Activate a release on the host; runs as the deploy user (no root needed).
 #
-#   release.sh <marketdata|web> <version> <tarball>
+#   release.sh <marketdata|pricing|web> <version> <tarball>
 #
 # Unpacks the tarball to /opt/arrakis/<name>/releases/<version>, points
 # /opt/arrakis/<name>/current at it and asks systemd for a restart by writing
@@ -10,12 +10,13 @@
 # at the previous release and restarts that. Keeps the newest 5 releases.
 set -euo pipefail
 
-name=${1:?usage: release.sh <marketdata|web> <version> <tarball>}
+name=${1:?usage: release.sh <marketdata|pricing|web> <version> <tarball>}
 version=${2:?version}
 tarball=${3:?tarball}
 
 case $name in
   marketdata) health=http://127.0.0.1:50051/healthz ;;
+  pricing)    health=http://127.0.0.1:50061/healthz ;;
   web)        health=http://127.0.0.1:3000/ ;;
   *) echo "unknown component: $name" >&2; exit 2 ;;
 esac

@@ -1,0 +1,40 @@
+[package]
+name = "arrakis-pricing-service"
+description = "arrakis pricing as a service: market data in, prices out over gRPC and WebSocket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrakis-marketdata.workspace = true
+arrakis-marketdata-service.workspace = true
+arrakis-pricing.workspace = true
+arrakis-types.workspace = true
+rust_decimal.workspace = true
+axum.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tonic-reflection.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+prost.workspace = true
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+arrakis-marketdata-proto.workspace = true
+futures-util.workspace = true
+rust_decimal_macros.workspace = true
+tokio-tungstenite.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

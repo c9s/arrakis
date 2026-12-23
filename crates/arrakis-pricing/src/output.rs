@@ -26,6 +26,25 @@ impl PriceUpdate {
             Self::Mark(m) => &m.name,
         }
     }
+
+    /// The pricing topic it is published on: `quote:<venue>:<symbol>` (see
+    /// [`quote_topic`]), `index:<name>` or `mark:<name>`.
+    pub fn topic(&self) -> String {
+        match self {
+            Self::Book(b) => quote_topic(&b.topic),
+            Self::Index(i) => format!("index:{}", i.name),
+            Self::Mark(m) => format!("mark:{}", m.name),
+        }
+    }
+}
+
+/// `quote:binance:spot:BTCUSDT` for the book `binance:spot:depth:BTCUSDT`.
+pub fn quote_topic(book: &str) -> String {
+    let mut parts: Vec<&str> = book.split(':').collect();
+    if parts.len() == 4 && parts[2] == "depth" {
+        parts.remove(2);
+    }
+    format!("quote:{}", parts.join(":"))
 }
 
 /// One venue's book, priced. Everything is `None` while the book is out of

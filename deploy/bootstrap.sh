@@ -17,18 +17,18 @@ id arrakis >/dev/null 2>&1 || useradd --system --user-group --no-create-home \
 command -v node >/dev/null || { apt-get update -qq && apt-get install -y -qq nodejs >/dev/null; }
 
 install -d -o deploy -g deploy -m 750 /opt/arrakis /opt/arrakis/incoming
-for name in marketdata web; do
+for name in marketdata pricing web; do
   install -d -o deploy -g deploy -m 750 "/opt/arrakis/$name" "/opt/arrakis/$name/releases"
   [ -e "/opt/arrakis/$name/restart" ] || install -o deploy -g deploy -m 640 /dev/null "/opt/arrakis/$name/restart"
 done
 install -m 755 release.sh /opt/arrakis/release.sh
 
-install -m 644 systemd/arrakis-marketdata.service systemd/arrakis-web.service \
+install -m 644 systemd/arrakis-marketdata.service systemd/arrakis-pricing.service systemd/arrakis-web.service \
   systemd/arrakis-restart@.path systemd/arrakis-restart@.service /etc/systemd/system/
 systemctl daemon-reload
 # Services start at boot; the first release starts them (via the path units).
-systemctl enable arrakis-marketdata.service arrakis-web.service
-systemctl enable --now arrakis-restart@marketdata.path arrakis-restart@web.path
+systemctl enable arrakis-marketdata.service arrakis-pricing.service arrakis-web.service
+systemctl enable --now arrakis-restart@marketdata.path arrakis-restart@pricing.path arrakis-restart@web.path
 
 node --version
-systemctl is-active arrakis-restart@marketdata.path arrakis-restart@web.path
+systemctl is-active arrakis-restart@marketdata.path arrakis-restart@pricing.path arrakis-restart@web.path

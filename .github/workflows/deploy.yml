@@ -1,6 +1,6 @@
-# Build the market data service binary and the web dashboards, then (when the
-# deploy secrets are set) ship both to the host and activate them with
-# deploy/release.sh. Host setup and layout: deploy/README.md.
+# Build the market data service binary (also the pricing service's) and the
+# web dashboards, then (when the deploy secrets are set) ship them to the host
+# and activate them with deploy/release.sh. Host setup and layout: deploy/README.md.
 #
 # Secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS.
 # Without them the build jobs still run and keep their artifacts. The web build
@@ -42,7 +42,7 @@ jobs:
       - name: package
         run: |
           mkdir -p dist/marketdata
-          cp target/release/arrakis deploy/marketdata.toml dist/marketdata/
+          cp target/release/arrakis deploy/marketdata.toml deploy/pricing.toml dist/marketdata/
           echo "${GITHUB_SHA}" > dist/marketdata/REVISION
           dist/marketdata/arrakis --version
           tar -czf dist/marketdata.tar.gz -C dist/marketdata .
@@ -136,11 +136,18 @@ jobs:
           v=$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}
           echo "VERSION=$v" >> "$GITHUB_ENV"
           scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/marketdata-$v.tar.gz
+          # The pricing service runs the same binary, from its own release directory.
+          scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/pricing-$v.tar.gz
           scp dist/web.tar.gz target:/opt/arrakis/incoming/web-$v.tar.gz
           scp deploy/release.sh target:/opt/arrakis/incoming/release.sh
       - name: activate marketdata
         if: steps.enabled.outputs.yes
         run: ssh target "bash /opt/arrakis/incoming/release.sh marketdata $VERSION /opt/arrakis/incoming/marketdata-$VERSION.tar.gz"
+      - name: activate pricing
+        if: steps.enabled.outputs.yes
+        # Skipped (with a note) until the host has the pricing unit: deploy/bootstrap.sh.
+        run: |
+          ssh target "if [ -d /opt/arrakis/pricing/releases ]; then bash /opt/arrakis/incoming/release.sh pricing $VERSION /opt/arrakis/incoming/pricing-$VERSION.tar.gz; else echo 'pricing not set up on this host (run deploy/bootstrap.sh as root); skipped'; rm -f /opt/arrakis/incoming/pricing-$VERSION.tar.gz; fi"
       - name: activate web
         if: steps.enabled.outputs.yes
         run: ssh target "bash /opt/arrakis/incoming/release.sh web $VERSION /opt/arrakis/incoming/web-$VERSION.tar.gz"

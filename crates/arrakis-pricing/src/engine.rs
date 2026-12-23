@@ -117,6 +117,23 @@ impl PricingEngine {
         }
     }
 
+    /// Every pricing topic the engine publishes, in output order: book
+    /// quotes (`quote:binance:spot:BTCUSDT`), indexes (`index:BTCUSDT`),
+    /// marks (`mark:BTCUSDT-PERP`).
+    pub fn topics(&self) -> Vec<String> {
+        self.quoted
+            .iter()
+            .map(|t| crate::output::quote_topic(&t.to_string()))
+            .chain(
+                self.plan
+                    .indexes
+                    .iter()
+                    .map(|i| format!("index:{}", i.name)),
+            )
+            .chain(self.plan.marks.iter().map(|m| format!("mark:{}", m.name)))
+            .collect()
+    }
+
     /// Every topic the engine reads: books (sources, rates, contracts) and trades.
     pub fn inputs(&self) -> Vec<Topic> {
         let mut topics: Vec<Topic> = self.books.keys().cloned().collect();

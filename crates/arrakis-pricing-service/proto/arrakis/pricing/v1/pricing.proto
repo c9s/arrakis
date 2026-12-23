@@ -1,0 +1,140 @@
+// The arrakis pricing service: prices computed from the market data
+// service's order books, published per topic.
+//
+// Topics: `quote:<exchange>:<product>:<symbol>` (one venue's book, priced),
+// `index:<name>` and `mark:<name>`; ListTopics gives them all. A
+// subscription sends each topic's snapshot (its latest value, none yet if it
+// was never computed) and then every new value, with `seq` + 1 per topic.
+// Every value is complete: a later one replaces it. A subscriber that reads
+// too slowly gets fresh snapshots (its `seq` jumps) instead of slowing
+// anyone down.
+//
+// Decimals are strings; an empty string is "none" (a book out of sync, a
+// side too thin, no rate to convert with). Times are milliseconds since the
+// epoch.
+
+syntax = "proto3";
+
+package arrakis.pricing.v1;
+
+service Pricing {
+  rpc ListTopics(ListTopicsRequest) returns (ListTopicsResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream Update);
+}
+
+message ListTopicsRequest {}
+
+message ListTopicsResponse {
+  repeated string topics = 1;
+}
+
+message SubscribeRequest {
+  repeated string topics = 1;
+}
+
+message Update {
+  string topic = 1;
+  uint64 seq = 2;
+  // A snapshot starts the topic (first message, or after falling behind).
+  bool snapshot = 3;
+  // None in a snapshot of a topic not computed yet.
+  oneof value {
+    BookQuote book = 10;
+    IndexPrice index = 11;
+    MarkPrice mark = 12;
+  }
+}
+
+// Taking a notional from one side of a book.
+message Sweep {
+  // Average price: notional / quantity.
+  string average = 1;
+  // The last level reached.
+  string worst = 2;
+  // Base asset taken.
+  string quantity = 3;
+}
+
+message BookQuote {
+  // The market data topic of the book, e.g. binance:spot:depth:BTCUSDT.
+  string book = 1;
+  // Currency of its prices and values.
+  string quote = 2;
+  bool synced = 3;
+  int64 at_ms = 4;
+  // Exchange time of the book's last change.
+  int64 book_time_ms = 5;
+  string bid = 6;
+  string ask = 7;
+  string mid = 8;
+  // The venue's taker fee (0.001 is 0.1%).
+  string fee = 9;
+  string bid_after_fee = 10;
+  string ask_after_fee = 11;
+
+  // The notional asked for, in depth_currency (10000 USD), and in `quote`.
+  string depth_notional = 12;
+  string depth_currency = 13;
+  string depth_notional_in_quote = 14;
+  // Selling the notional into the bids / buying it from the asks; unset if
+  // that side holds less.
+  Sweep sell = 15;
+  Sweep buy = 16;
+  string sell_after_fee = 17;
+  string buy_after_fee = 18;
+
+  // Value resting within `band` of the mid (0.01: 1%), in `quote` and in
+  // depth_currency.
+  string band = 19;
+  string bid_liquidity = 20;
+  string ask_liquidity = 21;
+  string bid_liquidity_in_currency = 22;
+  string ask_liquidity_in_currency = 23;
+}
+
+enum SourceStatus {
+  SOURCE_STATUS_UNSPECIFIED = 0;
+  SOURCE_STATUS_INCLUDED = 1;
+  // Out of sync, or a side empty.
+  SOURCE_STATUS_NO_BOOK = 2;
+  // No rate from its quote currency to the index's.
+  SOURCE_STATUS_NO_RATE = 3;
+  // Further than the allowed deviation from the median.
+  SOURCE_STATUS_OUTLIER = 4;
+}
+
+message IndexSource {
+  string book = 1;
+  // Its mid in the index's quote currency.
+  string price = 2;
+  // Share of the index; the included sources' weights sum to 1.
+  string weight = 3;
+  SourceStatus status = 4;
+}
+
+message IndexPrice {
+  string name = 1;
+  string quote = 2;
+  int64 at_ms = 3;
+  // Median of the sources' mids.
+  string median = 4;
+  // Weighted mean of the sources near the median.
+  string index = 5;
+  // The index in other currencies (TWD).
+  map<string, string> converted = 6;
+  repeated IndexSource sources = 7;
+}
+
+// A contract's mark price: the median of index + averaged basis, contract
+// mid and last trade.
+message MarkPrice {
+  string name = 1;
+  string quote = 2;
+  int64 at_ms = 3;
+  string mark = 4;
+  string index = 5;
+  string contract_mid = 6;
+  string last_trade = 7;
+  // Time-weighted average of contract mid - index.
+  string basis = 8;
+}

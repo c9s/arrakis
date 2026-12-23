@@ -25,6 +25,7 @@ arrakis-marketdata.workspace = true
 arrakis-marketdata-proto.workspace = true
 arrakis-marketdata-service.workspace = true
 arrakis-pricing.workspace = true
+arrakis-pricing-service.workspace = true
 arrakis-strategy.workspace = true
 arrakis-types.workspace = true
 clap.workspace = true

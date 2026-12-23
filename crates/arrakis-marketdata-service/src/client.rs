@@ -40,6 +40,8 @@ pub enum FeedEvent {
         topic: Topic,
         ticker: Ticker,
     },
+    /// A stream is open: each topic's snapshot follows.
+    Connected,
     /// The stream ended: everything held is out of date until each topic's
     /// next snapshot.
     Disconnected,
@@ -195,16 +197,22 @@ pub async fn run_feed(
 ) {
     let mut backoff = Duration::from_secs(1);
     loop {
-        let mut delivered = false;
-        match stream_once(&url, &topics, kline_history, &tx, &mut delivered).await {
+        let mut progress = Progress::default();
+        match stream_once(&url, &topics, kline_history, &tx, &mut progress).await {
             Err(FeedError::Closed) => return,
-            Err(e) => tracing::warn!(%url, error = %e, "market data feed lost; reconnecting"),
+            Err(e) if progress.connected => {
+                tracing::warn!(%url, error = %e, "market data feed lost; reconnecting");
+            }
+            Err(e) => {
+                tracing::warn!(%url, error = %e, ?backoff, "market data feed unavailable; retrying")
+            }
             Ok(()) => {}
         }
-        if tx.send(FeedEvent::Disconnected).await.is_err() {
+        // Only a stream that was open leaves anything out of date.
+        if progress.connected && tx.send(FeedEvent::Disconnected).await.is_err() {
             return;
         }
-        if delivered {
+        if progress.delivered {
             backoff = Duration::from_secs(1);
         }
         tokio::time::sleep(backoff).await;
@@ -212,12 +220,21 @@ pub async fn run_feed(
     }
 }
 
+/// How far one stream got.
+#[derive(Debug, Default)]
+struct Progress {
+    /// Subscribed, and `Connected` sent.
+    connected: bool,
+    /// At least one update went out.
+    delivered: bool,
+}
+
 async fn stream_once(
     url: &str,
     topics: &[Topic],
     kline_history: u32,
     tx: &mpsc::Sender<FeedEvent>,
-    delivered: &mut bool,
+    progress: &mut Progress,
 ) -> Result<(), FeedError> {
     let mut client = MarketDataClient::connect(url.to_owned()).await?;
     let wire = topics
@@ -232,6 +249,10 @@ async fn stream_once(
         .await?
         .into_inner();
     tracing::info!(%url, topics = topics.len(), "market data feed subscribed");
+    tx.send(FeedEvent::Connected)
+        .await
+        .map_err(|_| FeedError::Closed)?;
+    progress.connected = true;
     let mut seqs = SeqCheck::default();
     while let Some(update) = stream.message().await? {
         let (Some(t), Some(payload)) = (update.topic.as_ref(), update.payload.as_ref()) else {
@@ -252,7 +273,7 @@ async fn stream_once(
         for event in decode(&topic, payload)? {
             tx.send(event).await.map_err(|_| FeedError::Closed)?;
         }
-        *delivered = true;
+        progress.delivered = true;
     }
     Err(FeedError::Ended)
 }
