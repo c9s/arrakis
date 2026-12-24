@@ -32,8 +32,9 @@ use crate::convert;
 use crate::model::{WsBook, WsMessage, WsOhlc, WsTicker, WsTrade};
 
 /// Levels per side of a book subscription (Kraken offers 10, 25, 100, 500
-/// and 1000).
-pub(crate) const BOOK_DEPTH: usize = 100;
+/// and 1000). The most: 100 levels of BTC/USD span about 0.1% of the price,
+/// too little for liquidity within 1% (pricing) or a grouped book (web).
+pub(crate) const BOOK_DEPTH: usize = 1000;
 
 /// A pair resolved from the REST pair list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -487,7 +488,7 @@ mod tests {
             .collect();
         assert_eq!(channels, vec!["ohlc", "trade", "ticker", "book"]);
         assert_eq!(requests[0]["params"]["interval"], 1);
-        assert_eq!(requests[3]["params"]["depth"], 100);
+        assert_eq!(requests[3]["params"]["depth"], 1000);
         assert_eq!(expected_acks(&requests), 4);
     }
 
