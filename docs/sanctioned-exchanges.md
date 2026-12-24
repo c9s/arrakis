@@ -47,6 +47,39 @@ Other:
 - Huione Group (Cambodia): FinCEN section 311 (2025); not an SDN listing, but it
   cuts off US dollar access.
 
+## Platforms Binance and Bitget block (August 2026)
+
+Both exchanges announced controls on transactions with the same 16 platforms:
+transfers to or from them may be reviewed, rejected or lead to account
+restrictions. Bitget's notice ("Bitget Continues to Implement Additional Controls
+on Sanctioned Entities", 2026-08-15) names no regime; the reasons below are from
+the sanctions each date matches, per news coverage. Never integrate these either.
+
+| Platform | Blocked from | Reason |
+|---|---|---|
+| Aban Tether Exchange | 2026-08-07 | OFAC (Iran): moving funds for the IRGC |
+| Shelbit (Shelbit General Trading LLC) | 2026-08-07 | OFAC (Iran): moving funds for the IRGC |
+| A7 Africa | 2026-08-13 | A7 network (Russia sanctions evasion, A7A5 ruble stablecoin); the designating authority is not named in the notices |
+| A7 Nigeria | 2026-08-13 | same as A7 Africa |
+| PilotFinance Ltd | 2026-08-13 | same date and wave as the A7 entities; reason not stated |
+| HTX (Huobi Global SA) | 2026-08-23 | EU 21st Russia package (in force 2026-08-23); UK since 2026-05-26 |
+| EXMO Ltd | 2026-08-23 | EU 21st Russia package; also UK-sanctioned before the notice |
+| ABCeX (Nueva Cryptologia S.A.S DE C.V.) | 2026-08-23 | EU 21st Russia package (Russian crypto services) |
+| Aifory Pro (Sooty Ltd.) | 2026-08-23 | EU 21st Russia package |
+| BitPapa | 2026-08-23 | EU 21st Russia package; OFAC since 2024 |
+| Exnode and Exnode Pay (Arvix) | 2026-08-23 | EU 21st Russia package |
+| Monease Ltd | 2026-08-23 | EU 21st Russia package |
+| NoOnecrypto INC. | 2026-08-23 | EU 21st Russia package |
+| Rapira | 2026-08-23 | EU 21st Russia package |
+| Tradex (Brightum LLC) | 2026-08-23 | EU 21st Russia package |
+| WhiteBird | 2026-08-23 | EU 21st Russia package |
+
+Bitget's list is read from its own notice
+(<https://www.bitget.com/support/articles/12560603892077>). Binance's notice was
+not read directly: news reports (CoinGape, BeInCrypto, CryptoRank) give the
+same names and dates. The per-name reasons for 2026-08-23 are the wave's stated
+reason, not a check of each name in the EU regulation.
+
 ## Where to check
 
 - OFAC SDN search: <https://sanctionssearch.ofac.treas.gov/>
