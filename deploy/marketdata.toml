@@ -52,6 +52,14 @@ market = "spot"
 exchange = "htx"
 market = "spot"
 
+[sessions.cryptocom]
+exchange = "cryptocom"
+market = "spot"
+
+[sessions.whitebit]
+exchange = "whitebit"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
@@ -222,6 +230,31 @@ tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
 # HTX: public market data only (no keys), majors against USDT.
 [marketdata.feeds.htx]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+
+# Crypto.com: public market data only (no keys), majors against USDT (no USDC/USDT spot pair).
+[marketdata.feeds.cryptocom]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
+
+# WhiteBIT: public market data only (no keys), majors against USDT.
+[marketdata.feeds.whitebit]
 klines = [
   { symbol = "BTCUSDT", interval = "1m" },
   { symbol = "ETHUSDT", interval = "1m" },
