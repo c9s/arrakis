@@ -235,3 +235,17 @@
 /* Dust levels recede: price and size dimmed, the bar (cumulative) kept as is. */
 .dustLevel > span { opacity: 0.38; }
 .dustLevel:hover > span { opacity: 1; }
+.headTools { display: inline-flex; align-items: center; gap: 8px; }
+.groupSelect {
+  height: 20px;
+  padding: 0 4px;
+  font: inherit;
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.groupSelect:hover { border-color: var(--muted); }

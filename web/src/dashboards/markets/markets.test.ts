@@ -7,9 +7,12 @@ import {
   defaultMarket,
   groupMarkets,
   dustLevelCeiling,
+  groupSide,
+  groupSteps,
   largeLevelFloor,
   largeTradeFloor,
   quoteFromTicker,
+  stepDecimals,
   topTenthCut,
 } from "./markets";
 
@@ -132,5 +135,44 @@ describe("classifyTrades", () => {
     expect(classifyTrades(twd, "TWD").runs[0]!.iceberg).toBe(false);
     expect([largeLevelFloor("USDT"), largeLevelFloor("TWD")]).toEqual([20_000, undefined]);
     expect([dustLevelCeiling("USDC"), dustLevelCeiling("TWD")]).toEqual([30, undefined]);
+  });
+});
+
+describe("book grouping", () => {
+  it("offers steps from above the tick to about 0.2% of the price", () => {
+    expect(groupSteps(2, 47_000)).toEqual([0.1, 1, 10]);
+    expect(groupSteps(4, 0.78)).toEqual([0.001]);
+    expect(groupSteps(2, 1530)).toEqual([0.1, 1]);
+    expect(groupSteps(2, undefined)).toEqual([]);
+    expect([stepDecimals(10), stepDecimals(1), stepDecimals(0.1), stepDecimals(0.001)]).toEqual([0, 0, 1, 3]);
+  });
+
+  it("merges levels by step: bids down, asks up, the first rows only", () => {
+    const bids = [
+      { p: 100.07, q: 1 },
+      { p: 100.01, q: 2 },
+      { p: 99.99, q: 3 },
+      { p: 99.5, q: 4 },
+      { p: 98.2, q: 5 },
+    ];
+    const rows = groupSide(bids, "bid", 1, 2);
+    expect(rows.map((r) => [r.p, r.q, r.levels])).toEqual([
+      [100, 3, 2],
+      [99, 7, 2],
+    ]);
+    expect(rows[0]!.notional).toBeCloseTo(100.07 + 200.02);
+    const asks = [
+      { p: 100.01, q: 1 },
+      { p: 100.9, q: 1 },
+      { p: 101, q: 1 },
+      { p: 101.2, q: 1 },
+    ];
+    expect(groupSide(asks, "ask", 1, 5).map((r) => [r.p, r.levels])).toEqual([
+      [101, 3],
+      [102, 1],
+    ]);
+    expect(groupSide(asks, "ask", undefined, 2).map((r) => r.p)).toEqual([100.01, 100.9]);
+    // Float steps: 0.1 groups cleanly.
+    expect(groupSide([{ p: 0.3, q: 1 }, { p: 0.29, q: 1 }], "bid", 0.1, 5).map((r) => r.p)).toEqual([0.3, 0.2]);
   });
 });

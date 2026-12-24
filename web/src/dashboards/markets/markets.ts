@@ -293,3 +293,69 @@ export function classifyTrades(
   });
   return { runs, cut, floor };
 }
+
+/** One row of a (possibly grouped) book side. */
+export interface BookRow {
+  /** The row's price: the level's, or its group's edge (bids round down, asks up). */
+  p: number;
+  /** Base size in the row. */
+  q: number;
+  /** price × size summed over the row's levels, in quote. */
+  notional: number;
+  /** Levels merged into the row. */
+  levels: number;
+}
+
+/**
+ * Price steps a book can be grouped by: powers of ten from the venue's tick
+ * (`priceDecimals`) up to about 0.2% of the price, so a dozen rows stay
+ * within a few percent.
+ */
+export function groupSteps(priceDecimals: number, price: number | undefined): number[] {
+  if (!price || price <= 0) return [];
+  const top = Math.floor(Math.log10(price * 0.002));
+  const steps: number[] = [];
+  for (let k = -priceDecimals; k <= top; k++) steps.push(Number(`1e${k}`));
+  return steps.length > 1 ? steps.slice(1) : [];
+}
+
+/** Decimals to show a price grouped by `step`. */
+export function stepDecimals(step: number): number {
+  return Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+}
+
+/**
+ * The first `rows` rows of one side (best first), levels merged by `step`
+ * (none: each level its own row). Bids group down to the step, asks up, as
+ * exchanges do, so a row's price is the worst price in it.
+ */
+export function groupSide(
+  levels: readonly { p: number; q: number }[],
+  side: "bid" | "ask",
+  step: number | undefined,
+  rows: number,
+): BookRow[] {
+  const out: BookRow[] = [];
+  if (!step) {
+    for (const l of levels.slice(0, rows)) out.push({ p: l.p, q: l.q, notional: l.p * l.q, levels: 1 });
+    return out;
+  }
+  const edge = (p: number) => {
+    const units = p / step;
+    const n = side === "bid" ? Math.floor(units + 1e-9) : Math.ceil(units - 1e-9);
+    return Number((n * step).toFixed(stepDecimals(step)));
+  };
+  for (const l of levels) {
+    const p = edge(l.p);
+    const last = out[out.length - 1];
+    if (last && last.p === p) {
+      last.q += l.q;
+      last.notional += l.p * l.q;
+      last.levels++;
+    } else {
+      if (out.length === rows) break;
+      out.push({ p, q: l.q, notional: l.p * l.q, levels: 1 });
+    }
+  }
+  return out;
+}
