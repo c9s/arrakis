@@ -71,13 +71,17 @@ shape:
 | [`arrakis-exchange`](crates/arrakis-exchange) | Adapter traits, each optional: market data (REST), market streams, trading, the user stream (`ExchangeApi` = all; `PublicApi` = the public two), command execution, event sinks, reconnect with backoff, order books from diff streams and snapshots (`diff_book`, shared by Binance and Backpack) |
 | [`arrakis-exchange-binance`](crates/arrakis-exchange-binance) | Binance spot, cross and isolated margin, USDT-M futures (perpetuals, one-way mode, reduce-only): signed REST, market streams (a new connection takes over before Binance's 24-hour limit, keeping order books in sync), user data streams (WebSocket API for spot, margin listen key V2 for margin, futures listen key on the `/private` host) |
 | [`arrakis-exchange-max`](crates/arrakis-exchange-max) | MAX spot and M wallet (margin): API v3 with per-key nonces, public and authenticated WebSocket, order books checked by update id, 24h tickers |
-| [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket |
-| [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket |
-| [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE` |
-| [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote) |
+| [`arrakis-exchange-bybit`](crates/arrakis-exchange-bybit) | Bybit spot (API v5, unified account): signed REST, public and private WebSocket; order books (1000 levels, u/seq) and 24h tickers |
+| [`arrakis-exchange-kucoin`](crates/arrakis-exchange-kucoin) | KuCoin spot: signed REST (passphrase via `<PREFIX>_API_PASSPHRASE`), token-based public and private WebSocket; order books (level2 changes over public 100-level snapshots) and 24h tickers |
+| [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX spot and cross margin (API v5, demo trading via `testnet = true`); passphrase via `<PREFIX>_API_PASSPHRASE`; order books (400 levels, seqId) and 24h tickers |
+| [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget spot (API v2); market buys refused (Bitget sizes them in quote); order books (500 levels, seq/pseq) and 24h tickers |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack spot: ED25519-signed REST (`BACKPACK_API_SECRET` is the base64 seed), public and private WebSocket, order books by update id, 24h tickers |
 | [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex spot (API v2, exchange wallet): HMAC-SHA384 REST, public and authenticated WebSocket; order books (250 levels, checksummed) and 24h tickers |
 | [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken spot public market data (REST + WebSocket v2): klines, trades, checksum-verified order books, 24h tickers; no trading yet |
+| [`arrakis-exchange-gate`](crates/arrakis-exchange-gate) | Gate spot public market data (API v4): klines, trades, 100-level order books (100 ms diff stream over REST snapshots by update id, `diff_book`), book tickers, 24h tickers; no trading |
+| [`arrakis-exchange-htx`](crates/arrakis-exchange-htx) | HTX spot public market data: klines, trades, 400-level MBP order books (seqNum/prevSeqNum, gzip WebSocket), best bid/ask, 24h tickers; no trading |
+| [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange spot public market data (API v1): klines, trades, 50-level order books (u/pu), 24h tickers; no trading |
+| [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT spot public market data: klines, trades, 100-level order books (update_id/past_update_id), book tickers, 24h market stats; no trading |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; klines built from trades |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | Market data core: venue-keyed topics, kline series kept in order with gap backfill, order books (Binance depth today); shared by the engine and the market data service |
@@ -243,7 +247,7 @@ the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
 `binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance,
-Kraken, MAX, Backpack and Bitfinex so far; other exchanges refuse them at startup.
+Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT so far; other exchanges refuse them at startup.
 
 ```toml
 [sessions.binance]
@@ -366,13 +370,14 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] OKX spot and cross margin, Bitget spot
 - [x] Backpack spot
 - [x] Bitfinex spot
+- [x] Public market data from OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT (order books, trades, klines, 24h tickers)
 - [x] Coinbase spot
 - [x] Kraken spot public market data (trading next)
 - [x] Market data core: kline series with gap backfill, order books (Binance)
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
 - [x] Web dashboards (Next.js): live markets, order books, stream health
-- [x] Market data service: public trades and 24h tickers (Binance, Kraken, MAX, Backpack and Bitfinex tickers)
+- [x] Market data service: public trades and 24h tickers (Binance, Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT tickers)
 - [ ] Market data service: strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts
