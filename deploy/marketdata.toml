@@ -44,10 +44,6 @@ market = "spot"
 exchange = "gate"
 market = "spot"
 
-[sessions.bullish]
-exchange = "bullish"
-market = "spot"
-
 [sessions.cryptocom]
 exchange = "cryptocom"
 market = "spot"
@@ -235,18 +231,3 @@ klines = [
 depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-
-# Bullish: public market data only (no keys). Majors against USDC (more volume
-# than USD) and USD, and USD/USDC (Bullish lists USDCUSD disabled, USDUSDC live).
-# Books are whole 200-level snapshots ~20/s, sent on as diffs. No candle stream:
-# 1m candles are built from trades; REST is rate limited hard, so few kline topics.
-[marketdata.feeds.bullish]
-klines = [
-  { symbol = "BTCUSDC", interval = "1m" },
-  { symbol = "ETHUSDC", interval = "1m" },
-  { symbol = "SOLUSDC", interval = "1m" },
-  { symbol = "BTCUSD", interval = "1m" },
-]
-depth = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "XRPUSDC", "BTCUSD", "ETHUSD", "USDUSDC"]
-trades = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "XRPUSDC", "BTCUSD", "ETHUSD", "USDUSDC"]
-tickers = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "XRPUSDC", "BTCUSD", "ETHUSD", "USDUSDC"]
