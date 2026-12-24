@@ -124,6 +124,25 @@ impl WsConnection {
     /// a listen key keepalive.
     pub async fn recv(&mut self, sink: &EventSink) -> Result<String, StreamError> {
         loop {
+            match self.recv_frame(sink).await? {
+                WsFrame::Text(text) => return Ok(text),
+                WsFrame::Binary(bytes) => match String::from_utf8(bytes) {
+                    Ok(text) => return Ok(text),
+                    Err(e) => {
+                        let len = e.as_bytes().len();
+                        tracing::debug!(len, "ignored non-UTF-8 binary frame");
+                    }
+                },
+            }
+        }
+    }
+
+    /// The next text or binary frame, as received: for exchanges that send
+    /// compressed binary frames (HTX's GZIP). Otherwise like [`recv`].
+    ///
+    /// [`recv`]: WsConnection::recv
+    pub async fn recv_frame(&mut self, sink: &EventSink) -> Result<WsFrame, StreamError> {
+        loop {
             let deadline = self.last_received + self.idle_timeout;
             let message = tokio::select! {
                 () = sink.closed() => return Err(StreamError::SinkClosed),
@@ -142,11 +161,10 @@ impl WsConnection {
             match message {
                 None => return Err(self.error("stream ended")),
                 Some(Err(e)) => return Err(self.error(e)),
-                Some(Ok(Message::Text(text))) => return Ok(text.as_str().to_owned()),
-                Some(Ok(Message::Binary(bytes))) => match String::from_utf8(bytes.to_vec()) {
-                    Ok(text) => return Ok(text),
-                    Err(_) => tracing::debug!(len = bytes.len(), "ignored non-UTF-8 binary frame"),
-                },
+                Some(Ok(Message::Text(text))) => {
+                    return Ok(WsFrame::Text(text.as_str().to_owned()));
+                }
+                Some(Ok(Message::Binary(bytes))) => return Ok(WsFrame::Binary(bytes.to_vec())),
                 Some(Ok(Message::Close(frame))) => {
                     return Err(self.error(format!("closed by server: {frame:?}")));
                 }
@@ -155,6 +173,13 @@ impl WsConnection {
             }
         }
     }
+}
+
+/// A data frame from [`WsConnection::recv_frame`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsFrame {
+    Text(String),
+    Binary(Vec<u8>),
 }
 
 fn interval(every: Duration) -> Interval {
@@ -267,6 +292,37 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn binary_frames_come_as_received() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            for frame in [vec![0x1f, 0x8b, 0xff], b"text".to_vec()] {
+                ws.send(Message::Binary(frame.into())).await.unwrap();
+            }
+            ws.send(Message::Binary(vec![0xff].into())).await.unwrap();
+            ws.send(Message::Text("after".into())).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let (sink, _rx) = sink();
+        let options = WsOptions::new(Duration::from_secs(5), Heartbeat::Passive);
+        let mut ws = WsConnection::connect(&format!("ws://{addr}"), options)
+            .await
+            .unwrap();
+        assert_eq!(
+            ws.recv_frame(&sink).await.unwrap(),
+            WsFrame::Binary(vec![0x1f, 0x8b, 0xff])
+        );
+        assert_eq!(
+            ws.recv_frame(&sink).await.unwrap(),
+            WsFrame::Binary(b"text".to_vec())
+        );
+        // `recv` skips binary frames that are not UTF-8.
+        assert_eq!(ws.recv(&sink).await.unwrap(), "after");
     }
 
     #[tokio::test]

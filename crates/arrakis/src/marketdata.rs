@@ -15,7 +15,7 @@ use pb::update::Payload;
 use tracing::info;
 
 use crate::{
-    Need, backpack, binance, bitfinex, bitget, bybit, coinbase, kraken, kucoin, max, okx,
+    Need, backpack, binance, bitfinex, bitget, bybit, coinbase, htx, kraken, kucoin, max, okx,
     shutdown_signal, whitebit, with_exchange, with_public,
 };
 

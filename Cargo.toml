@@ -21,6 +21,7 @@ arrakis-exchange-backpack = { path = "crates/arrakis-exchange-backpack", version
 arrakis-exchange-bitfinex = { path = "crates/arrakis-exchange-bitfinex", version = "0.2.0" }
 arrakis-exchange-coinbase = { path = "crates/arrakis-exchange-coinbase", version = "0.2.0" }
 arrakis-exchange-kraken = { path = "crates/arrakis-exchange-kraken", version = "0.2.0" }
+arrakis-exchange-htx = { path = "crates/arrakis-exchange-htx", version = "0.2.0" }
 arrakis-exchange-whitebit = { path = "crates/arrakis-exchange-whitebit", version = "0.2.0" }
 arrakis-marketdata = { path = "crates/arrakis-marketdata", version = "0.2.0" }
 arrakis-marketdata-proto = { path = "crates/arrakis-marketdata-proto", version = "0.2.0" }
@@ -35,6 +36,8 @@ arrakis-testkit = { path = "crates/arrakis-testkit" }
 
 dotenvy = "0.15"
 form_urlencoded = "1.2"
+# GZIP-compressed WebSocket frames (HTX). Pure Rust backend (miniz_oxide).
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 base64 = "0.23"
 hex = "0.4"

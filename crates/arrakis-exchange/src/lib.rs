@@ -43,7 +43,7 @@ pub use backoff::Backoff;
 pub use credentials::Credentials;
 pub use http::{HttpClient, HttpResponse};
 pub use sink::{EventSink, SinkClosed, StreamError, reconnect_loop};
-pub use ws::{Heartbeat, WsConnection, WsOptions};
+pub use ws::{Heartbeat, WsConnection, WsFrame, WsOptions};
 
 pub type Result<T, E = ExchangeError> = std::result::Result<T, E>;
 
