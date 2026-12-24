@@ -19,6 +19,7 @@ use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
 use arrakis_exchange_cryptocom::{CryptoCom, CryptoComConfig};
+use arrakis_exchange_gate::{Gate, GateConfig};
 use arrakis_exchange_htx::{Htx, HtxConfig};
 use arrakis_exchange_kraken::{Kraken, KrakenConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
@@ -318,6 +319,9 @@ macro_rules! with_exchange {
             ExchangeId::CryptoCom => bail!(
                 "session {name:?}: Crypto.com supports public market data only so far (marketdata serve)"
             ),
+            ExchangeId::Gate => bail!(
+                "session {name:?}: Gate supports public market data only so far (marketdata serve)"
+            ),
             ExchangeId::Htx => bail!(
                 "session {name:?}: HTX supports public market data only so far (marketdata serve)"
             ),
@@ -343,6 +347,10 @@ macro_rules! with_public {
             }
             ExchangeId::CryptoCom => {
                 let $ex = cryptocom(name, session)?;
+                $body
+            }
+            ExchangeId::Gate => {
+                let $ex = gate(name, session)?;
                 $body
             }
             ExchangeId::Htx => {
@@ -427,6 +435,13 @@ fn cryptocom(name: &str, session: &SessionConfig) -> anyhow::Result<CryptoCom> {
     }
     CryptoCom::new(CryptoComConfig::new(session.market_type()))
         .with_context(|| format!("session {name:?}"))
+}
+
+fn gate(name: &str, session: &SessionConfig) -> anyhow::Result<Gate> {
+    if session.testnet {
+        bail!("session {name:?}: Gate's testnet is not supported (public market data only)");
+    }
+    Gate::new(GateConfig::new(session.market_type())).with_context(|| format!("session {name:?}"))
 }
 
 fn htx(name: &str, session: &SessionConfig) -> anyhow::Result<Htx> {

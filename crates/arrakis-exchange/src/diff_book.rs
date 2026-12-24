@@ -218,6 +218,15 @@ impl DepthSync {
         OnSnapshot::Synced(out)
     }
 
+    /// Forgets the book (keeping buffered diffs), so the next snapshot is
+    /// taken whatever the state.
+    fn reset(&mut self) {
+        if matches!(self.state, State::Synced { .. }) {
+            self.state = State::Buffering(VecDeque::new());
+            self.history.clear();
+        }
+    }
+
     /// `snapshot.update_id` is the snapshot's `lastUpdateId`.
     pub fn on_snapshot(&mut self, snapshot: BookLevels) -> OnSnapshot {
         let buffer = match &mut self.state {
@@ -344,6 +353,42 @@ impl DiffBooks {
             updates: Vec::new(),
             fetch: Some((symbol.clone(), Duration::ZERO)),
         }
+    }
+
+    /// Starts `symbol`'s book before its first diff: fetch a snapshot after
+    /// `delay` (once the subscription is in place). For a diff stream that
+    /// is silent while the book does not change (Gate's), so a quiet book
+    /// is in sync from the start rather than from its first change. Nothing
+    /// to do if the book has started already.
+    pub fn expect(&mut self, symbol: Symbol, delay: Duration) -> Step {
+        if self.books.contains_key(&symbol) {
+            return Step::default();
+        }
+        let (venue, chain, history_len) = (self.venue, self.chain, self.history_len);
+        self.books.insert(
+            symbol.clone(),
+            DepthSync::with_history(venue, chain, history_len),
+        );
+        Step {
+            updates: Vec::new(),
+            fetch: self
+                .fetching
+                .insert(symbol.clone())
+                .then_some((symbol, delay)),
+        }
+    }
+
+    /// A whole book sent on the diff stream itself (Gate's `full` flag),
+    /// `update_id` its last id: it replaces the book as a snapshot does,
+    /// whether or not the book was in sync.
+    pub fn on_full(&mut self, snapshot: BookLevels) -> Step {
+        let symbol = snapshot.symbol.clone();
+        let (venue, chain, history_len) = (self.venue, self.chain, self.history_len);
+        self.books
+            .entry(symbol.clone())
+            .or_insert_with(|| DepthSync::with_history(venue, chain, history_len))
+            .reset();
+        self.on_snapshot(symbol, Ok(snapshot))
     }
 
     pub fn on_snapshot(
@@ -619,5 +664,35 @@ mod tests {
         let gap = books.on_diff(diff(30, 40, None));
         assert!(matches!(gap.updates.as_slice(), [BookUpdate::Stale { .. }]));
         assert_eq!(gap.fetch, Some((Symbol::new("BNBBTC"), Duration::ZERO)));
+    }
+
+    #[test]
+    fn an_expected_book_syncs_before_its_first_diff() {
+        let mut books = DiffBooks::new("test", Chain::FirstId);
+        let sym = Symbol::new("BNBBTC");
+        let started = books.expect(sym.clone(), Duration::from_secs(1));
+        assert_eq!(started.fetch, Some((sym.clone(), Duration::from_secs(1))));
+        assert_eq!(books.expect(sym.clone(), Duration::ZERO), Step::default());
+        // A quiet book: the snapshot alone puts it in sync.
+        let synced = books.on_snapshot(sym.clone(), Ok(snapshot(15)));
+        assert_eq!(ids(&synced.updates), [0]);
+        assert_eq!(synced.fetch, None);
+        // The first diff bridges the snapshot.
+        assert_eq!(ids(&books.on_diff(diff(16, 20, None)).updates), [20]);
+    }
+
+    #[test]
+    fn a_full_book_on_the_stream_replaces_the_book() {
+        let mut books = DiffBooks::new("test", Chain::FirstId);
+        books.on_diff(diff(1, 10, None));
+        books.on_snapshot(Symbol::new("BNBBTC"), Ok(snapshot(5)));
+        // In sync: a full book still replaces it, and diffs chain from it.
+        let full = books.on_full(snapshot(100));
+        assert_eq!(ids(&full.updates), [0]);
+        assert!(matches!(full.updates[0], BookUpdate::Snapshot(ref b) if b.update_id == 100));
+        assert_eq!(ids(&books.on_diff(diff(101, 110, None)).updates), [110]);
+        // Before any book: it starts one.
+        let mut fresh = DiffBooks::new("test", Chain::FirstId);
+        assert_eq!(ids(&fresh.on_full(snapshot(7)).updates), [0]);
     }
 }
