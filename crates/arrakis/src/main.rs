@@ -18,6 +18,7 @@ use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
+use arrakis_exchange_cryptocom::{CryptoCom, CryptoComConfig};
 use arrakis_exchange_htx::{Htx, HtxConfig};
 use arrakis_exchange_kraken::{Kraken, KrakenConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
@@ -314,6 +315,9 @@ macro_rules! with_exchange {
             ExchangeId::Kraken => bail!(
                 "session {name:?}: Kraken supports public market data only so far (marketdata serve)"
             ),
+            ExchangeId::CryptoCom => bail!(
+                "session {name:?}: Crypto.com supports public market data only so far (marketdata serve)"
+            ),
             ExchangeId::Htx => bail!(
                 "session {name:?}: HTX supports public market data only so far (marketdata serve)"
             ),
@@ -335,6 +339,10 @@ macro_rules! with_public {
         match session.exchange {
             ExchangeId::Kraken => {
                 let $ex = kraken(name, session)?;
+                $body
+            }
+            ExchangeId::CryptoCom => {
+                let $ex = cryptocom(name, session)?;
                 $body
             }
             ExchangeId::Htx => {
@@ -410,6 +418,14 @@ fn kraken(name: &str, session: &SessionConfig) -> anyhow::Result<Kraken> {
         bail!("session {name:?}: Kraken has no testnet");
     }
     Kraken::new(KrakenConfig::new(session.market_type()))
+        .with_context(|| format!("session {name:?}"))
+}
+
+fn cryptocom(name: &str, session: &SessionConfig) -> anyhow::Result<CryptoCom> {
+    if session.testnet {
+        bail!("session {name:?}: Crypto.com has no testnet");
+    }
+    CryptoCom::new(CryptoComConfig::new(session.market_type()))
         .with_context(|| format!("session {name:?}"))
 }
 

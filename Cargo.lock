@@ -87,6 +87,7 @@ dependencies = [
  "arrakis-exchange-bitget",
  "arrakis-exchange-bybit",
  "arrakis-exchange-coinbase",
+ "arrakis-exchange-cryptocom",
  "arrakis-exchange-htx",
  "arrakis-exchange-kraken",
  "arrakis-exchange-kucoin",
@@ -261,6 +262,21 @@ dependencies = [
  "dotenvy",
  "jiff",
  "reqwest",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "arrakis-exchange-cryptocom"
+version = "0.2.0"
+dependencies = [
+ "arrakis-exchange",
+ "arrakis-types",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",

@@ -21,6 +21,7 @@ arrakis-exchange-backpack.workspace = true
 arrakis-exchange-bitfinex.workspace = true
 arrakis-exchange-coinbase.workspace = true
 arrakis-exchange-kraken.workspace = true
+arrakis-exchange-cryptocom.workspace = true
 arrakis-exchange-htx.workspace = true
 arrakis-exchange-whitebit.workspace = true
 arrakis-marketdata.workspace = true
