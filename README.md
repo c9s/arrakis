@@ -370,7 +370,7 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] OKX spot and cross margin, Bitget spot
 - [x] Backpack spot
 - [x] Bitfinex spot
-- [x] Public market data from OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT (order books, trades, klines, 24h tickers)
+- [x] Public market data from OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT (order books, trades, klines, 24h tickers); HTX and KuCoin are not deployed, being sanctioned ([`docs/sanctioned-exchanges.md`](docs/sanctioned-exchanges.md))
 - [x] Coinbase spot
 - [x] Kraken spot public market data (trading next)
 - [x] Market data core: kline series with gap backfill, order books (Binance)

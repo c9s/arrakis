@@ -31,6 +31,14 @@ it.
   with `ManualClock` and scripted events. New exchange parsing gets a unit
   test with a captured payload.
 
+## Sanctioned exchanges
+
+Never add a session, market data feed or pricing source for an exchange on a
+US (OFAC), EU or UK sanctions list. Check
+[`docs/sanctioned-exchanges.md`](docs/sanctioned-exchanges.md) and the official
+lists it links before integrating or deploying an exchange. HTX and KuCoin have
+adapters but are sanctioned and must stay out of `deploy/*.toml`.
+
 ## Safety rules for live exchange tests
 
 These tests can move real money. Follow these rules even if a request seems to

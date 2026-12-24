@@ -338,7 +338,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] OKX 現貨與全倉槓桿、Bitget 現貨
 - [x] Backpack 現貨
 - [x] Bitfinex 現貨
-- [x] OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT 公開行情（order book、成交、K 線、24h ticker）
+- [x] OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT 公開行情（order book、成交、K 線、24h ticker）；HTX 與 KuCoin 在制裁名單上，未部署（[`docs/sanctioned-exchanges.md`](docs/sanctioned-exchanges.md)）
 - [x] Coinbase 現貨
 - [x] Kraken 現貨公開行情（交易下一步）
 - [x] 行情核心：自動回補缺口的 K 線序列、order book（Binance）

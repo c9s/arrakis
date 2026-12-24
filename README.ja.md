@@ -344,7 +344,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] OKX 現物とクロスマージン、Bitget 現物
 - [x] Backpack 現物
 - [x] Bitfinex 現物
-- [x] OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT の公開マーケットデータ（板、約定、ローソク足、24h ティッカー）
+- [x] OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT の公開マーケットデータ（板、約定、ローソク足、24h ティッカー）。HTX と KuCoin は制裁対象のためデプロイしていません（[`docs/sanctioned-exchanges.md`](docs/sanctioned-exchanges.md)）
 - [x] Coinbase 現物
 - [x] Kraken 現物の公開マーケットデータ（取引は次）
 - [x] マーケットデータの中核：欠損を埋めるローソク足系列、板（Binance）

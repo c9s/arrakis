@@ -36,20 +36,12 @@ market = "spot"
 exchange = "okx"
 market = "spot"
 
-[sessions.kucoin]
-exchange = "kucoin"
-market = "spot"
-
 [sessions.bitget]
 exchange = "bitget"
 market = "spot"
 
 [sessions.gate]
 exchange = "gate"
-market = "spot"
-
-[sessions.htx]
-exchange = "htx"
 market = "spot"
 
 [sessions.cryptocom]
@@ -189,19 +181,6 @@ depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
-# KuCoin: public market data only (no keys), majors against USDT.
-[marketdata.feeds.kucoin]
-klines = [
-  { symbol = "BTCUSDT", interval = "1m" },
-  { symbol = "ETHUSDT", interval = "1m" },
-  { symbol = "XRPUSDT", interval = "1m" },
-  { symbol = "SOLUSDT", interval = "1m" },
-  { symbol = "USDCUSDT", interval = "1m" },
-]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-
 # Bitget: public market data only (no keys), majors against USDT.
 [marketdata.feeds.bitget]
 klines = [
@@ -217,19 +196,6 @@ tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
 
 # Gate: public market data only (no keys), majors against USDT.
 [marketdata.feeds.gate]
-klines = [
-  { symbol = "BTCUSDT", interval = "1m" },
-  { symbol = "ETHUSDT", interval = "1m" },
-  { symbol = "XRPUSDT", interval = "1m" },
-  { symbol = "SOLUSDT", interval = "1m" },
-  { symbol = "USDCUSDT", interval = "1m" },
-]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-
-# HTX: public market data only (no keys), majors against USDT.
-[marketdata.feeds.htx]
 klines = [
   { symbol = "BTCUSDT", interval = "1m" },
   { symbol = "ETHUSDT", interval = "1m" },
