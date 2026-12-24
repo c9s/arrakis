@@ -16,6 +16,7 @@ const CHART_MS = 1000;
 /** What the service converts with (deploy/pricing.toml `[[fx]]` and `pegs`). */
 const USDC_BOOK = "quote:binance:spot:USDCUSDT";
 const TWD_BOOK = "max:spot:depth:USDTTWD";
+const USDT_USD_BOOK = "bitfinex:spot:depth:USDTUSD";
 const bpsFmt = (v: number) => `${signed(v, 2)} bps`;
 
 /** `/pricing/fx`: the rates every price is converted with, and whether the pegs hold. */
@@ -26,6 +27,9 @@ export function FxPage() {
   const usdcBookState = usePrice(USDC_BOOK);
   const usdcBook = usdcBookState?.value?.type === "book" ? (usdcBookState.value as BookQuote) : null;
   const twd = useTopic(TWD_BOOK);
+  // Bitfinex trades USDT against USD directly: dollars per USDT.
+  const usdtUsd = useTopic(USDT_USD_BOOK)?.book?.mid();
+  const usdtPerUsdDirect = usdtUsd ? 1 / usdtUsd : undefined;
   const crosses = crossPairs(client.topics ?? []);
   const crossStates = usePrices(crosses.flatMap((c) => [c.usd, c.usdt]));
 
@@ -40,8 +44,10 @@ export function FxPage() {
   const usdImplied = impliedUsdUsdt(crossMids);
   // The peg says USD = USDC: so a dollar should buy as much USDT as a USDC does.
   const pegDev = usdImplied !== undefined && usdcRate ? (usdImplied / usdcRate - 1) * 10_000 : undefined;
+  const directDev = usdtPerUsdDirect !== undefined && usdcRate ? (usdtPerUsdDirect / usdcRate - 1) * 10_000 : undefined;
   const recorded = useRecorder("fx", {
     peg: pegDev,
+    direct: directDev,
     ...Object.fromEntries(crosses.map((c, i) => [c.label, crossMids[i]!.usd && crossMids[i]!.usdt && usdcRate ? (crossMids[i]!.usdt! / crossMids[i]!.usd! / usdcRate - 1) * 10_000 : undefined])),
   });
 
@@ -94,9 +100,13 @@ export function FxPage() {
           title="USD = USDC"
           rate={pegDev}
           format={(v) => bpsFmt(v)}
-          note="peg, checked against USD/USDT pairs on the same venue"
+          note="peg, checked against USD/USDT pairs of the venues whose USD books feed the indexes"
           facts={[
             ["USDT per USD", fmt(usdImplied, 5)],
+            [
+              "Bitfinex USD (not used)",
+              usdtPerUsdDirect === undefined ? "—" : `${fmt(usdtPerUsdDirect, 5)} · ${bpsFmt(directDev ?? 0)}`,
+            ],
             ["USDT per USDC", fmt(usdcRate, 5)],
             ["Checked on", `${crossMids.filter((m) => m.usd && m.usdt).length} pairs`],
           ]}
@@ -157,9 +167,10 @@ function FxCharts({ crossLabels, recorded }: { crossLabels: string[]; recorded: 
   // USDT/TWD as the service applied it: the TWD index over the USDT one.
   const twd = ratioSeries(h.get("fx:TWD"), h.get("index"));
   const usdcPar = mapSeries(h.get("index"), (v) => (v - 1) * 10_000);
-  const palette = ["#e76624", "#00a888", "#d28e05", "#e24d8b"];
+  const palette = ["#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#eb6263"];
   const pegLines: Line[] = [
-    { id: "peg", label: "Median", color: "#4c9aff", series: recorded.history.get("peg") },
+    { id: "peg", label: "Median of crosses", color: "#4c9aff", series: recorded.history.get("peg") },
+    { id: "direct", label: "Bitfinex USDT/USD", color: "#9887ef", series: recorded.history.get("direct") },
     ...crossLabels.map((label, i) => ({
       id: label,
       label: label.replace(/^(\w)/, (c) => c.toUpperCase()),
@@ -202,7 +213,11 @@ function FxCharts({ crossLabels, recorded }: { crossLabels: string[]; recorded: 
       <section className={`${styles.panel} ${styles.wide}`} aria-label="Peg check over time">
         <div className={styles.head}>
           <h2 className={styles.title}>
-            USD = USDC peg check <small>bps a dollar buys more USDT than a USDC does; since this page opened</small>
+            USD = USDC peg check{" "}
+            <small>
+              bps a dollar buys more USDT than a USDC does, since this page opened; Bitfinex&apos;s own USDT/USD book for
+              comparison (its USD books are left out of the indexes for this gap)
+            </small>
           </h2>
         </div>
         <LinesChart lines={pegLines} version={recorded.version} format={bpsFmt} baseline={0} label="Peg deviation, bps" height={200} />

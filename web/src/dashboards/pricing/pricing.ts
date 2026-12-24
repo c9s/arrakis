@@ -11,8 +11,11 @@ import { splitSymbol } from "@/lib/symbols";
  * panel surface): a venue keeps its color on every page and chart, whatever
  * else is shown. Later exchanges fall back to gray, labeled.
  */
-const EXCHANGES = ["binance", "kraken", "max", "backpack", "bybit", "okx"] as const;
-const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#9887ef"] as const;
+const EXCHANGES = ["binance", "kraken", "max", "backpack", "bybit", "bitfinex", "okx"] as const;
+// Bitfinex takes violet: of the free slots it stands furthest from the four
+// deployed venues (only Binance's blue is close, for protanopes; venue names
+// always sit beside the swatch).
+const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#9887ef", "#0aac23"] as const;
 const OTHER = "#8d98a8";
 
 const EXCHANGE_NAMES: Record<string, string> = {

@@ -13,6 +13,9 @@
 min_interval_ms = 100
 # Kraken's USD books count as USDC (which tracks USD), so they convert to
 # USDT at the USDC/USDT rate like Backpack's; USDT itself trades off par.
+# Bitfinex's USD does not track USDC: its own USDT/USD book puts a dollar
+# about 14 bps below a USDC in USDT, so its USD books stay out of the
+# indexes (its USDT books are in).
 pegs = [["USD", "USDC"]]
 
 [depth]
@@ -27,6 +30,7 @@ band = 0.01
 "kraken:spot" = 0.004
 "max:spot" = 0.0015
 "backpack:spot" = 0.001
+"bitfinex:spot" = 0.002
 
 [[fx]]
 book = "binance:spot:depth:USDCUSDT"
@@ -47,6 +51,7 @@ sources = [
   "kraken:spot:depth:BTCUSD",
   "max:spot:depth:BTCUSDT",
   "backpack:spot:depth:BTCUSDC",
+  "bitfinex:spot:depth:BTCUSDT",
 ]
 
 [[indexes]]
@@ -63,6 +68,7 @@ sources = [
   "kraken:spot:depth:ETHUSD",
   "max:spot:depth:ETHUSDT",
   "backpack:spot:depth:ETHUSDC",
+  "bitfinex:spot:depth:ETHUSDT",
 ]
 
 [[indexes]]
@@ -78,6 +84,7 @@ sources = [
   "kraken:spot:depth:XRPUSDT",
   "max:spot:depth:XRPUSDT",
   "backpack:spot:depth:XRPUSDC",
+  "bitfinex:spot:depth:XRPUSDT",
 ]
 
 [[indexes]]
@@ -93,6 +100,7 @@ sources = [
   "kraken:spot:depth:SOLUSDT",
   "max:spot:depth:SOLUSDT",
   "backpack:spot:depth:SOLUSDC",
+  "bitfinex:spot:depth:SOLUSDT",
 ]
 
 [[indexes]]
@@ -107,6 +115,7 @@ sources = [
   "binance:spot:depth:USDCUSDT",
   "kraken:spot:depth:USDCUSDT",
   "max:spot:depth:USDCUSDT",
+  "bitfinex:spot:depth:USDCUSDT",
 ]
 
 [[marks]]

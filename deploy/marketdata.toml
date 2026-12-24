@@ -24,6 +24,10 @@ market = "spot"
 exchange = "backpack"
 market = "spot"
 
+[sessions.bitfinex]
+exchange = "bitfinex"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
@@ -106,3 +110,22 @@ klines = [
 depth = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
 trades = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
 tickers = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
+
+# Bitfinex quotes the majors in both USDT (UST) and USD, and has USDT/USD
+# itself: a direct check of what USDT is worth in dollars.
+[marketdata.feeds.bitfinex]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "BTCUSD", interval = "1m" },
+  { symbol = "ETHUSD", interval = "1m" },
+  { symbol = "XRPUSD", interval = "1m" },
+  { symbol = "SOLUSD", interval = "1m" },
+  { symbol = "USDTUSD", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
