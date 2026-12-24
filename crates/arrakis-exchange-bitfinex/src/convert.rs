@@ -87,6 +87,54 @@ pub(crate) fn kline(symbol: &Symbol, interval: Interval, c: &Candle, closed: boo
     }
 }
 
+/// The candle of an interval without trades: flat at the previous close,
+/// no volume, closed. Bitfinex sends nothing for such intervals; most
+/// exchanges send exactly this, and a series with holes looks like missed
+/// data (the market data service would ask the REST API to fill each one).
+pub(crate) fn flat_kline(prev: &KLine, start: Timestamp) -> KLine {
+    KLine {
+        start_time: start,
+        end_time: start + prev.interval.duration() - Duration::from_millis(1),
+        open: prev.close,
+        high: prev.close,
+        low: prev.close,
+        volume: Quantity::new(Decimal::ZERO),
+        quote_volume: Amount::new(Decimal::ZERO),
+        trade_count: 0,
+        closed: true,
+        ..prev.clone()
+    }
+}
+
+/// The flat candles between two consecutive ones (exclusive), oldest first.
+pub(crate) fn flat_between(prev: &KLine, next_start: Timestamp) -> Vec<KLine> {
+    let step = prev.interval.duration();
+    let mut out = Vec::new();
+    let mut start = prev.start_time + step;
+    let mut last = prev.clone();
+    while start < next_start {
+        let flat = flat_kline(&last, start);
+        start = start + step;
+        last = flat.clone();
+        out.push(flat);
+    }
+    out
+}
+
+/// Klines (oldest first, distinct starts) with every empty interval between
+/// them filled by a flat candle.
+pub(crate) fn fill_gaps(klines: Vec<KLine>) -> Vec<KLine> {
+    let mut out: Vec<KLine> = Vec::with_capacity(klines.len());
+    for k in klines {
+        if let Some(prev) = out.last() {
+            let flats = flat_between(prev, k.start_time);
+            out.extend(flats);
+        }
+        out.push(k);
+    }
+    out
+}
+
 /// The spot ("exchange") wallet of one currency; other wallets (margin,
 /// funding) are not this session's.
 pub(crate) fn balance(w: &WireWallet) -> Option<Balance> {
@@ -543,5 +591,40 @@ mod tests {
         );
         assert!(time_frame(Interval::H4).is_err());
         assert_eq!(time_frame(Interval::D1).unwrap(), "1D");
+    }
+
+    #[test]
+    fn empty_intervals_are_filled_flat_between_candles_only() {
+        let sym = Symbol::new("BTCUSDT");
+        let c = |t: i64, close: Decimal| Candle {
+            time: t,
+            open: close,
+            close,
+            high: close,
+            low: close,
+            volume: dec!(1),
+        };
+        let klines = vec![
+            kline(&sym, Interval::M1, &c(60_000, dec!(10)), true),
+            kline(&sym, Interval::M1, &c(240_000, dec!(12)), true),
+            kline(&sym, Interval::M1, &c(300_000, dec!(13)), true),
+        ];
+        let filled = fill_gaps(klines);
+        let got: Vec<(i64, Decimal, Decimal)> = filled
+            .iter()
+            .map(|k| (k.start_time.as_millis(), k.close.get(), k.volume.get()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (60_000, dec!(10), dec!(1)),
+                (120_000, dec!(10), dec!(0)),
+                (180_000, dec!(10), dec!(0)),
+                (240_000, dec!(12), dec!(1)),
+                (300_000, dec!(13), dec!(1)),
+            ]
+        );
+        assert!(filled.iter().all(|k| k.closed));
+        assert_eq!(filled[1].end_time.as_millis(), 179_999);
     }
 }

@@ -641,7 +641,8 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Bitfinex never marks a candle closed: the previous one is closed when
-/// the next one starts.
+/// the next one starts, and the intervals between them (no trades) are
+/// sent as flat candles.
 fn candle_update(
     symbol: &Symbol,
     interval: Interval,
@@ -655,7 +656,11 @@ fn candle_update(
         Some(k) if start > k.start_time => {
             let mut closed = k.clone();
             closed.closed = true;
+            // Intervals nobody traded in get no candle from Bitfinex: send
+            // them flat, so the series has no holes.
+            let flats = convert::flat_between(&closed, start);
             events.push(MarketEvent::KLine(closed));
+            events.extend(flats.into_iter().map(MarketEvent::KLine));
         }
         _ => {}
     }
@@ -1149,6 +1154,48 @@ mod tests {
         assert!(!open.closed && open.start_time.as_millis() == 1754820780000);
         // A late update of an older candle is dropped.
         assert_eq!(events(&mut s, "[5,[1754820720000,10,11,12,9,2]]"), vec![]);
+    }
+
+    #[test]
+    fn minutes_without_trades_come_as_flat_candles() {
+        let mut s = MarketState::default();
+        s.parse(
+            r#"{"event":"subscribed","channel":"candles","chanId":5,"key":"trade:1m:tBTCUST"}"#,
+        )
+        .unwrap();
+        events(&mut s, "[5,[[1754820720000,10,11,12,9,1.5]]]");
+        // The next trade is three minutes later: the two minutes between
+        // had none, and Bitfinex sends nothing for them.
+        let next = events(&mut s, "[5,[1754820900000,11,12,12,11,0.5]]");
+        let starts: Vec<(i64, bool)> = next
+            .iter()
+            .map(|e| match e {
+                MarketEvent::KLine(k) => (k.start_time.as_millis(), k.closed),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                (1754820720000, true),
+                (1754820780000, true),
+                (1754820840000, true),
+                (1754820900000, false),
+            ]
+        );
+        let MarketEvent::KLine(flat) = &next[1] else {
+            unreachable!()
+        };
+        assert_eq!(
+            (
+                flat.open.get(),
+                flat.high.get(),
+                flat.low.get(),
+                flat.close.get(),
+                flat.volume.get()
+            ),
+            (dec!(11), dec!(11), dec!(11), dec!(11), dec!(0))
+        );
     }
 
     #[test]

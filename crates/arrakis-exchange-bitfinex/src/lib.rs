@@ -188,6 +188,17 @@ impl ExchangeApi for Bitfinex {
             .collect();
         klines.sort_by_key(|k| k.start_time);
         klines.dedup_by_key(|k| k.start_time);
+        // Intervals without trades come back missing; fill them flat, then
+        // keep `limit` from the requested end (the oldest from a start).
+        let mut klines = convert::fill_gaps(klines);
+        let limit = usize::from(limit);
+        if klines.len() > limit {
+            if query.start.is_some() {
+                klines.truncate(limit);
+            } else {
+                klines.drain(..klines.len() - limit);
+            }
+        }
         Ok(klines)
     }
 
