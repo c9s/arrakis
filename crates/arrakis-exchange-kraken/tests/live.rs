@@ -133,7 +133,8 @@ async fn market_stream() {
                     tickers += 1;
                 }
                 MarketEvent::Book(BookUpdate::Snapshot(b)) => {
-                    assert_eq!((b.bids.len(), b.asks.len()), (100, 100));
+                    // Subscribed at depth 1000, Kraken's most.
+                    assert_eq!((b.bids.len(), b.asks.len()), (1000, 1000));
                     assert!(b.bids[0].price < b.asks[0].price);
                     snapshots += 1;
                 }

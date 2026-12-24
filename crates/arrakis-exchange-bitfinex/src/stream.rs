@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use arrakis_exchange::{
-    Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
+    Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
 use arrakis_types::{
     AccountEvent, Amount, BookLevels, BookTicker, BookUpdate, Interval, KLine, MarketEvent, Price,
@@ -658,7 +658,7 @@ fn candle_update(
             closed.closed = true;
             // Intervals nobody traded in get no candle from Bitfinex: send
             // them flat, so the series has no holes.
-            let flats = convert::flat_between(&closed, start);
+            let flats = kline::flat_between(&closed, start);
             events.push(MarketEvent::KLine(closed));
             events.extend(flats.into_iter().map(MarketEvent::KLine));
         }

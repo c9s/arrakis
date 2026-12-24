@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result, kline};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -176,16 +176,10 @@ impl ExchangeApi for Kraken {
             .collect();
         klines.sort_by_key(|k| k.start_time);
         klines.dedup_by_key(|k| k.start_time);
+        // REST sends minutes without trades as flat candles already; this
+        // only guards against holes, as the stream needs (`stream.rs`).
         let limit = query.limit.map_or(MAX_CANDLES, usize::from);
-        if klines.len() > limit {
-            // From a start: the first `limit`; otherwise the newest.
-            if query.start.is_some() {
-                klines.truncate(limit);
-            } else {
-                klines.drain(..klines.len() - limit);
-            }
-        }
-        Ok(klines)
+        Ok(kline::fill_query_gaps(klines, &query, limit))
     }
 
     async fn query_balances(&self) -> Result<BalanceMap> {

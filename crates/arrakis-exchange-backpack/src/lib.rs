@@ -27,7 +27,7 @@ mod stream;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result, kline};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -175,14 +175,14 @@ impl ExchangeApi for Backpack {
         let span = interval.duration() * u32::from(limit);
         // Backpack has no limit parameter and needs a start: a forward page
         // from `start`, else the `limit` klines that end at `end` (or now).
-        let (start, end, from_start) = match (query.start, query.end) {
+        let (start, end) = match (query.start, query.end) {
             (Some(start), end) => {
                 let page_end = start + span;
-                (start, Some(end.map_or(page_end, |e| e.min(page_end))), true)
+                (start, Some(end.map_or(page_end, |e| e.min(page_end))))
             }
             (None, end) => {
                 let end_at = end.unwrap_or_else(Timestamp::now);
-                (end_at - span, end, false)
+                (end_at - span, end)
             }
         };
         let seconds = |t: Timestamp| (t.as_millis().div_euclid(1000)).to_string();
@@ -203,15 +203,10 @@ impl ExchangeApi for Backpack {
             }
         }
         klines.sort_by_key(|k| k.start_time);
-        let limit = usize::from(limit);
-        if klines.len() > limit {
-            if from_start {
-                klines.truncate(limit);
-            } else {
-                klines.drain(..klines.len() - limit);
-            }
-        }
-        Ok(klines)
+        klines.dedup_by_key(|k| k.start_time);
+        // REST sends intervals without trades flat already; rows without
+        // prices (skipped above) would leave holes, so fill those.
+        Ok(kline::fill_query_gaps(klines, &query, usize::from(limit)))
     }
 
     async fn query_balances(&self) -> Result<BalanceMap> {

@@ -7,17 +7,21 @@
 //! gets no reply; a rejected one an `{"error": {code, message}}` frame, so
 //! a connection counts as up once its subscribe is sent, and an error frame
 //! ends it.
+//!
+//! A kline interval without trades comes closed with null prices
+//! ([`Parsed::EmptyKLine`]); it is sent as a flat candle at the previous
+//! close ([`LastKLines`]) when that close is known on the connection.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use arrakis_exchange::diff_book::{Chain, DepthDiff, DiffBooks};
 use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
+    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, Amount, BookTicker, Interval, MarketEvent, Price, PriceLevel, PublicTrade,
-    Quantity, Side, Subscription, Symbol, Ticker, TradeId,
+    AccountEvent, Amount, BookTicker, Interval, KLine, MarketEvent, Price, PriceLevel, PublicTrade,
+    Quantity, Side, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -95,6 +99,7 @@ async fn market_connection(
     tracing::info!(session = %sink.session(), ?streams, "backpack market stream subscribed");
     ws.mark_connected(sink).await?;
     let mut books = DiffBooks::new("backpack", Chain::FirstId);
+    let mut klines = LastKLines::default();
     let mut snapshots = FuturesUnordered::new();
     loop {
         let step = tokio::select! {
@@ -103,7 +108,16 @@ async fn market_connection(
                 match parse_market_message(&text) {
                     Ok(Parsed::Events(events)) => {
                         for event in events {
+                            if let MarketEvent::KLine(k) = &event {
+                                klines.seen(k);
+                            }
                             sink.market(event).await?;
+                        }
+                        continue;
+                    }
+                    Ok(Parsed::EmptyKLine { symbol, interval, start }) => {
+                        if let Some(flat) = klines.empty(symbol, interval, start) {
+                            sink.market(MarketEvent::KLine(flat)).await?;
                         }
                         continue;
                     }
@@ -174,9 +188,40 @@ async fn user_connection(
                 return Err(ws.error(format!("Backpack error: {message}")));
             }
             // User streams carry no depth.
-            Ok(Parsed::Ignored | Parsed::Depth(_)) => {}
+            Ok(Parsed::Ignored | Parsed::Depth(_) | Parsed::EmptyKLine { .. }) => {}
             Err(e) => tracing::error!(error = %e, message = %text, "bad Backpack user message"),
         }
+    }
+}
+
+/// The newest candle of each kline stream on one connection: what a
+/// [`Parsed::EmptyKLine`] is flat at. Per connection, so a flat candle never
+/// stands in for an interval that may have had trades while disconnected.
+#[derive(Debug, Default)]
+pub(crate) struct LastKLines(HashMap<(Symbol, Interval), KLine>);
+
+impl LastKLines {
+    pub fn seen(&mut self, k: &KLine) {
+        let key = (k.symbol.clone(), k.interval);
+        if self
+            .0
+            .get(&key)
+            .is_none_or(|last| last.start_time <= k.start_time)
+        {
+            self.0.insert(key, k.clone());
+        }
+    }
+
+    /// The flat candle for an interval without trades, if an earlier
+    /// candle of the stream was seen.
+    pub fn empty(&mut self, symbol: Symbol, interval: Interval, start: Timestamp) -> Option<KLine> {
+        let last = self
+            .0
+            .get(&(symbol, interval))
+            .filter(|l| l.start_time < start)?;
+        let flat = kline::flat(last, start);
+        self.seen(&flat);
+        Some(flat)
     }
 }
 
@@ -185,6 +230,12 @@ pub(crate) enum Parsed<T> {
     Events(Vec<T>),
     /// An order book diff, for [`DiffBooks`] (market streams only).
     Depth(DepthDiff),
+    /// A closed kline interval without trades (market streams only).
+    EmptyKLine {
+        symbol: Symbol,
+        interval: Interval,
+        start: Timestamp,
+    },
     Error(String),
     Ignored,
 }
@@ -211,7 +262,9 @@ fn payload<T: DeserializeOwned>(data: Value) -> Result<T, String> {
 fn passthrough<T>(p: Parsed<()>) -> Parsed<T> {
     match p {
         Parsed::Error(message) => Parsed::Error(message),
-        Parsed::Events(_) | Parsed::Depth(_) | Parsed::Ignored => Parsed::Ignored,
+        Parsed::Events(_) | Parsed::Depth(_) | Parsed::EmptyKLine { .. } | Parsed::Ignored => {
+            Parsed::Ignored
+        }
     }
 }
 
@@ -262,6 +315,14 @@ pub(crate) fn parse_market_message(text: &str) -> Result<Parsed<MarketEvent>, St
             let k: WsKLine = payload(data)?;
             match convert::ws_kline(&k, interval).map_err(|e| e.to_string())? {
                 Some(kline) => MarketEvent::KLine(kline),
+                None if k.closed => {
+                    return Ok(Parsed::EmptyKLine {
+                        symbol: convert::symbol(&k.symbol),
+                        interval,
+                        start: convert::naive_utc(&k.start).map_err(|e| e.to_string())?,
+                    });
+                }
+                // A forming interval without trades yet: nothing to report.
                 None => return Ok(Parsed::Events(vec![])),
             }
         }
@@ -401,6 +462,58 @@ mod tests {
     }
 
     #[test]
+    fn an_interval_without_trades_is_flat_at_the_previous_close() {
+        let mut last = LastKLines::default();
+        let at = |t: &str| convert::naive_utc(t).unwrap();
+        let sol = || Symbol::new("SOLUSDC");
+        // Nothing seen on this connection yet: no close to be flat at.
+        assert_eq!(
+            last.empty(sol(), Interval::M1, at("2026-09-02 16:43:00")),
+            None
+        );
+        let kline = r#"{"data":{"E":1788367469510273,"e":"kline","s":"SOL_USDC","T":"2026-09-02T16:45:00","X":true,"c":"98.98","h":"99.5","l":"98.1","n":4,"o":"98.2","t":"2026-09-02T16:44:00","v":"5.14"},"stream":"kline.1m.SOL_USDC"}"#;
+        let Parsed::Events(e) = parse_market_message(kline).unwrap() else {
+            panic!()
+        };
+        let MarketEvent::KLine(k) = &e[0] else {
+            panic!()
+        };
+        last.seen(k);
+        let flat = last
+            .empty(sol(), Interval::M1, at("2026-09-02 16:45:00"))
+            .unwrap();
+        assert_eq!(
+            (
+                flat.open.get(),
+                flat.high.get(),
+                flat.low.get(),
+                flat.close.get()
+            ),
+            (dec!(98.98), dec!(98.98), dec!(98.98), dec!(98.98))
+        );
+        assert_eq!(
+            (flat.volume.get(), flat.trade_count, flat.closed),
+            (dec!(0), 0, true)
+        );
+        assert_eq!(flat.start_time, at("2026-09-02 16:45:00"));
+        // The next empty interval is flat at the same close; a late one
+        // (not after the newest) is dropped.
+        let next = last
+            .empty(sol(), Interval::M1, at("2026-09-02 16:46:00"))
+            .unwrap();
+        assert_eq!(next.close.get(), dec!(98.98));
+        assert_eq!(
+            last.empty(sol(), Interval::M1, at("2026-09-02 16:44:00")),
+            None
+        );
+        // Other streams keep their own.
+        assert_eq!(
+            last.empty(sol(), Interval::M5, at("2026-09-02 16:45:00")),
+            None
+        );
+    }
+
+    #[test]
     fn every_recorded_public_frame_parses() {
         let (mut tickers, mut trades, mut klines, mut empty, mut ignored) = (0, 0, 0, 0, 0);
         let (mut diffs, mut day_tickers) = (0, 0);
@@ -430,6 +543,7 @@ mod tests {
                     assert!(d.first <= d.last && d.prev.is_none());
                     diffs += 1;
                 }
+                Parsed::EmptyKLine { .. } => empty += 1,
                 Parsed::Ignored => ignored += 1,
                 Parsed::Error(e) => panic!("{e}"),
             }
@@ -493,7 +607,19 @@ mod tests {
 
         // A minute without trades has null prices: nothing to report.
         let empty = r#"{"data":{"E":1788367440511558,"e":"kline","s":"SOL_USDC","T":"2026-09-02T16:44:00","X":true,"c":null,"h":null,"l":null,"n":0,"o":null,"t":"2026-09-02T16:43:00","v":null},"stream":"kline.1m.SOL_USDC"}"#;
-        assert_eq!(parse_market_message(empty).unwrap(), Parsed::Events(vec![]));
+        assert_eq!(
+            parse_market_message(empty).unwrap(),
+            Parsed::EmptyKLine {
+                symbol: Symbol::new("SOLUSDC"),
+                interval: Interval::M1,
+                start: convert::naive_utc("2026-09-02 16:43:00").unwrap(),
+            }
+        );
+        let forming = empty.replace(r#""X":true"#, r#""X":false"#);
+        assert_eq!(
+            parse_market_message(&forming).unwrap(),
+            Parsed::Events(vec![])
+        );
 
         let error = r#"{"id":null,"error":{"code":4003,"message":"Invalid signature"}}"#;
         assert_eq!(

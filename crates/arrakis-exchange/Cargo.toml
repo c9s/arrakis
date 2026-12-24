@@ -22,6 +22,8 @@ tokio-tungstenite.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "test-util", "net"] }
 
 [lints]

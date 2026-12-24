@@ -7,7 +7,9 @@
 //! [...]}`.
 //!
 //! - `ohlc` never marks a candle closed: the previous one is closed when
-//!   the next one starts.
+//!   the next one starts. It sends nothing for an interval without trades
+//!   (REST does send those, flat): they are sent here as flat candles
+//!   ([`kline::flat_between`]), in snapshots and when the next one starts.
 //! - `book` is kept locally and checked against Kraken's checksum
 //!   ([`LocalBook`]); on a mismatch the symbol's book goes stale and is
 //!   resubscribed for a fresh snapshot.
@@ -17,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
+    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
 use arrakis_types::{
     BookLevels, BookTicker, BookUpdate, Interval, KLine, MarketEvent, Price, PriceLevel, Quantity,
@@ -236,6 +238,7 @@ impl MarketState {
 
     fn ohlc_snapshot(&mut self, rows: &[WsOhlc], out: &mut Outcome) -> Result<(), String> {
         let mut last: HashMap<(String, u32), usize> = HashMap::new();
+        let mut previous: HashMap<(String, u32), KLine> = HashMap::new();
         for (i, row) in rows.iter().enumerate() {
             last.insert((row.symbol.clone(), row.interval), i);
         }
@@ -245,11 +248,16 @@ impl MarketState {
                 continue;
             };
             let forming = last[&key] == i;
-            let kline = convert::ws_kline(&self.symbols[&row.symbol], *interval, row, !forming)?;
-            if forming {
-                *current = Some(kline.clone());
+            let k = convert::ws_kline(&self.symbols[&row.symbol], *interval, row, !forming)?;
+            if let Some(prev) = previous.get(&key) {
+                let flats = kline::flat_between(prev, k.start_time);
+                out.events.extend(flats.into_iter().map(MarketEvent::KLine));
             }
-            out.events.push(MarketEvent::KLine(kline));
+            previous.insert(key, k.clone());
+            if forming {
+                *current = Some(k.clone());
+            }
+            out.events.push(MarketEvent::KLine(k));
         }
         Ok(())
     }
@@ -259,18 +267,20 @@ impl MarketState {
         let Some((interval, current)) = self.klines.get_mut(&key) else {
             return Ok(());
         };
-        let kline = convert::ws_kline(&self.symbols[&row.symbol], *interval, row, false)?;
+        let next = convert::ws_kline(&self.symbols[&row.symbol], *interval, row, false)?;
         match current {
-            Some(k) if kline.start_time < k.start_time => return Ok(()),
-            Some(k) if kline.start_time > k.start_time => {
+            Some(k) if next.start_time < k.start_time => return Ok(()),
+            Some(k) if next.start_time > k.start_time => {
                 let mut closed = k.clone();
                 closed.closed = true;
+                let flats = kline::flat_between(&closed, next.start_time);
                 out.events.push(MarketEvent::KLine(closed));
+                out.events.extend(flats.into_iter().map(MarketEvent::KLine));
             }
             _ => {}
         }
-        *current = Some(kline.clone());
-        out.events.push(MarketEvent::KLine(kline));
+        *current = Some(next.clone());
+        out.events.push(MarketEvent::KLine(next));
         Ok(())
     }
 
@@ -579,6 +589,57 @@ mod tests {
         );
         let late = ohlc("update", &[("1970-01-01T00:01:00Z", "9")]);
         assert!(s.parse(&late, now).unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn minutes_without_trades_come_as_flat_candles() {
+        let (mut s, _) = state(vec![Subscription::KLine {
+            symbol: sym(),
+            interval: Interval::M1,
+        }]);
+        let now = Timestamp::from_millis(0);
+        // Kraken leaves the minutes nobody traded in out of the stream,
+        // snapshots included.
+        let snap = ohlc(
+            "snapshot",
+            &[
+                ("1970-01-01T00:03:00Z", "1.3"),
+                ("1970-01-01T00:00:00Z", "1.0"),
+            ],
+        );
+        assert_eq!(
+            klines(&s.parse(&snap, now).unwrap()),
+            vec![
+                (0, true, dec!(1.0)),
+                (60, true, dec!(1.0)),
+                (120, true, dec!(1.0)),
+                (180, false, dec!(1.3)),
+            ]
+        );
+        let next = ohlc("update", &[("1970-01-01T00:06:00Z", "1.6")]);
+        let out = s.parse(&next, now).unwrap();
+        assert_eq!(
+            klines(&out),
+            vec![
+                (180, true, dec!(1.3)),
+                (240, true, dec!(1.3)),
+                (300, true, dec!(1.3)),
+                (360, false, dec!(1.6)),
+            ]
+        );
+        let MarketEvent::KLine(flat) = &out.events[1] else {
+            unreachable!()
+        };
+        assert_eq!(
+            (
+                flat.open.get(),
+                flat.high.get(),
+                flat.low.get(),
+                flat.volume.get(),
+                flat.trade_count
+            ),
+            (dec!(1.3), dec!(1.3), dec!(1.3), dec!(0), 0)
+        );
     }
 
     #[test]
