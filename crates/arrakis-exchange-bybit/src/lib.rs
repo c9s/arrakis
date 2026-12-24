@@ -6,6 +6,9 @@
 //! and linear USDT perpetuals (`category=linear`) are the planned next
 //! step; both are refused with [`ExchangeError::Unsupported`] until then.
 //!
+//! Public market data streams klines, trades, book tickers, order book
+//! depth (1000 levels, checked by update id) and 24h tickers.
+//!
 //! Order notes:
 //! - Market buys are sent with `marketUnit=baseCoin`, so the quantity is
 //!   always in the base currency, as everywhere in arrakis.
@@ -14,6 +17,7 @@
 //! - [`TradingApi::submit_order`] returns the order built from the request
 //!   and the ids Bybit assigned; its fills arrive on the user stream.
 
+mod book;
 mod convert;
 mod model;
 mod rest;
@@ -197,6 +201,14 @@ impl MarketDataApi for Bybit {
 }
 
 impl MarketStreamApi for Bybit {
+    /// Klines (Bybit's intervals only), trades, book tickers, order book
+    /// depth and 24h tickers.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        stream::topic(subscription)
+            .map(drop)
+            .map_err(ExchangeError::Unsupported)
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
     }
@@ -316,5 +328,44 @@ impl UserStreamApi for Bybit {
             sink,
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_public_channel_is_accepted_but_unknown_intervals() {
+        let ex = Bybit::new(BybitConfig::new(MarketType::Spot, None)).unwrap();
+        let symbol = Symbol::new("BTCUSDT");
+        for sub in [
+            Subscription::Depth {
+                symbol: symbol.clone(),
+            },
+            Subscription::Ticker {
+                symbol: symbol.clone(),
+            },
+            Subscription::BookTicker {
+                symbol: symbol.clone(),
+            },
+            Subscription::Trade {
+                symbol: symbol.clone(),
+            },
+            Subscription::KLine {
+                symbol: symbol.clone(),
+                interval: Interval::M1,
+            },
+        ] {
+            ex.check_subscription(&sub).unwrap();
+        }
+        let h8 = Subscription::KLine {
+            symbol,
+            interval: Interval::H8,
+        };
+        assert!(matches!(
+            ex.check_subscription(&h8),
+            Err(ExchangeError::Unsupported(_))
+        ));
     }
 }

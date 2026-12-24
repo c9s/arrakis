@@ -4,28 +4,45 @@
 //!
 //! Both want an application-level `{"op":"ping"}` at least every 20 s and
 //! answer every `op` with `{"success", "ret_msg", "op"}`.
+//!
+//! Public topics:
+//! - `orderbook.1000.{symbol}` for depth: snapshot, then deltas every
+//!   200 ms, kept in sync by [`LocalBook`]; on a gap the book goes stale and
+//!   the topic is resubscribed for a fresh snapshot. `update_id` is the
+//!   cross sequence `seq`: increasing and shared by every depth of the
+//!   symbol, where `u` is per topic and starts over at 1 after a restart.
+//! - `orderbook.1.{symbol}` for book tickers: a snapshot every 10 ms when
+//!   the top changes; its own topic, so it is independent of depth.
+//! - `tickers.{symbol}`: spot tickers are full snapshots.
+//! - `kline.{interval}.{symbol}` and `publicTrade.{symbol}`. Bybit sends
+//!   intervals without trades as flat candles, in the stream and REST.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, Currency, MarketEvent, MarketType, Price, PriceLevel, PublicTrade,
-    Quantity, Side, Subscription, Symbol, Timestamp, TradeId,
+    AccountEvent, BookLevels, BookTicker, BookUpdate, Currency, MarketEvent, MarketType, Price,
+    PriceLevel, PublicTrade, Quantity, Side, Subscription, Symbol, Timestamp, TradeId,
 };
-use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
+use crate::book::{self, Applied, Level, LocalBook};
 use crate::convert;
 use crate::model::{
-    Execution, RestOrder, WalletAccount, WsBook, WsKLine, WsMessage, WsPublicTrade,
+    Execution, RestOrder, WalletAccount, WsBook, WsKLine, WsMessage, WsPublicTrade, WsTicker,
 };
 use crate::rest::RECV_WINDOW_MS;
 
 /// Bybit accepts at most 10 topics per spot subscribe request.
 const TOPICS_PER_REQUEST: usize = 10;
+
+/// Levels per side of a depth subscription. Spot offers 1, 50, 200 and
+/// 1000 (pushed every 10, 20, 100 and 200 ms): the deepest, for liquidity
+/// well away from the mid.
+pub(crate) const BOOK_DEPTH: u32 = 1000;
 
 fn options() -> WsOptions {
     WsOptions::new(
@@ -46,12 +63,8 @@ pub(crate) fn topic(sub: &Subscription) -> Result<String, String> {
         ),
         Subscription::BookTicker { .. } => format!("orderbook.1.{symbol}"),
         Subscription::Trade { .. } => format!("publicTrade.{symbol}"),
-        Subscription::Depth { .. } => {
-            return Err("Bybit order book depth is not supported yet".into());
-        }
-        Subscription::Ticker { .. } => {
-            return Err("Bybit 24h tickers are not supported yet".into());
-        }
+        Subscription::Depth { .. } => format!("orderbook.{BOOK_DEPTH}.{symbol}"),
+        Subscription::Ticker { .. } => format!("tickers.{symbol}"),
     })
 }
 
@@ -99,8 +112,9 @@ async fn market_connection(
     loop {
         let text = ws.recv(sink).await?;
         match parse_market_message(&text, &mut books) {
-            Ok(Parsed::Ack("subscribe")) => {
-                pending = pending.saturating_sub(1);
+            // Later acks are of resubscriptions.
+            Ok(Parsed::Ack("subscribe")) if pending > 0 => {
+                pending -= 1;
                 if pending == 0 {
                     tracing::info!(session = %sink.session(), "bybit market stream subscribed");
                     ws.mark_connected(sink).await?;
@@ -115,6 +129,12 @@ async fn market_connection(
             Ok(Parsed::Ack(_) | Parsed::Ignored) => {}
             Err(e) => tracing::warn!(error = %e, message = %text, "bad Bybit market message"),
         }
+        for topic in books.take_resubscribe() {
+            ws.send_json(&json!({"op": "unsubscribe", "args": [topic]}))
+                .await?;
+            ws.send_json(&json!({"op": "subscribe", "args": [topic]}))
+                .await?;
+        }
     }
 }
 
@@ -127,44 +147,82 @@ pub(crate) enum Parsed<'a, T> {
     Ignored,
 }
 
-/// Top of book per symbol, from `orderbook.1` snapshots and deltas.
+/// Order books per topic: `orderbook.1` (book tickers) and the depth
+/// topic are kept apart, so subscribing both keeps each correct.
 #[derive(Default)]
-pub(crate) struct Books(HashMap<String, Book>);
-
-#[derive(Default)]
-struct Book {
-    bids: BTreeMap<Decimal, Decimal>,
-    asks: BTreeMap<Decimal, Decimal>,
+pub(crate) struct Books {
+    topics: HashMap<String, LocalBook>,
+    /// Topics to resubscribe after a gap.
+    resubscribe: Vec<String>,
 }
 
-impl Book {
-    fn apply(&mut self, data: &WsBook, snapshot: bool) -> Result<(), String> {
-        if snapshot {
-            self.bids.clear();
-            self.asks.clear();
-        }
-        for (side, levels) in [(&mut self.bids, &data.b), (&mut self.asks, &data.a)] {
-            for (price, size) in levels {
-                let price: Decimal = price.parse().map_err(|e| format!("{price:?}: {e}"))?;
-                let size: Decimal = size.parse().map_err(|e| format!("{size:?}: {e}"))?;
-                if size.is_zero() {
-                    side.remove(&price);
-                } else {
-                    side.insert(price, size);
-                }
-            }
-        }
-        Ok(())
+impl Books {
+    pub(crate) fn take_resubscribe(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.resubscribe)
     }
 
-    fn top(&self) -> Option<(PriceLevel, PriceLevel)> {
-        let (&bp, &bq) = self.bids.last_key_value()?;
-        let (&ap, &aq) = self.asks.first_key_value()?;
-        let level = |p, q| PriceLevel {
-            price: Price::new(p),
-            quantity: Quantity::new(q),
+    fn apply(
+        &mut self,
+        topic: &str,
+        snapshot: bool,
+        data: &WsBook,
+        event_time: Timestamp,
+    ) -> Result<Vec<MarketEvent>, String> {
+        let symbol = Symbol::new(&data.s);
+        // `orderbook.1.X` is the top of book, anything deeper is depth.
+        let depth = topic.split('.').nth(1) != Some("1");
+        let bids = book::levels(&data.b)?;
+        let asks = book::levels(&data.a)?;
+        let book = self.topics.entry(topic.to_owned()).or_default();
+        let applied = book.apply(snapshot, data.u, data.seq, &bids, &asks);
+        let levels = |bids: Vec<Level>, asks: Vec<Level>| BookLevels {
+            symbol: symbol.clone(),
+            bids: bids.into_iter().map(level).collect(),
+            asks: asks.into_iter().map(level).collect(),
+            update_id: data.seq,
+            event_time,
         };
-        Some((level(bp, bq), level(ap, aq)))
+        Ok(match applied {
+            Applied::Waiting => vec![],
+            Applied::Gap(why) => {
+                tracing::warn!(%topic, %why, "Bybit order book out of sync; resubscribing");
+                self.resubscribe.push(topic.to_owned());
+                if depth {
+                    vec![MarketEvent::Book(BookUpdate::Stale { symbol })]
+                } else {
+                    vec![]
+                }
+            }
+            Applied::Snapshot if depth => vec![MarketEvent::Book(BookUpdate::Snapshot(levels(
+                book.bids().collect(),
+                book.asks().collect(),
+            )))],
+            Applied::Delta if depth => {
+                if bids.is_empty() && asks.is_empty() {
+                    vec![]
+                } else {
+                    vec![MarketEvent::Book(BookUpdate::Delta(levels(bids, asks)))]
+                }
+            }
+            Applied::Snapshot | Applied::Delta => {
+                match book.bids().next().zip(book.asks().next()) {
+                    Some((bid, ask)) => vec![MarketEvent::BookTicker(BookTicker {
+                        symbol,
+                        bid: level(bid),
+                        ask: level(ask),
+                        updated_at: event_time,
+                    })],
+                    None => vec![],
+                }
+            }
+        })
+    }
+}
+
+fn level((price, size): Level) -> PriceLevel {
+    PriceLevel {
+        price: Price::new(price),
+        quantity: Quantity::new(size),
     }
 }
 
@@ -201,17 +259,13 @@ pub(crate) fn parse_market_message<'a>(
     let events = match topic.split('.').next() {
         Some("orderbook") => {
             let data: WsBook = serde_json::from_value(msg.data).map_err(json_err)?;
-            let book = books.0.entry(data.s.clone()).or_default();
-            book.apply(&data, msg.kind == Some("snapshot"))?;
-            match book.top() {
-                Some((bid, ask)) => vec![MarketEvent::BookTicker(BookTicker {
-                    symbol: Symbol::new(&data.s),
-                    bid,
-                    ask,
-                    updated_at: ts,
-                })],
-                None => vec![],
-            }
+            // The matching engine's time when there is one.
+            let event_time = msg.cts.map_or(ts, Timestamp::from_millis);
+            books.apply(topic, msg.kind == Some("snapshot"), &data, event_time)?
+        }
+        Some("tickers") => {
+            let data: WsTicker = serde_json::from_value(msg.data).map_err(json_err)?;
+            vec![MarketEvent::Ticker(convert::ticker(&data, ts))]
         }
         Some("publicTrade") => {
             let trades: Vec<WsPublicTrade> = serde_json::from_value(msg.data).map_err(json_err)?;
@@ -372,6 +426,7 @@ pub(crate) fn parse_user_message<'a>(
 mod tests {
     use super::*;
     use arrakis_types::{Interval, OrderStatus};
+    use rust_decimal::Decimal;
     use rust_decimal_macros::dec;
 
     #[test]
@@ -440,36 +495,192 @@ mod tests {
         );
     }
 
-    fn top(text: &str, books: &mut Books) -> Option<(Decimal, Decimal)> {
+    fn events(text: &str, books: &mut Books) -> Vec<MarketEvent> {
         match parse_market_message(text, books).unwrap() {
-            Parsed::Events(e) => match e.as_slice() {
-                [MarketEvent::BookTicker(t)] => Some((t.bid.price.get(), t.ask.price.get())),
-                [] => None,
-                other => panic!("{other:?}"),
-            },
+            Parsed::Events(e) => e,
             other => panic!("{other:?}"),
         }
     }
 
+    fn top(text: &str, books: &mut Books) -> Option<(Decimal, Decimal)> {
+        match events(text, books).as_slice() {
+            [MarketEvent::BookTicker(t)] => Some((t.bid.price.get(), t.ask.price.get())),
+            [] => None,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn book_update(text: &str, books: &mut Books) -> BookUpdate {
+        match events(text, books).as_slice() {
+            [MarketEvent::Book(b)] => b.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn levels(side: &[PriceLevel]) -> Vec<(Decimal, Decimal)> {
+        side.iter()
+            .map(|l| (l.price.get(), l.quantity.get()))
+            .collect()
+    }
+
     #[test]
-    fn book_snapshot_then_bbgo_delta_sample() {
-        let mut books = Books::default();
-        let snapshot = r#"{"topic":"orderbook.1.BTCUSDT","ts":1691130685000,"type":"snapshot",
-            "data":{"s":"BTCUSDT","b":[["29230.81","4.713817"]],"a":[["29236.1","0.1"]],"u":1854103,"seq":10559247700}}"#;
+    fn depth_and_ticker_topics() {
+        let symbol = Symbol::new("BTCUSDT");
+        let msgs = subscribe_messages(&[
+            Subscription::Depth {
+                symbol: symbol.clone(),
+            },
+            Subscription::Ticker { symbol },
+        ]);
         assert_eq!(
-            top(snapshot, &mut books),
-            Some((dec!(29230.81), dec!(29236.1)))
-        );
-        // bbgo's TopicTypeOrderBook delta: the best ask is gone, a worse
-        // one is added.
-        let delta = r#"{"topic":"orderbook.50.BTCUSDT","ts":1691130685111,"type":"delta",
-            "data":{"s":"BTCUSDT","b":[],"a":[["29239.37","0.082356"],["29236.1","0"]],"u":1854104,"seq":10559247733}}"#;
-        assert_eq!(
-            top(delta, &mut books),
-            Some((dec!(29230.81), dec!(29239.37)))
+            msgs[0]["args"],
+            json!(["orderbook.1000.BTCUSDT", "tickers.BTCUSDT"])
         );
     }
 
+    #[test]
+    fn book_ticker_from_level_one_snapshots() {
+        let mut books = Books::default();
+        // Spot level 1 is a snapshot every time.
+        let first = r#"{"topic":"orderbook.1.BTCUSDT","ts":1691130685000,"type":"snapshot",
+            "data":{"s":"BTCUSDT","b":[["29230.81","4.713817"]],"a":[["29236.1","0.1"]],"u":1854103,"seq":10559247700},"cts":1691130684998}"#;
+        assert_eq!(
+            top(first, &mut books),
+            Some((dec!(29230.81), dec!(29236.1)))
+        );
+        let next = r#"{"topic":"orderbook.1.BTCUSDT","ts":1691130685010,"type":"snapshot",
+            "data":{"s":"BTCUSDT","b":[["29230.8","1"]],"a":[["29236","0.2"]],"u":1854104,"seq":10559247733},"cts":1691130685008}"#;
+        assert_eq!(top(next, &mut books), Some((dec!(29230.8), dec!(29236))));
+        assert!(books.take_resubscribe().is_empty());
+    }
+
+    const SNAPSHOT: &str = r#"{"topic":"orderbook.1000.BTCUSDT","ts":1798124392575,"type":"snapshot",
+        "data":{"s":"BTCUSDT","b":[["49030.4","0.5"],["49030","1.2"]],"a":[["49030.5","0.3"],["49031","2"]],
+        "u":148438,"seq":123000651642},"cts":1798124392571}"#;
+
+    fn delta(u: u64, seq: u64, b: &str, a: &str) -> String {
+        format!(
+            r#"{{"topic":"orderbook.1000.BTCUSDT","ts":1798124392775,"type":"delta",
+            "data":{{"s":"BTCUSDT","b":{b},"a":{a},"u":{u},"seq":{seq}}},"cts":1798124392772}}"#
+        )
+    }
+
+    #[test]
+    fn depth_snapshot_then_deltas() {
+        let mut books = Books::default();
+        let BookUpdate::Snapshot(s) = book_update(SNAPSHOT, &mut books) else {
+            panic!()
+        };
+        assert_eq!(
+            levels(&s.bids),
+            vec![(dec!(49030.4), dec!(0.5)), (dec!(49030), dec!(1.2))]
+        );
+        assert_eq!(
+            levels(&s.asks),
+            vec![(dec!(49030.5), dec!(0.3)), (dec!(49031), dec!(2))]
+        );
+        assert_eq!(
+            (s.update_id, s.event_time.as_millis()),
+            (123000651642, 1798124392571)
+        );
+
+        let d = delta(
+            148439,
+            123000652214,
+            r#"[["49030.4","0"],["49029","3"]]"#,
+            r#"[["49030.5","0.1"]]"#,
+        );
+        let BookUpdate::Delta(d) = book_update(&d, &mut books) else {
+            panic!()
+        };
+        assert_eq!(
+            levels(&d.bids),
+            vec![(dec!(49030.4), dec!(0)), (dec!(49029), dec!(3))]
+        );
+        assert_eq!(levels(&d.asks), vec![(dec!(49030.5), dec!(0.1))]);
+        assert_eq!(d.update_id, 123000652214);
+        // An empty delta still advances the update id but emits nothing.
+        assert!(events(&delta(148440, 123000652300, "[]", "[]"), &mut books).is_empty());
+        assert!(books.take_resubscribe().is_empty());
+    }
+
+    #[test]
+    fn depth_gap_goes_stale_and_resubscribes_until_a_snapshot() {
+        let mut books = Books::default();
+        book_update(SNAPSHOT, &mut books);
+        // u 148439 is missing.
+        let gap = delta(148440, 123000652214, r#"[["49029","3"]]"#, "[]");
+        assert_eq!(
+            book_update(&gap, &mut books),
+            BookUpdate::Stale {
+                symbol: Symbol::new("BTCUSDT")
+            }
+        );
+        assert_eq!(books.take_resubscribe(), vec!["orderbook.1000.BTCUSDT"]);
+        // Deltas still in flight are dropped until the new snapshot.
+        assert!(events(&delta(148441, 123000652300, "[]", "[]"), &mut books).is_empty());
+        // After a service restart the snapshot's u is 1.
+        let restart = SNAPSHOT.replace(r#""u":148438"#, r#""u":1"#);
+        assert!(matches!(
+            book_update(&restart, &mut books),
+            BookUpdate::Snapshot(_)
+        ));
+        assert!(matches!(
+            book_update(
+                &delta(2, 123000660000, r#"[["49029","3"]]"#, "[]"),
+                &mut books
+            ),
+            BookUpdate::Delta(_)
+        ));
+        assert!(books.take_resubscribe().is_empty());
+    }
+
+    #[test]
+    fn depth_and_book_ticker_of_one_symbol_stay_apart() {
+        let mut books = Books::default();
+        book_update(SNAPSHOT, &mut books);
+        let top_msg = r#"{"topic":"orderbook.1.BTCUSDT","ts":1798124396182,"type":"snapshot",
+            "data":{"s":"BTCUSDT","b":[["49030.4","0.5"]],"a":[["49030.5","0.3"]],"u":637786,"seq":123000658409},"cts":1798124396180}"#;
+        assert_eq!(
+            top(top_msg, &mut books),
+            Some((dec!(49030.4), dec!(49030.5)))
+        );
+        // The depth topic's own update ids continue unaffected.
+        assert!(matches!(
+            book_update(
+                &delta(148439, 123000658500, r#"[["49029","3"]]"#, "[]"),
+                &mut books
+            ),
+            BookUpdate::Delta(_)
+        ));
+    }
+
+    #[test]
+    fn spot_ticker_snapshot() {
+        let mut books = Books::default();
+        // Captured from wss://stream.bybit.com/v5/public/spot.
+        let text = r#"{"topic":"tickers.BTCUSDT","ts":1798124396136,"type":"snapshot","cs":123000658318,
+            "data":{"symbol":"BTCUSDT","lastPrice":"49030.5","highPrice24h":"49156.2","lowPrice24h":"46132.3",
+            "prevPrice24h":"46579","volume24h":"20375.043328","turnover24h":"969481183.41932654",
+            "price24hPcnt":"0.0526","usdIndexPrice":"48979.121855"}}"#;
+        let events = events(text, &mut books);
+        let [MarketEvent::Ticker(t)] = events.as_slice() else {
+            panic!()
+        };
+        assert_eq!(t.symbol.as_str(), "BTCUSDT");
+        assert_eq!(
+            (t.open.get(), t.high.get(), t.low.get(), t.last.get()),
+            (dec!(46579), dec!(49156.2), dec!(46132.3), dec!(49030.5))
+        );
+        assert_eq!(
+            (t.volume.get(), t.quote_volume.get(), t.trade_count),
+            (dec!(20375.043328), dec!(969481183.41932654), 0)
+        );
+        assert_eq!(
+            (t.window_start.as_millis(), t.updated_at.as_millis()),
+            (1798124396136 - 86_400_000, 1798124396136)
+        );
+    }
     #[test]
     fn public_trade_and_kline_from_bbgo_samples() {
         let mut books = Books::default();

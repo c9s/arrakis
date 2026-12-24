@@ -211,10 +211,14 @@ pub struct WsMessage<'a> {
     pub kind: Option<&'a str>,
     #[serde(default)]
     pub ts: Option<i64>,
+    /// Matching engine time of order book data, ms.
+    #[serde(default)]
+    pub cts: Option<i64>,
     #[serde(default)]
     pub data: Value,
 }
 
+/// `orderbook.{depth}.{symbol}` data: absolute sizes, zero removes.
 #[derive(Debug, Deserialize)]
 pub struct WsBook {
     pub s: String,
@@ -222,6 +226,34 @@ pub struct WsBook {
     pub b: Vec<(String, String)>,
     #[serde(default)]
     pub a: Vec<(String, String)>,
+    /// Update id, + 1 per message of the topic; 1 after a service restart.
+    #[serde(default)]
+    pub u: u64,
+    /// Cross sequence: increasing, shared by every depth of the symbol.
+    #[serde(default)]
+    pub seq: u64,
+}
+
+/// `tickers.{symbol}` data for spot (always a full snapshot).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsTicker {
+    pub symbol: String,
+    #[serde(deserialize_with = "dec")]
+    pub last_price: Decimal,
+    #[serde(deserialize_with = "dec")]
+    pub high_price24h: Decimal,
+    #[serde(deserialize_with = "dec")]
+    pub low_price24h: Decimal,
+    /// The price 24 hours ago.
+    #[serde(deserialize_with = "dec")]
+    pub prev_price24h: Decimal,
+    /// Base volume.
+    #[serde(deserialize_with = "dec")]
+    pub volume24h: Decimal,
+    /// Quote volume.
+    #[serde(deserialize_with = "dec")]
+    pub turnover24h: Decimal,
 }
 
 #[derive(Debug, Deserialize)]

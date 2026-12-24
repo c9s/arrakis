@@ -5,12 +5,12 @@ use std::time::Duration;
 use arrakis_types::{
     Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine,
     MarginSideEffect, Market, MarketType, Order, OrderId, OrderKind, OrderStatus, Price, Quantity,
-    Side, SubmitOrder, Symbol, TimeInForce, Timestamp, Trade, TradeId,
+    Side, SubmitOrder, Symbol, Ticker, TimeInForce, Timestamp, Trade, TradeId,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
-use crate::model::{Execution, Instrument, KLineRow, RestOrder, WalletCoin, WsKLine};
+use crate::model::{Execution, Instrument, KLineRow, RestOrder, WalletCoin, WsKLine, WsTicker};
 
 type Result<T> = std::result::Result<T, ExchangeError>;
 
@@ -141,6 +141,23 @@ pub fn ws_kline(symbol: &Symbol, k: &WsKLine) -> Result<KLine> {
         trade_count: 0,
         closed: k.confirm,
     })
+}
+
+/// A spot 24h ticker: the window is the 24 hours before `ts`, the
+/// message time; Bybit sends no trade count.
+pub fn ticker(t: &WsTicker, ts: Timestamp) -> Ticker {
+    Ticker {
+        symbol: Symbol::new(&t.symbol),
+        open: Price::new(t.prev_price24h),
+        high: Price::new(t.high_price24h),
+        low: Price::new(t.low_price24h),
+        last: Price::new(t.last_price),
+        volume: Quantity::new(t.volume24h),
+        quote_volume: Amount::new(t.turnover24h),
+        trade_count: 0,
+        window_start: ts - Duration::from_secs(24 * 60 * 60),
+        updated_at: ts,
+    }
 }
 
 pub fn balance(c: &WalletCoin) -> Balance {

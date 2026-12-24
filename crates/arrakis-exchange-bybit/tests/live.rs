@@ -10,7 +10,8 @@ use std::time::Duration;
 use arrakis_exchange::{Credentials, EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_types::{
-    Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,
+    BookUpdate, Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription,
+    Symbol,
 };
 use tokio::sync::mpsc;
 
@@ -105,6 +106,88 @@ async fn market_stream_delivers_book_trades_and_klines() {
             _ => {}
         }
     }
+    drop(rx);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn market_stream_delivers_depth_and_tickers() {
+    let ex = bybit(MarketType::Spot);
+    let symbol = Symbol::new("BTCUSDT");
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker {
+            symbol: symbol.clone(),
+        },
+        // The top of book on its own topic, to check both stay correct.
+        Subscription::BookTicker { symbol },
+    ];
+    for sub in &subs {
+        ex.check_subscription(sub).unwrap();
+    }
+    let (tx, mut rx) = mpsc::channel(1024);
+    let sink = EventSink::new(SessionId::new("bybit"), StreamKind::Market, tx);
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+    let (mut snapshot, mut deltas, mut stale, mut tickers, mut tops) = (0, 0, 0, 0, 0);
+    let mut last_id = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while snapshot == 0 || deltas < 100 || tickers == 0 {
+        let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            panic!("timed out: snapshot={snapshot} deltas={deltas} tickers={tickers}");
+        };
+        let Event::Market { event, .. } = event else {
+            continue;
+        };
+        match event {
+            MarketEvent::Book(BookUpdate::Snapshot(b)) => {
+                println!(
+                    "snapshot: {} bids, {} asks, best {} / {}, update id {}",
+                    b.bids.len(),
+                    b.asks.len(),
+                    b.bids[0].price,
+                    b.asks[0].price,
+                    b.update_id
+                );
+                assert!(b.bids[0].price < b.asks[0].price);
+                assert!(b.bids.len() > 100 && b.asks.len() > 100);
+                last_id = b.update_id;
+                snapshot += 1;
+            }
+            MarketEvent::Book(BookUpdate::Delta(b)) => {
+                assert!(snapshot > 0, "delta before the snapshot");
+                assert!(b.update_id > last_id, "{} after {last_id}", b.update_id);
+                last_id = b.update_id;
+                deltas += 1;
+            }
+            MarketEvent::Book(BookUpdate::Stale { .. }) => stale += 1,
+            MarketEvent::Ticker(t) => {
+                if tickers == 0 {
+                    println!(
+                        "ticker: open {} high {} low {} last {} volume {} quote {}",
+                        t.open, t.high, t.low, t.last, t.volume, t.quote_volume
+                    );
+                    assert!(t.low <= t.last && t.last <= t.high);
+                    assert!(!t.volume.is_zero() && !t.quote_volume.is_zero());
+                }
+                tickers += 1;
+            }
+            MarketEvent::BookTicker(t) => {
+                assert!(t.bid.price < t.ask.price);
+                tops += 1;
+            }
+            _ => {}
+        }
+    }
+    println!(
+        "{snapshot} snapshot, {deltas} deltas, {stale} stale, {tickers} tickers, {tops} book tickers"
+    );
+    assert_eq!((snapshot, stale), (1, 0));
     drop(rx);
     tokio::time::timeout(Duration::from_secs(5), task)
         .await
