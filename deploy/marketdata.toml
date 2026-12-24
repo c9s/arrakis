@@ -28,10 +28,18 @@ market = "spot"
 exchange = "bitfinex"
 market = "spot"
 
+[sessions.bybit]
+exchange = "bybit"
+market = "spot"
+
+[sessions.okx]
+exchange = "okx"
+market = "spot"
+
 [marketdata]
 listen = "127.0.0.1:50051"
 kline_capacity = 1000
-broadcast_capacity = 1024
+broadcast_capacity = 256
 trade_history = 200
 
 # Majors everywhere: BTC, ETH, XRP, SOL, and the USDC/USDT stablecoin rate.
@@ -129,3 +137,30 @@ klines = [
 depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
+
+# Bybit: public market data only (no keys), majors against USDT.
+[marketdata.feeds.bybit]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+
+
+# OKX: public market data only (no keys), majors against USDT.
+[marketdata.feeds.okx]
+klines = [
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "USDCUSDT", interval = "1m" },
+]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
