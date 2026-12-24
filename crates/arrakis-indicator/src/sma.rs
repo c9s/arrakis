@@ -48,7 +48,7 @@ impl Indicator for Sma {
     }
 
     fn value(&self) -> Option<f64> {
-        (self.values.len() == self.window).then(|| self.sum / self.window as f64)
+        (self.values.len() == self.window).then_some(self.sum / self.window as f64)
     }
 
     fn reset(&mut self) {
