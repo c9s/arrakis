@@ -16,6 +16,7 @@ use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
+use arrakis_exchange_bullish::{Bullish, BullishConfig};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig};
 use arrakis_exchange_cryptocom::{CryptoCom, CryptoComConfig};
@@ -328,6 +329,9 @@ macro_rules! with_exchange {
             ExchangeId::Whitebit => bail!(
                 "session {name:?}: WhiteBIT supports public market data only so far (marketdata serve)"
             ),
+            ExchangeId::Bullish => bail!(
+                "session {name:?}: Bullish supports public market data only so far (marketdata serve)"
+            ),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }};
@@ -359,6 +363,10 @@ macro_rules! with_public {
             }
             ExchangeId::Whitebit => {
                 let $ex = whitebit(name, session)?;
+                $body
+            }
+            ExchangeId::Bullish => {
+                let $ex = bullish(name, session)?;
                 $body
             }
             _ => with_exchange!(name, session, Need::PublicData, |$ex| $body),
@@ -456,6 +464,14 @@ fn whitebit(name: &str, session: &SessionConfig) -> anyhow::Result<Whitebit> {
         bail!("session {name:?}: WhiteBIT has no testnet");
     }
     Whitebit::new(WhitebitConfig::new(session.market_type()))
+        .with_context(|| format!("session {name:?}"))
+}
+
+fn bullish(name: &str, session: &SessionConfig) -> anyhow::Result<Bullish> {
+    if session.testnet {
+        bail!("session {name:?}: Bullish's testnet is not supported (public market data only)");
+    }
+    Bullish::new(BullishConfig::new(session.market_type()))
         .with_context(|| format!("session {name:?}"))
 }
 

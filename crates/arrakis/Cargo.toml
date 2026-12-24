@@ -25,6 +25,7 @@ arrakis-exchange-cryptocom.workspace = true
 arrakis-exchange-gate.workspace = true
 arrakis-exchange-htx.workspace = true
 arrakis-exchange-whitebit.workspace = true
+arrakis-exchange-bullish.workspace = true
 arrakis-marketdata.workspace = true
 arrakis-marketdata-proto.workspace = true
 arrakis-marketdata-service.workspace = true

@@ -85,6 +85,7 @@ dependencies = [
  "arrakis-exchange-binance",
  "arrakis-exchange-bitfinex",
  "arrakis-exchange-bitget",
+ "arrakis-exchange-bullish",
  "arrakis-exchange-bybit",
  "arrakis-exchange-coinbase",
  "arrakis-exchange-cryptocom",
@@ -227,6 +228,22 @@ dependencies = [
  "arrakis-types",
  "dotenvy",
  "reqwest",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "arrakis-exchange-bullish"
+version = "0.2.0"
+dependencies = [
+ "arrakis-exchange",
+ "arrakis-types",
+ "futures-util",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",

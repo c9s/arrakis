@@ -25,6 +25,7 @@ arrakis-exchange-cryptocom = { path = "crates/arrakis-exchange-cryptocom", versi
 arrakis-exchange-gate = { path = "crates/arrakis-exchange-gate", version = "0.2.0" }
 arrakis-exchange-htx = { path = "crates/arrakis-exchange-htx", version = "0.2.0" }
 arrakis-exchange-whitebit = { path = "crates/arrakis-exchange-whitebit", version = "0.2.0" }
+arrakis-exchange-bullish = { path = "crates/arrakis-exchange-bullish", version = "0.2.0" }
 arrakis-marketdata = { path = "crates/arrakis-marketdata", version = "0.2.0" }
 arrakis-marketdata-proto = { path = "crates/arrakis-marketdata-proto", version = "0.2.0" }
 arrakis-marketdata-service = { path = "crates/arrakis-marketdata-service", version = "0.2.0" }
