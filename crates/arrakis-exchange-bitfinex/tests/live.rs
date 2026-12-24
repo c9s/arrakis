@@ -182,3 +182,68 @@ async fn private_balances_and_user_stream() {
         .expect("stream stops")
         .unwrap();
 }
+
+/// Order book depth (with the top of book on the same channel) and the 24h
+/// ticker. Every book update is checked against Bitfinex's checksum; a
+/// mismatch would show here as a stale book.
+#[tokio::test]
+#[ignore = "network"]
+async fn market_stream_delivers_checked_depth_and_tickers() {
+    use arrakis_types::BookUpdate;
+    let ex = bitfinex();
+    let symbol = Symbol::new("BTCUSDT");
+    ex.check_subscription(&Subscription::Depth {
+        symbol: symbol.clone(),
+    })
+    .unwrap();
+    let (tx, mut rx) = mpsc::channel(4096);
+    let sink = EventSink::new(SessionId::new("bitfinex"), StreamKind::Market, tx);
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::BookTicker {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker { symbol },
+    ];
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+    let (mut snapshot, mut deltas, mut stale, mut tops, mut ticker) = (None, 0, 0, 0, false);
+    let end = tokio::time::Instant::now() + Duration::from_secs(45);
+    while let Ok(Some(event)) = tokio::time::timeout_at(end, rx.recv()).await {
+        let Event::Market { event, .. } = event else {
+            continue;
+        };
+        match event {
+            MarketEvent::Book(BookUpdate::Snapshot(b)) => {
+                println!(
+                    "snapshot {} bids {} asks, best {} / {}",
+                    b.bids.len(),
+                    b.asks.len(),
+                    b.bids[0].price,
+                    b.asks[0].price
+                );
+                assert!(b.bids[0].price < b.asks[0].price);
+                snapshot = Some((b.bids.len(), b.asks.len()));
+            }
+            MarketEvent::Book(BookUpdate::Delta(_)) => deltas += 1,
+            MarketEvent::Book(BookUpdate::Stale { .. }) => stale += 1,
+            MarketEvent::BookTicker(_) => tops += 1,
+            MarketEvent::Ticker(t) if !ticker => {
+                println!(
+                    "ticker open {} last {} high {} low {} volume {}",
+                    t.open, t.last, t.high, t.low, t.volume
+                );
+                assert!(t.low <= t.last && t.last <= t.high);
+                ticker = true;
+            }
+            _ => {}
+        }
+    }
+    task.abort();
+    println!("{deltas} deltas, {tops} top-of-book changes, {stale} stale");
+    let (bids, asks) = snapshot.expect("a snapshot");
+    assert!(bids > 100 && asks > 100, "deep book: {bids} / {asks}");
+    assert!(deltas > 0 && tops > 0 && ticker);
+    assert_eq!(stale, 0, "every checksum matched");
+}

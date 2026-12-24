@@ -12,15 +12,17 @@ use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, Interval, KLine, MarketEvent, Price, PriceLevel, PublicTrade,
-    Quantity, Side, Subscription, Symbol, Timestamp, TradeId,
+    AccountEvent, Amount, BookLevels, BookTicker, BookUpdate, Interval, KLine, MarketEvent, Price,
+    PriceLevel, PublicTrade, Quantity, Side, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
 use futures_util::future::join_all;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
 use crate::convert;
-use crate::model::{BookEntry, Candle, PublicTradeRow, WireOrder, WireTrade, WireWallet};
+use crate::model::{
+    BookEntry, Candle, PublicTradeRow, TickerRow, WireOrder, WireTrade, WireWallet,
+};
 use crate::rest::{next_nonce, sign};
 use crate::symbols::{self, ClientIds};
 
@@ -29,6 +31,16 @@ const CHANNELS_PER_CONNECTION: usize = 25;
 /// Book depth subscribed for the top of book: the server keeps this many
 /// levels per side, so the best level is always there.
 const BOOK_LENGTH: &str = "25";
+/// Book depth subscribed for order book depth: Bitfinex's most at P0
+/// (exact prices). The server keeps the window, removing levels that leave it.
+const DEPTH_LENGTH: &str = "250";
+const DEPTH_LEVELS: usize = 250;
+/// Levels per side in a book checksum.
+const CHECKSUM_LEVELS: usize = 25;
+/// Connection flags (`conf` event): a CRC32 checksum after each book update
+/// (`OB_CHECKSUM`), and a millisecond timestamp on every message (`TIMESTAMP`).
+const FLAG_CHECKSUM: i64 = 131_072;
+const FLAG_TIMESTAMP: i64 = 32_768;
 /// Info codes: the server restarts (reconnect now), and maintenance ended
 /// (resubscribe).
 const INFO_RECONNECT: i64 = 20051;
@@ -56,10 +68,11 @@ pub(crate) enum Parsed<T> {
 
 pub(crate) fn subscribe_message(sub: &Subscription, local: &str) -> Result<Value, String> {
     Ok(match sub {
-        Subscription::BookTicker { .. } => json!({
-            "event": "subscribe", "channel": "book", "symbol": local,
-            "prec": "P0", "freq": "F0", "len": BOOK_LENGTH,
-        }),
+        Subscription::BookTicker { .. } => book_message(local, BOOK_LENGTH),
+        Subscription::Depth { .. } => book_message(local, DEPTH_LENGTH),
+        Subscription::Ticker { .. } => {
+            json!({"event": "subscribe", "channel": "ticker", "symbol": local})
+        }
         Subscription::Trade { .. } => {
             json!({"event": "subscribe", "channel": "trades", "symbol": local})
         }
@@ -67,13 +80,73 @@ pub(crate) fn subscribe_message(sub: &Subscription, local: &str) -> Result<Value
             let tf = convert::time_frame(*interval).map_err(|e| e.to_string())?;
             json!({"event": "subscribe", "channel": "candles", "key": format!("trade:{tf}:{local}")})
         }
-        Subscription::Depth { .. } => {
-            return Err("Bitfinex order book depth is not supported yet".into());
-        }
-        Subscription::Ticker { .. } => {
-            return Err("Bitfinex 24h tickers are not supported yet".into());
-        }
     })
+}
+
+fn book_message(local: &str, len: &str) -> Value {
+    json!({
+        "event": "subscribe", "channel": "book", "symbol": local,
+        "prec": "P0", "freq": "F0", "len": len,
+    })
+}
+
+/// What a symbol's book channel is for: the top of book, depth, or both.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BookWants {
+    pub top: bool,
+    pub depth: bool,
+}
+
+/// One subscribe message per channel: a symbol's top of book and depth share
+/// one book channel (at the depth's length when depth is wanted).
+/// The subscribe messages of a market stream, what each book channel is for
+/// (by Bitfinex symbol), and subscriptions that cannot be made.
+pub(crate) struct Plan {
+    pub messages: Vec<(Value, Subscription)>,
+    pub wants: HashMap<String, BookWants>,
+    pub errors: Vec<String>,
+}
+
+pub(crate) fn plan(subs: Vec<(Subscription, String)>) -> Plan {
+    let mut wants: HashMap<String, BookWants> = HashMap::new();
+    let mut messages = Vec::new();
+    let mut errors = Vec::new();
+    let mut books: Vec<(String, Subscription)> = Vec::new();
+    for (sub, local) in subs {
+        match &sub {
+            Subscription::BookTicker { .. } | Subscription::Depth { .. } => {
+                let w = wants.entry(local.clone()).or_insert(BookWants {
+                    top: false,
+                    depth: false,
+                });
+                if matches!(sub, Subscription::Depth { .. }) {
+                    w.depth = true;
+                } else {
+                    w.top = true;
+                }
+                if !books.iter().any(|(l, _)| *l == local) {
+                    books.push((local, sub));
+                }
+            }
+            _ => match subscribe_message(&sub, &local) {
+                Ok(msg) => messages.push((msg, sub)),
+                Err(e) => errors.push(e),
+            },
+        }
+    }
+    for (local, sub) in books {
+        let len = if wants[&local].depth {
+            DEPTH_LENGTH
+        } else {
+            BOOK_LENGTH
+        };
+        messages.push((book_message(&local, len), sub));
+    }
+    Plan {
+        messages,
+        wants,
+        errors,
+    }
 }
 
 pub(crate) async fn run_market_stream(
@@ -81,21 +154,20 @@ pub(crate) async fn run_market_stream(
     subs: Vec<(Subscription, String)>,
     sink: EventSink,
 ) {
-    let subs: Vec<(Value, Subscription)> = subs
-        .into_iter()
-        .filter_map(|(sub, local)| match subscribe_message(&sub, &local) {
-            Ok(msg) => Some((msg, sub)),
-            Err(e) => {
-                tracing::error!(session = %sink.session(), error = %e, "not subscribed");
-                None
-            }
-        })
-        .collect();
+    let Plan {
+        messages: subs,
+        wants,
+        errors,
+    } = plan(subs);
+    for e in errors {
+        tracing::error!(session = %sink.session(), error = %e, "not subscribed");
+    }
     let chunks: Vec<&[(Value, Subscription)]> = subs.chunks(CHANNELS_PER_CONNECTION).collect();
     let sink = &sink;
+    let wants = &wants;
     join_all(chunks.into_iter().map(|chunk| {
         reconnect_loop("bitfinex-market", sink, move || {
-            market_connection(url, chunk, sink)
+            market_connection(url, chunk, wants, sink)
         })
     }))
     .await;
@@ -104,13 +176,16 @@ pub(crate) async fn run_market_stream(
 async fn market_connection(
     url: &str,
     subs: &[(Value, Subscription)],
+    wants: &HashMap<String, BookWants>,
     sink: &EventSink,
 ) -> Result<(), StreamError> {
     let mut ws = WsConnection::connect(url, options()).await?;
+    ws.send_json(&json!({"event": "conf", "flags": FLAG_CHECKSUM | FLAG_TIMESTAMP}))
+        .await?;
     for (msg, _) in subs {
         ws.send_json(msg).await?;
     }
-    let mut state = MarketState::default();
+    let mut state = MarketState::new(wants.clone());
     loop {
         let text = ws.recv(sink).await?;
         match state.parse(&text) {
@@ -129,15 +204,25 @@ async fn market_connection(
             Ok(Parsed::Ignored) => {}
             Err(e) => tracing::warn!(error = %e, message = %text, "bad Bitfinex market message"),
         }
+        // A book out of sync is subscribed again (unsubscribe, subscribe).
+        for msg in state.outgoing.drain(..) {
+            ws.send_json(&msg).await?;
+        }
     }
 }
 
 enum Channel {
     Book {
         symbol: Symbol,
+        local: String,
+        len: String,
+        wants: BookWants,
         book: Book,
     },
     Trades {
+        symbol: Symbol,
+    },
+    Ticker {
         symbol: Symbol,
     },
     Candles {
@@ -151,6 +236,10 @@ enum Channel {
 #[derive(Default)]
 pub(crate) struct MarketState {
     channels: HashMap<i64, Channel>,
+    /// Book channels by Bitfinex symbol; a book not listed is for the top only.
+    wants: HashMap<String, BookWants>,
+    /// Messages to send: a book that failed its checksum, subscribed again.
+    pub(crate) outgoing: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -172,6 +261,54 @@ impl Book {
         } else {
             side.insert(e.price, e.amount.abs());
         }
+    }
+
+    /// Drops levels past the subscribed window (Bitfinex removes them
+    /// itself; this only guards against a missed removal), returning them.
+    fn truncate(&mut self, levels: usize) -> (Vec<Decimal>, Vec<Decimal>) {
+        let mut bids = Vec::new();
+        while self.bids.len() > levels {
+            bids.extend(self.bids.pop_first().map(|(p, _)| p));
+        }
+        let mut asks = Vec::new();
+        while self.asks.len() > levels {
+            asks.extend(self.asks.pop_last().map(|(p, _)| p));
+        }
+        (bids, asks)
+    }
+
+    fn levels(&self, symbol: &Symbol, event_time: Timestamp) -> BookLevels {
+        let level = |(p, q): (&Decimal, &Decimal)| PriceLevel {
+            price: Price::new(*p),
+            quantity: Quantity::new(*q),
+        };
+        BookLevels {
+            symbol: symbol.clone(),
+            bids: self.bids.iter().rev().map(level).collect(),
+            asks: self.asks.iter().map(level).collect(),
+            update_id: 0,
+            event_time,
+        }
+    }
+
+    /// Bitfinex's checksum: the top 25 bids and asks interleaved (bid,
+    /// then ask, at each rank), price and amount (asks negative) as
+    /// JavaScript prints numbers, joined by ':'; CRC32 as a signed integer.
+    fn checksum(&self) -> i32 {
+        let mut parts: Vec<String> = Vec::with_capacity(CHECKSUM_LEVELS * 4);
+        let mut bids = self.bids.iter().rev();
+        let mut asks = self.asks.iter();
+        for _ in 0..CHECKSUM_LEVELS {
+            if let Some((p, q)) = bids.next() {
+                parts.push(js_number(*p));
+                parts.push(js_number(*q));
+            }
+            if let Some((p, q)) = asks.next() {
+                parts.push(js_number(*p));
+                parts.push(js_number(-*q));
+            }
+        }
+        crc32(parts.join(":").as_bytes()) as i32
     }
 
     /// The top of book, when it changed since last asked.
@@ -227,6 +364,13 @@ fn lift<T>(p: Parsed<()>) -> Parsed<T> {
 }
 
 impl MarketState {
+    pub(crate) fn new(wants: HashMap<String, BookWants>) -> Self {
+        Self {
+            wants,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn parse(&mut self, text: &str) -> Result<Parsed<MarketEvent>, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if v.is_object() {
@@ -240,35 +384,131 @@ impl MarketState {
         if payload == "hb" {
             return Ok(Parsed::Ignored);
         }
+        // With the TIMESTAMP flag, the message's time comes last:
+        // `[ID, DATA, TS]`, `[ID, "te", DATA, TS]`, `[ID, "cs", CS, TS]`.
+        let time = match payload {
+            Value::String(_) => msg.get(3),
+            _ => msg.get(2),
+        }
+        .and_then(Value::as_i64)
+        .map(Timestamp::from_millis);
         let Some(channel) = self.channels.get_mut(&chan_id) else {
             return Ok(Parsed::Ignored);
         };
         let err = |e: arrakis_types::ExchangeError| e.to_string();
         let events = match channel {
-            Channel::Book { symbol, book } => {
+            Channel::Book {
+                symbol,
+                local,
+                len,
+                wants,
+                book,
+            } => {
+                let at = time.unwrap_or_else(Timestamp::now);
+                let mut events = Vec::new();
                 match payload {
+                    Value::String(tag) if tag == "cs" => {
+                        let expected = msg.get(2).and_then(Value::as_i64).ok_or("no checksum")?;
+                        if i64::from(book.checksum()) == expected {
+                            return Ok(Parsed::Ignored);
+                        }
+                        tracing::warn!(%symbol, "Bitfinex book checksum mismatch; subscribing again");
+                        if wants.depth {
+                            events.push(MarketEvent::Book(BookUpdate::Stale {
+                                symbol: symbol.clone(),
+                            }));
+                        }
+                        self.outgoing
+                            .push(json!({"event": "unsubscribe", "chanId": chan_id}));
+                        self.outgoing.push(book_message(local, len));
+                        self.channels.remove(&chan_id);
+                        return Ok(Parsed::Events(events));
+                    }
                     Value::Array(rows) if rows.first().is_some_and(Value::is_array) => {
                         book.bids.clear();
                         book.asks.clear();
                         for row in rows {
                             book.apply(&BookEntry::parse(row).map_err(err)?);
                         }
+                        book.truncate(DEPTH_LEVELS);
+                        if wants.depth {
+                            events.push(MarketEvent::Book(BookUpdate::Snapshot(
+                                book.levels(symbol, at),
+                            )));
+                        }
                     }
                     Value::Array(rows) if rows.is_empty() => {}
-                    Value::Array(_) => book.apply(&BookEntry::parse(payload).map_err(err)?),
+                    Value::Array(_) => {
+                        let e = BookEntry::parse(payload).map_err(err)?;
+                        book.apply(&e);
+                        let (gone_bids, gone_asks) = book.truncate(DEPTH_LEVELS);
+                        if wants.depth {
+                            let level = |p: Decimal, q: Decimal| PriceLevel {
+                                price: Price::new(p),
+                                quantity: Quantity::new(q),
+                            };
+                            let qty = if e.count == 0 {
+                                Decimal::ZERO
+                            } else {
+                                e.amount.abs()
+                            };
+                            let mut bids: Vec<PriceLevel> = gone_bids
+                                .into_iter()
+                                .map(|p| level(p, Decimal::ZERO))
+                                .collect();
+                            let mut asks: Vec<PriceLevel> = gone_asks
+                                .into_iter()
+                                .map(|p| level(p, Decimal::ZERO))
+                                .collect();
+                            if e.amount.is_sign_negative() {
+                                asks.push(level(e.price, qty));
+                            } else {
+                                bids.push(level(e.price, qty));
+                            }
+                            events.push(MarketEvent::Book(BookUpdate::Delta(BookLevels {
+                                symbol: symbol.clone(),
+                                bids,
+                                asks,
+                                update_id: 0,
+                                event_time: at,
+                            })));
+                        }
+                    }
                     _ => return Ok(Parsed::Ignored),
                 }
-                match book.new_top() {
-                    Some((bid, ask)) => vec![MarketEvent::BookTicker(BookTicker {
+                if wants.top
+                    && let Some((bid, ask)) = book.new_top()
+                {
+                    events.push(MarketEvent::BookTicker(BookTicker {
                         symbol: symbol.clone(),
                         bid,
                         ask,
-                        // Book updates carry no time.
-                        updated_at: Timestamp::now(),
-                    })],
-                    None => vec![],
+                        updated_at: at,
+                    }));
                 }
+                events
             }
+            Channel::Ticker { symbol } => match payload {
+                Value::Array(_) => {
+                    let t = TickerRow::parse(payload).map_err(err)?;
+                    let at = time.unwrap_or_else(Timestamp::now);
+                    vec![MarketEvent::Ticker(Ticker {
+                        symbol: symbol.clone(),
+                        // Bitfinex gives the change, not the open.
+                        open: Price::new(t.last - t.change),
+                        high: Price::new(t.high),
+                        low: Price::new(t.low),
+                        last: Price::new(t.last),
+                        volume: Quantity::new(t.volume),
+                        // Not given (and no VWAP to estimate it from).
+                        quote_volume: Amount::new(Decimal::ZERO),
+                        trade_count: 0,
+                        window_start: at - DAY,
+                        updated_at: at,
+                    })]
+                }
+                _ => vec![],
+            },
             Channel::Trades { symbol } => match payload.as_str() {
                 // `tu` repeats the trade `te` announced; the snapshot
                 // (an array) holds trades from before we connected.
@@ -321,9 +561,21 @@ impl MarketState {
         }
         let chan_id = v["chanId"].as_i64()?;
         let channel = match v["channel"].as_str()? {
-            "book" => Channel::Book {
+            "book" => {
+                let local = v["symbol"].as_str()?;
+                Channel::Book {
+                    symbol: symbols::symbol(local),
+                    local: local.to_owned(),
+                    len: v["len"].as_str().unwrap_or(BOOK_LENGTH).to_owned(),
+                    wants: self.wants.get(local).copied().unwrap_or(BookWants {
+                        top: true,
+                        depth: false,
+                    }),
+                    book: Book::default(),
+                }
+            }
+            "ticker" => Channel::Ticker {
                 symbol: symbols::symbol(v["symbol"].as_str()?),
-                book: Book::default(),
             },
             "trades" => Channel::Trades {
                 symbol: symbols::symbol(v["symbol"].as_str()?),
@@ -344,6 +596,48 @@ impl MarketState {
         self.channels.insert(chan_id, channel);
         Some(Parsed::Subscribed)
     }
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A number as JavaScript's `String(n)` prints it, which Bitfinex's
+/// checksum is computed over: the shortest digits, in exponent form below
+/// 1e-6 (`8.3e-7`).
+pub(crate) fn js_number(d: Decimal) -> String {
+    let d = d.normalize();
+    if d.is_zero() {
+        return "0".into();
+    }
+    let abs = d.abs();
+    if abs >= Decimal::new(1, 6) {
+        return d.to_string();
+    }
+    // Digits and exponent: 0.00000083 -> "83", scale 8 -> 8.3e-7.
+    let digits = abs.mantissa().to_string();
+    let exponent = digits.len() as i64 - 1 - i64::from(abs.scale());
+    let mantissa = if digits.len() > 1 {
+        format!("{}.{}", &digits[..1], &digits[1..])
+    } else {
+        digits
+    };
+    let sign = if d.is_sign_negative() { "-" } else { "" };
+    format!("{sign}{mantissa}e{exponent}")
+}
+
+/// CRC-32 (IEEE, zlib's).
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }
 
 /// Bitfinex never marks a candle closed: the previous one is closed when
@@ -611,6 +905,174 @@ mod tests {
         );
         assert_eq!(s.parse("[10,\"hb\"]").unwrap(), Parsed::Ignored);
         assert_eq!(s.parse("[99,[1,1,1]]").unwrap(), Parsed::Ignored);
+    }
+
+    #[test]
+    fn top_and_depth_share_one_book_channel() {
+        let btc = Symbol::new("BTCUSDT");
+        let Plan {
+            messages,
+            wants,
+            errors,
+        } = plan(vec![
+            (
+                Subscription::BookTicker {
+                    symbol: btc.clone(),
+                },
+                "tBTCUST".into(),
+            ),
+            (
+                Subscription::Depth {
+                    symbol: btc.clone(),
+                },
+                "tBTCUST".into(),
+            ),
+            (
+                Subscription::Ticker {
+                    symbol: btc.clone(),
+                },
+                "tBTCUST".into(),
+            ),
+            (
+                Subscription::BookTicker {
+                    symbol: Symbol::new("ETHUSDT"),
+                },
+                "tETHUST".into(),
+            ),
+        ]);
+        assert!(errors.is_empty());
+        let books: Vec<&Value> = messages
+            .iter()
+            .map(|(m, _)| m)
+            .filter(|m| m["channel"] == "book")
+            .collect();
+        assert_eq!(books.len(), 2);
+        assert_eq!(
+            (books[0]["symbol"].as_str(), books[0]["len"].as_str()),
+            (Some("tBTCUST"), Some("250"))
+        );
+        assert_eq!(books[1]["len"], "25");
+        assert_eq!(
+            wants["tBTCUST"],
+            BookWants {
+                top: true,
+                depth: true
+            }
+        );
+        assert_eq!(
+            wants["tETHUST"],
+            BookWants {
+                top: true,
+                depth: false
+            }
+        );
+        assert!(
+            messages.iter().any(|(m, _)| *m
+                == json!({"event": "subscribe", "channel": "ticker", "symbol": "tBTCUST"}))
+        );
+    }
+
+    fn depth_state() -> MarketState {
+        let wants = HashMap::from([(
+            "tBTCUST".to_owned(),
+            BookWants {
+                top: false,
+                depth: true,
+            },
+        )]);
+        let mut s = MarketState::new(wants);
+        let sub = r#"{"event":"subscribed","channel":"book","chanId":7,"symbol":"tBTCUST","prec":"P0","freq":"F0","len":"250","pair":"BTCUST"}"#;
+        assert_eq!(s.parse(sub).unwrap(), Parsed::Subscribed);
+        s
+    }
+
+    #[test]
+    fn depth_snapshot_deltas_and_checksums() {
+        let mut s = depth_state();
+        let snapshot = r#"[7,[[100,1,1.5],[99.5,1,8.3e-7],[99,2,2],[101,1,-0.5],[102,1,-4],[103.25,1,-0.000001]],1798090157770]"#;
+        let got = events(&mut s, snapshot);
+        let [MarketEvent::Book(BookUpdate::Snapshot(b))] = got.as_slice() else {
+            panic!("no snapshot");
+        };
+        assert_eq!((b.bids.len(), b.asks.len()), (3, 3));
+        assert_eq!(b.bids[1].quantity.get(), dec!(0.00000083));
+        assert_eq!(b.asks[0].price.get(), dec!(101));
+        assert_eq!(b.event_time, Timestamp::from_millis(1798090157770));
+        // The checksum Bitfinex would send, computed as its docs do in JavaScript.
+        assert_eq!(
+            s.parse("[7,\"cs\",-1219571143,1798090157771]").unwrap(),
+            Parsed::Ignored
+        );
+        assert!(s.outgoing.is_empty());
+        // A level removed, then one changed: deltas with absolute quantities.
+        let got = events(&mut s, "[7,[101,0,-1],1798090157800]");
+        let [MarketEvent::Book(BookUpdate::Delta(d))] = got.as_slice() else {
+            panic!("no delta");
+        };
+        assert_eq!(
+            (
+                d.bids.len(),
+                d.asks[0].price.get(),
+                d.asks[0].quantity.get()
+            ),
+            (0, dec!(101), dec!(0))
+        );
+        let got = events(&mut s, "[7,[99,3,2.5]]");
+        let [MarketEvent::Book(BookUpdate::Delta(d))] = got.as_slice() else {
+            panic!("no delta");
+        };
+        assert_eq!(d.bids[0].quantity.get(), dec!(2.5));
+    }
+
+    #[test]
+    fn a_checksum_mismatch_marks_the_book_stale_and_subscribes_again() {
+        let mut s = depth_state();
+        events(&mut s, "[7,[[100,1,1.5],[101,1,-0.5]]]");
+        let e = events(&mut s, "[7,\"cs\",12345,1798090157771]");
+        assert_eq!(
+            e,
+            vec![MarketEvent::Book(BookUpdate::Stale {
+                symbol: Symbol::new("BTCUSDT")
+            })]
+        );
+        assert_eq!(s.outgoing[0], json!({"event": "unsubscribe", "chanId": 7}));
+        assert_eq!(s.outgoing[1]["len"], "250");
+        // The old channel is gone; the new subscription starts over.
+        assert_eq!(s.parse("[7,[100,1,1]]").unwrap(), Parsed::Ignored);
+    }
+
+    #[test]
+    fn tickers_derive_the_open_from_the_change() {
+        let mut s = MarketState::default();
+        s.parse(r#"{"event":"subscribed","channel":"ticker","chanId":3,"symbol":"tBTCUST","pair":"BTCUST"}"#).unwrap();
+        // A live message: the 11th value is undocumented, the timestamp last.
+        let msg = "[3,[47426,13.53199663,47432,6.24942097,306,0.00649364,47429,1404.97402919,47500,46127,1552298737974],1798090157439]";
+        let got = events(&mut s, msg);
+        let [MarketEvent::Ticker(t)] = got.as_slice() else {
+            panic!("no ticker");
+        };
+        assert_eq!(
+            (t.open.get(), t.last.get(), t.high.get(), t.low.get()),
+            (dec!(47123), dec!(47429), dec!(47500), dec!(46127))
+        );
+        assert_eq!(t.volume.get(), dec!(1404.97402919));
+        assert_eq!(t.updated_at, Timestamp::from_millis(1798090157439));
+        assert_eq!(
+            t.window_start,
+            Timestamp::from_millis(1798090157439 - 86_400_000)
+        );
+    }
+
+    #[test]
+    fn numbers_print_as_javascript_does() {
+        assert_eq!(js_number(dec!(47427)), "47427");
+        assert_eq!(js_number(dec!(47427.50)), "47427.5");
+        assert_eq!(js_number(dec!(0.09825495)), "0.09825495");
+        assert_eq!(js_number(dec!(0.000001)), "0.000001");
+        assert_eq!(js_number(dec!(0.00000083)), "8.3e-7");
+        assert_eq!(js_number(dec!(-0.0000001)), "-1e-7");
+        assert_eq!(js_number(dec!(-4)), "-4");
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
 
     #[test]

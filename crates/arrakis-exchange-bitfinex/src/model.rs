@@ -300,6 +300,31 @@ impl PublicTradeRow {
     }
 }
 
+/// A trading pair's ticker: `[BID, BID_SIZE, ASK, ASK_SIZE, DAILY_CHANGE,
+/// DAILY_CHANGE_RELATIVE, LAST_PRICE, VOLUME, HIGH, LOW]` (the stream adds
+/// a value Bitfinex does not document; it is ignored).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TickerRow {
+    pub change: Decimal,
+    pub last: Decimal,
+    pub volume: Decimal,
+    pub high: Decimal,
+    pub low: Decimal,
+}
+
+impl TickerRow {
+    pub fn parse(v: &Value) -> Result<Self> {
+        let row = array(v)?;
+        Ok(Self {
+            change: decimal(at(row, 4))?,
+            last: decimal(at(row, 6))?,
+            volume: decimal(at(row, 7))?,
+            high: decimal(at(row, 8))?,
+            low: decimal(at(row, 9))?,
+        })
+    }
+}
+
 /// A price level of the book: `[PRICE, COUNT, AMOUNT]`. Positive amounts
 /// are bids, negative asks; a count of zero removes the level.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -13,6 +13,12 @@
 //!   from the pair list.
 //! - Prices: Bitfinex rounds prices to five significant digits, so markets
 //!   report no fixed tick size.
+//! - Order books: the `book` channel at P0 (exact prices), 250 levels a
+//!   side, with a CRC32 checksum of the top 25 after each update; a mismatch
+//!   marks the book stale and subscribes it again. A symbol's top of book
+//!   and depth share one channel.
+//! - Tickers: Bitfinex gives the 24h change, not the open (open = last -
+//!   change), and no quote volume or trade count (both 0).
 //! - Client order ids: Bitfinex takes integers. Numeric ids are sent as is;
 //!   others (like the engine's) are hashed to an integer and mapped back on
 //!   orders and fills this adapter reports.
@@ -258,6 +264,12 @@ impl ExchangeApi for Bitfinex {
             .into_iter()
             .map(|id| OrderId::from(id.unsigned_abs()))
             .collect())
+    }
+
+    /// Every channel: order books (P0, 250 levels a side, checked by CRC32)
+    /// and 24h tickers included.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
     }
 
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {

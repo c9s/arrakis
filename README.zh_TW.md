@@ -67,7 +67,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-okx`](crates/arrakis-exchange-okx) | OKX 現貨與全倉槓桿（API v5，`testnet = true` 為模擬交易）；passphrase 由 `<PREFIX>_API_PASSPHRASE` 提供 |
 | [`arrakis-exchange-bitget`](crates/arrakis-exchange-bitget) | Bitget 現貨（API v2）；市價買單會被拒絕（Bitget 以計價幣計量） |
 | [`arrakis-exchange-backpack`](crates/arrakis-exchange-backpack) | Backpack 現貨：ED25519 簽章 REST（`BACKPACK_API_SECRET` 為 base64 seed）、公開與私有 WebSocket、以 update id 同步的 order book、24h ticker |
-| [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現貨（API v2，exchange 錢包）：HMAC-SHA384 REST、公開與驗證 WebSocket |
+| [`arrakis-exchange-bitfinex`](crates/arrakis-exchange-bitfinex) | Bitfinex 現貨（API v2，exchange 錢包）：HMAC-SHA384 REST、公開與驗證 WebSocket；order book（250 檔，checksum 驗證）與 24h ticker |
 | [`arrakis-exchange-kraken`](crates/arrakis-exchange-kraken) | Kraken 現貨公開行情（REST + WebSocket v2）：K 線、成交、以 checksum 驗證的 order book、24h ticker；尚未支援交易 |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
@@ -223,7 +223,7 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 order book、公開成交與 24 小時滾動 ticker。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
 交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
 `binance-testnet:usdt_futures:depth:BTCUSDT`。24h ticker 目前支援 Binance、
-Kraken、MAX 與 Backpack，其他交易所會在啟動時拒絕。
+Kraken、MAX、Backpack 與 Bitfinex，其他交易所會在啟動時拒絕。
 
 ```toml
 [sessions.binance]
@@ -340,7 +340,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
 - [x] WebSocket 行情服務（JSON，同一個 port）
 - [x] Web dashboard（Next.js）：即時行情、order book、串流健康狀態
-- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken、MAX 與 Backpack）
+- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken、MAX、Backpack 與 Bitfinex）
 - [ ] 行情服務：策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
