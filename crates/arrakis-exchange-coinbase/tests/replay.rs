@@ -3,7 +3,7 @@
 //! the network.
 
 use arrakis_exchange::auth::{base64_decode, base64_encode, hmac_sha256};
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_coinbase::{Coinbase, CoinbaseConfig, client_uuid};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer, parse_bbgo};
 use arrakis_types::{

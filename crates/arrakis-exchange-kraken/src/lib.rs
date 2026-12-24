@@ -1,6 +1,7 @@
 //! Kraken exchange adapter: spot public market data over REST and
-//! WebSocket v2. Trading is not implemented yet: account and order calls
-//! fail with [`ExchangeError::Unsupported`].
+//! WebSocket v2 ([`MarketDataApi`] and [`MarketStreamApi`] only). Trading
+//! is not implemented, so a Kraken session cannot trade: that is a compile
+//! error, not a runtime one.
 //!
 //! Kraken specifics worth knowing:
 //!
@@ -27,10 +28,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result, kline};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, kline,
+};
 use arrakis_types::{
-    BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
-    SubmitOrder, Subscription, Symbol, Timestamp,
+    ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Subscription, Symbol, Timestamp,
 };
 
 use crate::model::{AssetPairs, OhlcField};
@@ -119,13 +121,7 @@ impl Kraken {
     }
 }
 
-fn no_trading<T>() -> Result<T> {
-    Err(ExchangeError::Unsupported(
-        "Kraken trading is not implemented yet (public market data only)".into(),
-    ))
-}
-
-impl ExchangeApi for Kraken {
+impl Exchange for Kraken {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Kraken
     }
@@ -133,7 +129,9 @@ impl ExchangeApi for Kraken {
     fn market_type(&self) -> MarketType {
         MarketType::Spot
     }
+}
 
+impl MarketDataApi for Kraken {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let pairs = self.asset_pairs().await?;
         Ok(pairs
@@ -181,27 +179,9 @@ impl ExchangeApi for Kraken {
         let limit = query.limit.map_or(MAX_CANDLES, usize::from);
         Ok(kline::fill_query_gaps(klines, &query, limit))
     }
+}
 
-    async fn query_balances(&self) -> Result<BalanceMap> {
-        no_trading()
-    }
-
-    async fn query_open_orders(&self, _symbol: &Symbol) -> Result<Vec<Order>> {
-        no_trading()
-    }
-
-    async fn submit_order(&self, _order: &SubmitOrder) -> Result<Order> {
-        no_trading()
-    }
-
-    async fn cancel_order(&self, _symbol: &Symbol, _order_id: &OrderId) -> Result<()> {
-        no_trading()
-    }
-
-    async fn cancel_all_orders(&self, _symbol: &Symbol) -> Result<Vec<OrderId>> {
-        no_trading()
-    }
-
+impl MarketStreamApi for Kraken {
     fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
         match subscription {
             Subscription::KLine { interval, .. } => convert::interval_minutes(*interval).map(drop),
@@ -243,9 +223,5 @@ impl ExchangeApi for Kraken {
             }
         };
         stream::run_market_stream(&self.ws_url, resolved, sink).await;
-    }
-
-    async fn run_user_stream(&self, sink: EventSink) {
-        tracing::error!(session = %sink.session(), "Kraken has no user stream yet (public market data only)");
     }
 }

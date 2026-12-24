@@ -32,7 +32,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use arrakis_exchange::{ExchangeApi, KLineQuery};
+use arrakis_exchange::{KLineQuery, PublicApi};
 use arrakis_marketdata::{MarketData, Topic};
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_types::{ExchangeError, SessionId, Subscription};
@@ -152,7 +152,7 @@ impl MarketDataService {
     }
 
     /// Adds an exchange to stream from. Public data needs no credentials.
-    pub fn add_source<E: ExchangeApi>(&mut self, id: SessionId, exchange: E) {
+    pub fn add_source<E: PublicApi>(&mut self, id: SessionId, exchange: E) {
         self.sources
             .push(Arc::new(ExchangeSource::new(id, exchange)));
     }

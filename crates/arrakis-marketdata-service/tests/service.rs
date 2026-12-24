@@ -5,17 +5,16 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi};
 use arrakis_marketdata::Topic;
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
 use arrakis_marketdata_service::stats::Stats;
 use arrakis_marketdata_service::{MarketDataService, ServiceError, ServiceOptions};
 use arrakis_types::{
-    Amount, BalanceMap, BookLevels, BookUpdate, ConnectionState, Decimal, ExchangeError,
-    ExchangeId, Interval, KLine, Market, MarketEvent, MarketType, Order, OrderId, Price,
-    PriceLevel, PublicTrade, Quantity, SessionId, Side, SubmitOrder, Subscription, Symbol, Ticker,
-    Timestamp, TradeId,
+    Amount, BookLevels, BookUpdate, ConnectionState, Decimal, ExchangeError, ExchangeId, Interval,
+    KLine, Market, MarketEvent, MarketType, Price, PriceLevel, PublicTrade, Quantity, SessionId,
+    Side, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
 use futures_util::{SinkExt as _, StreamExt as _};
 use pb::update::Payload;
@@ -51,7 +50,7 @@ struct Scripted {
     queries: Arc<Mutex<Vec<KLineQuery>>>,
 }
 
-impl ExchangeApi for Scripted {
+impl Exchange for Scripted {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Binance
     }
@@ -59,7 +58,9 @@ impl ExchangeApi for Scripted {
     fn market_type(&self) -> MarketType {
         MarketType::Spot
     }
+}
 
+impl MarketDataApi for Scripted {
     async fn query_markets(&self) -> Result<Vec<Market>, ExchangeError> {
         Ok(Vec::new())
     }
@@ -81,27 +82,9 @@ impl ExchangeApi for Scripted {
             _ => self.recent.clone(),
         })
     }
+}
 
-    async fn query_balances(&self) -> Result<BalanceMap, ExchangeError> {
-        Ok(BalanceMap::new())
-    }
-
-    async fn query_open_orders(&self, _symbol: &Symbol) -> Result<Vec<Order>, ExchangeError> {
-        Ok(Vec::new())
-    }
-
-    async fn submit_order(&self, _order: &SubmitOrder) -> Result<Order, ExchangeError> {
-        Err(ExchangeError::Unsupported("market data only".into()))
-    }
-
-    async fn cancel_order(&self, _symbol: &Symbol, _id: &OrderId) -> Result<(), ExchangeError> {
-        Err(ExchangeError::Unsupported("market data only".into()))
-    }
-
-    async fn cancel_all_orders(&self, _symbol: &Symbol) -> Result<Vec<OrderId>, ExchangeError> {
-        Err(ExchangeError::Unsupported("market data only".into()))
-    }
-
+impl MarketStreamApi for Scripted {
     fn check_subscription(&self, _subscription: &Subscription) -> Result<(), ExchangeError> {
         Ok(())
     }
@@ -127,8 +110,6 @@ impl ExchangeApi for Scripted {
             }
         }
     }
-
-    async fn run_user_stream(&self, _sink: EventSink) {}
 }
 
 fn kline(minute: i64, closed: bool) -> KLine {

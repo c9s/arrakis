@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{EventSink, KLineQuery, PublicApi};
 use arrakis_types::{
     Event, ExchangeError, Interval, KLine, SessionId, StreamKind, Subscription, Symbol, Venue,
 };
@@ -41,7 +41,7 @@ pub(crate) struct ExchangeSource<E> {
     exchange: Arc<E>,
 }
 
-impl<E: ExchangeApi> ExchangeSource<E> {
+impl<E: PublicApi> ExchangeSource<E> {
     pub(crate) fn new(id: SessionId, exchange: E) -> Self {
         Self {
             id,
@@ -50,14 +50,13 @@ impl<E: ExchangeApi> ExchangeSource<E> {
     }
 }
 
-impl<E: ExchangeApi> Source for ExchangeSource<E> {
+impl<E: PublicApi> Source for ExchangeSource<E> {
     fn id(&self) -> &SessionId {
         &self.id
     }
 
     fn venue(&self) -> Venue {
-        let ex = &self.exchange;
-        Venue::new(ex.exchange(), ex.market_type(), ex.network())
+        self.exchange.venue()
     }
 
     fn check_subscription(&self, subscription: &Subscription) -> Result<(), ExchangeError> {

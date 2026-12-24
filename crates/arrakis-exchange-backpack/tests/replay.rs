@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use arrakis_exchange::auth::{base64_decode, base64_encode};
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

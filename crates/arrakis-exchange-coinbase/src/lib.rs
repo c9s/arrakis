@@ -32,7 +32,10 @@ mod submitted;
 
 use std::collections::BTreeSet;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, Currency, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network,
     Order, OrderId, OrderKind, SubmitOrder, Subscription, Symbol, Timestamp,
@@ -255,7 +258,7 @@ impl Coinbase {
     }
 }
 
-impl ExchangeApi for Coinbase {
+impl Exchange for Coinbase {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Coinbase
     }
@@ -267,7 +270,9 @@ impl ExchangeApi for Coinbase {
     fn network(&self) -> Network {
         self.network
     }
+}
 
+impl MarketDataApi for Coinbase {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let products = self.products.fetch(&self.rest).await?;
         Ok(products
@@ -330,7 +335,15 @@ impl ExchangeApi for Coinbase {
         }
         Ok(klines)
     }
+}
 
+impl MarketStreamApi for Coinbase {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        stream::run_market_stream(self, subscriptions, sink).await;
+    }
+}
+
+impl TradingApi for Coinbase {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let accounts: Vec<Account> = self
             .rest
@@ -415,11 +428,9 @@ impl ExchangeApi for Coinbase {
             .await?;
         Ok(ids.into_iter().map(OrderId::new).collect())
     }
+}
 
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        stream::run_market_stream(self, subscriptions, sink).await;
-    }
-
+impl UserStreamApi for Coinbase {
     async fn run_user_stream(&self, sink: EventSink) {
         stream::run_user_stream(self, sink).await;
     }

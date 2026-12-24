@@ -3,7 +3,7 @@
 //! without the network.
 
 use arrakis_exchange::auth::{base64_decode, hmac_sha256_hex};
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_testkit::{Recording, ReplayServer};
 use arrakis_types::{

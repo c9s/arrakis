@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_types::{
     Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,

@@ -4,7 +4,7 @@
 //! or follow Bybit's v5 documentation; field values echo bbgo's tests.
 
 use arrakis_exchange::auth::hmac_sha256_hex;
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_bybit::{Bybit, BybitConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

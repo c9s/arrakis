@@ -31,7 +31,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_marketdata::{BookApplied, OrderBook};
 use arrakis_types::{

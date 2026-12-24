@@ -9,14 +9,14 @@ use arrakis_marketdata_proto::v1 as pb;
 use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
 use arrakis_marketdata_service::stats::{Stats, TopicStats};
 use arrakis_marketdata_service::{MarketDataService, ServiceOptions};
-// ExchangeId, SessionConfig and the builders are named by with_exchange!.
+// ExchangeId, SessionConfig and the builders are named by with_public!.
 use arrakis_types::{ExchangeId, SessionId, Timestamp};
 use pb::update::Payload;
 use tracing::info;
 
 use crate::{
     Need, backpack, binance, bitfinex, bitget, bybit, coinbase, kraken, kucoin, max, okx,
-    shutdown_signal, with_exchange,
+    shutdown_signal, with_exchange, with_public,
 };
 
 pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result<()> {
@@ -33,8 +33,7 @@ pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result
     for (name, feed) in &md.feeds {
         let session: &SessionConfig = &config.sessions[name];
         let id = SessionId::new(name);
-        with_exchange!(name, session, Need::PublicData, |ex| service
-            .add_source(id.clone(), ex));
+        with_public!(name, session, |ex| service.add_source(id.clone(), ex));
         for subscription in feed.subscriptions() {
             service.publish(id.clone(), subscription);
         }

@@ -6,7 +6,7 @@
 //! and bbgo's okex test fixtures (see `tests/testdata/README.md`).
 
 use arrakis_exchange::auth::hmac_sha256_base64;
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_okx::{Okx, OkxConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

@@ -4,7 +4,7 @@
 //! futures API docs.)
 
 use arrakis_exchange::auth::hmac_sha256_hex;
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

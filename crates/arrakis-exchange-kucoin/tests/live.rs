@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_types::{
     Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,

@@ -13,7 +13,10 @@ mod model;
 mod rest;
 mod stream;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     OrderStatus, SubmitOrder, Subscription, Symbol, Timestamp,
@@ -159,7 +162,7 @@ impl Bitget {
     }
 }
 
-impl ExchangeApi for Bitget {
+impl Exchange for Bitget {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Bitget
     }
@@ -167,7 +170,9 @@ impl ExchangeApi for Bitget {
     fn market_type(&self) -> MarketType {
         self.market_type
     }
+}
 
+impl MarketDataApi for Bitget {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let symbols: Vec<SymbolInfo> = self.rest.public("/api/v2/spot/public/symbols", &[]).await?;
         Ok(symbols
@@ -223,7 +228,15 @@ impl ExchangeApi for Bitget {
         });
         Ok(klines)
     }
+}
 
+impl MarketStreamApi for Bitget {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
+    }
+}
+
+impl TradingApi for Bitget {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let assets: Vec<Asset> = self
             .rest
@@ -346,11 +359,9 @@ impl ExchangeApi for Bitget {
         }
         Ok(canceled)
     }
+}
 
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
-    }
-
+impl UserStreamApi for Bitget {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(signer) = self.rest.signer() else {
             tracing::error!(session = %sink.session(), "Bitget user stream needs API credentials");

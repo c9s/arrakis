@@ -11,7 +11,7 @@
 //!   always in the base currency, as everywhere in arrakis.
 //! - Conditional orders (stop, take-profit) are refused: on spot they sit
 //!   behind `orderFilter=StopOrder` for queries and cancels.
-//! - [`ExchangeApi::submit_order`] returns the order built from the request
+//! - [`TradingApi::submit_order`] returns the order built from the request
 //!   and the ids Bybit assigned; its fills arrive on the user stream.
 
 mod convert;
@@ -19,7 +19,10 @@ mod model;
 mod rest;
 mod stream;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network, Order,
     OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
@@ -128,7 +131,7 @@ impl Bybit {
     }
 }
 
-impl ExchangeApi for Bybit {
+impl Exchange for Bybit {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Bybit
     }
@@ -140,7 +143,9 @@ impl ExchangeApi for Bybit {
     fn network(&self) -> Network {
         self.network
     }
+}
 
+impl MarketDataApi for Bybit {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         Ok(self
             .instruments()
@@ -189,7 +194,15 @@ impl ExchangeApi for Bybit {
             .map(|row| convert::kline(symbol, interval, row, now))
             .collect()
     }
+}
 
+impl MarketStreamApi for Bybit {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
+    }
+}
+
+impl TradingApi for Bybit {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let result: ListResult<WalletAccount> = self
             .rest
@@ -271,11 +284,9 @@ impl ExchangeApi for Bybit {
             .map(|o| OrderId::new(o.order_id))
             .collect())
     }
+}
 
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
-    }
-
+impl UserStreamApi for Bybit {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(credentials) = self.rest.credentials() else {
             tracing::error!(session = %sink.session(), "Bybit user stream needs API credentials");

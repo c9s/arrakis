@@ -29,7 +29,10 @@ mod model;
 mod rest;
 mod stream;
 
-use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    Credentials, EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result,
+    TradingApi, UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, MarginSideEffect, Market, MarketType,
     Network, Order, OrderId, SubmitOrder, Subscription, Symbol, Timestamp,
@@ -324,7 +327,7 @@ fn order_params(order: &SubmitOrder) -> Params {
     params
 }
 
-impl ExchangeApi for Binance {
+impl Exchange for Binance {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Binance
     }
@@ -336,7 +339,9 @@ impl ExchangeApi for Binance {
     fn network(&self) -> Network {
         self.network
     }
+}
 
+impl MarketDataApi for Binance {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let info: model::ExchangeInfo =
             self.rest.public(self.paths().exchange_info, vec![]).await?;
@@ -374,7 +379,34 @@ impl ExchangeApi for Binance {
             .map(|r| convert::kline(r, symbol, interval, now))
             .collect())
     }
+}
 
+impl MarketStreamApi for Binance {
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        let futures = self.market_type.is_futures();
+        let depth = depth::DepthSource {
+            rest: &self.rest,
+            path: if futures {
+                "/fapi/v1/depth"
+            } else {
+                "/api/v3/depth"
+            },
+            futures,
+        };
+        if futures {
+            stream::run_futures_market_stream(self.endpoints.market_ws, depth, subscriptions, sink)
+                .await;
+        } else {
+            stream::run_market_stream(self.endpoints.market_ws, depth, subscriptions, sink).await;
+        }
+    }
+}
+
+impl TradingApi for Binance {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let balances: Vec<_> = if self.market_type.is_futures() {
             futures_balances(&self.rest).await?
@@ -483,30 +515,9 @@ impl ExchangeApi for Binance {
         }
         Ok(ids)
     }
+}
 
-    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
-        Ok(())
-    }
-
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        let futures = self.market_type.is_futures();
-        let depth = depth::DepthSource {
-            rest: &self.rest,
-            path: if futures {
-                "/fapi/v1/depth"
-            } else {
-                "/api/v3/depth"
-            },
-            futures,
-        };
-        if futures {
-            stream::run_futures_market_stream(self.endpoints.market_ws, depth, subscriptions, sink)
-                .await;
-        } else {
-            stream::run_market_stream(self.endpoints.market_ws, depth, subscriptions, sink).await;
-        }
-    }
-
+impl UserStreamApi for Binance {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(credentials) = self.rest.credentials() else {
             tracing::error!(session = %sink.session(), error = %missing_credentials(), "cannot start user data stream");

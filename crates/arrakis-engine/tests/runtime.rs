@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arrakis_engine::Runtime;
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     AccountEvent, BalanceMap, ConnectionState, ExchangeId, Interval, KLine, Market, MarketEvent,
     MarketType, Order, OrderId, OrderStatus, Price, Quantity, SessionId, SubmitOrder, Subscription,
@@ -25,7 +28,7 @@ struct FakeExchange {
     user_tx: Arc<Mutex<Option<mpsc::Sender<AccountEvent>>>>,
 }
 
-impl ExchangeApi for FakeExchange {
+impl Exchange for FakeExchange {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Binance
     }
@@ -33,7 +36,9 @@ impl ExchangeApi for FakeExchange {
     fn market_type(&self) -> MarketType {
         MarketType::Spot
     }
+}
 
+impl MarketDataApi for FakeExchange {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         Ok(vec![market()])
     }
@@ -45,7 +50,32 @@ impl ExchangeApi for FakeExchange {
             .map(|i| kline(i, Price::new((100 + i).into()), i < n - 1))
             .collect())
     }
+}
 
+impl MarketStreamApi for FakeExchange {
+    async fn run_market_stream(&self, _: Vec<Subscription>, sink: EventSink) {
+        let mut rx = self
+            .market_rx
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one market stream");
+        if sink.connection(ConnectionState::Connected).await.is_err() {
+            return;
+        }
+        loop {
+            tokio::select! {
+                () = sink.closed() => return,
+                ev = rx.recv() => match ev {
+                    Some(ev) => if sink.market(ev).await.is_err() { return },
+                    None => { sink.closed().await; return; }
+                },
+            }
+        }
+    }
+}
+
+impl TradingApi for FakeExchange {
     async fn query_balances(&self) -> Result<BalanceMap> {
         Ok(BalanceMap::new())
     }
@@ -79,28 +109,9 @@ impl ExchangeApi for FakeExchange {
     async fn cancel_all_orders(&self, _: &Symbol) -> Result<Vec<OrderId>> {
         Ok(vec![])
     }
+}
 
-    async fn run_market_stream(&self, _: Vec<Subscription>, sink: EventSink) {
-        let mut rx = self
-            .market_rx
-            .lock()
-            .unwrap()
-            .take()
-            .expect("one market stream");
-        if sink.connection(ConnectionState::Connected).await.is_err() {
-            return;
-        }
-        loop {
-            tokio::select! {
-                () = sink.closed() => return,
-                ev = rx.recv() => match ev {
-                    Some(ev) => if sink.market(ev).await.is_err() { return },
-                    None => { sink.closed().await; return; }
-                },
-            }
-        }
-    }
-
+impl UserStreamApi for FakeExchange {
     async fn run_user_stream(&self, sink: EventSink) {
         let (tx, mut rx) = mpsc::channel(16);
         *self.user_tx.lock().unwrap() = Some(tx);

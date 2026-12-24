@@ -27,7 +27,10 @@ mod stream;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Network, Order,
     OrderId, SubmitOrder, Subscription, Symbol,
@@ -244,7 +247,7 @@ impl Okx {
     }
 }
 
-impl ExchangeApi for Okx {
+impl Exchange for Okx {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Okx
     }
@@ -256,7 +259,9 @@ impl ExchangeApi for Okx {
     fn network(&self) -> Network {
         self.network
     }
+}
 
+impl MarketDataApi for Okx {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         Ok(self
             .instruments()
@@ -325,7 +330,33 @@ impl ExchangeApi for Okx {
         klines.reverse();
         Ok(klines)
     }
+}
 
+impl MarketStreamApi for Okx {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        let mut resolved = Vec::with_capacity(subscriptions.len());
+        for sub in subscriptions {
+            if let Subscription::KLine { interval, .. } = &sub
+                && let Err(e) = convert::bar(*interval)
+            {
+                tracing::error!(session = %sink.session(), error = %e, "skipping OKX subscription");
+                continue;
+            }
+            match self.inst_id(sub.symbol()).await {
+                Ok(id) => resolved.push((sub, id)),
+                Err(e) => {
+                    tracing::error!(session = %sink.session(), symbol = %sub.symbol(), error = %e, "skipping OKX subscription");
+                }
+            }
+        }
+        if resolved.is_empty() {
+            return;
+        }
+        stream::run_market_stream(&self.ws_public_url, &self.ws_business_url, resolved, sink).await;
+    }
+}
+
+impl TradingApi for Okx {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let accounts: Vec<AccountBalance> = self
             .rest
@@ -404,29 +435,9 @@ impl ExchangeApi for Okx {
         }
         Ok(canceled)
     }
+}
 
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        let mut resolved = Vec::with_capacity(subscriptions.len());
-        for sub in subscriptions {
-            if let Subscription::KLine { interval, .. } = &sub
-                && let Err(e) = convert::bar(*interval)
-            {
-                tracing::error!(session = %sink.session(), error = %e, "skipping OKX subscription");
-                continue;
-            }
-            match self.inst_id(sub.symbol()).await {
-                Ok(id) => resolved.push((sub, id)),
-                Err(e) => {
-                    tracing::error!(session = %sink.session(), symbol = %sub.symbol(), error = %e, "skipping OKX subscription");
-                }
-            }
-        }
-        if resolved.is_empty() {
-            return;
-        }
-        stream::run_market_stream(&self.ws_public_url, &self.ws_business_url, resolved, sink).await;
-    }
-
+impl UserStreamApi for Okx {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(keys) = self.rest.keys() else {
             tracing::error!(session = %sink.session(), "OKX user stream needs API credentials");

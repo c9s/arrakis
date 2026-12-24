@@ -29,7 +29,10 @@ mod rest;
 mod stream;
 mod symbols;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result, kline};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi, kline,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -136,7 +139,7 @@ fn order_id(id: &OrderId) -> Result<i64> {
     })
 }
 
-impl ExchangeApi for Bitfinex {
+impl Exchange for Bitfinex {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Bitfinex
     }
@@ -144,7 +147,9 @@ impl ExchangeApi for Bitfinex {
     fn market_type(&self) -> MarketType {
         MarketType::Spot
     }
+}
 
+impl MarketDataApi for Bitfinex {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         Ok(self
             .pairs()
@@ -191,7 +196,53 @@ impl ExchangeApi for Bitfinex {
         // Intervals without trades come back missing: fill them flat.
         Ok(kline::fill_query_gaps(klines, &query, usize::from(limit)))
     }
+}
 
+impl MarketStreamApi for Bitfinex {
+    /// Every channel: order books (P0, 250 levels a side, checked by CRC32)
+    /// and 24h tickers included.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        if subscriptions.is_empty() {
+            return;
+        }
+        // Resolve Bitfinex names first; retry while the REST API is away.
+        let mut delay = std::time::Duration::from_secs(1);
+        let resolved = loop {
+            let mut resolved = Vec::with_capacity(subscriptions.len());
+            let mut failure = None;
+            for sub in &subscriptions {
+                match self.local(sub.symbol()).await {
+                    Ok(local) => resolved.push((sub.clone(), local)),
+                    Err(ExchangeError::Rejected { message, .. }) => {
+                        tracing::error!(session = %sink.session(), "{message}; not subscribed");
+                    }
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                }
+            }
+            match failure {
+                None => break resolved,
+                Some(e) => {
+                    tracing::warn!(error = %e, "Bitfinex pair list unavailable, retrying");
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = sink.closed() => return,
+                    }
+                    delay = (delay * 2).min(std::time::Duration::from_secs(60));
+                }
+            }
+        };
+        stream::run_market_stream(&self.public_ws_url, resolved, sink).await;
+    }
+}
+
+impl TradingApi for Bitfinex {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let wallets =
             WireWallet::parse_list(&self.rest.auth("/v2/auth/r/wallets", &json!({})).await?)?;
@@ -266,49 +317,9 @@ impl ExchangeApi for Bitfinex {
             .map(|id| OrderId::from(id.unsigned_abs()))
             .collect())
     }
+}
 
-    /// Every channel: order books (P0, 250 levels a side, checked by CRC32)
-    /// and 24h tickers included.
-    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
-        Ok(())
-    }
-
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        if subscriptions.is_empty() {
-            return;
-        }
-        // Resolve Bitfinex names first; retry while the REST API is away.
-        let mut delay = std::time::Duration::from_secs(1);
-        let resolved = loop {
-            let mut resolved = Vec::with_capacity(subscriptions.len());
-            let mut failure = None;
-            for sub in &subscriptions {
-                match self.local(sub.symbol()).await {
-                    Ok(local) => resolved.push((sub.clone(), local)),
-                    Err(ExchangeError::Rejected { message, .. }) => {
-                        tracing::error!(session = %sink.session(), "{message}; not subscribed");
-                    }
-                    Err(e) => {
-                        failure = Some(e);
-                        break;
-                    }
-                }
-            }
-            match failure {
-                None => break resolved,
-                Some(e) => {
-                    tracing::warn!(error = %e, "Bitfinex pair list unavailable, retrying");
-                    tokio::select! {
-                        () = tokio::time::sleep(delay) => {}
-                        () = sink.closed() => return,
-                    }
-                    delay = (delay * 2).min(std::time::Duration::from_secs(60));
-                }
-            }
-        };
-        stream::run_market_stream(&self.public_ws_url, resolved, sink).await;
-    }
-
+impl UserStreamApi for Bitfinex {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(credentials) = self.rest.credentials() else {
             tracing::error!(session = %sink.session(), "Bitfinex user stream needs API credentials");

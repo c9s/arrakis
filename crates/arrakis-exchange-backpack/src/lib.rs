@@ -27,7 +27,10 @@ mod stream;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result, kline};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi, kline,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -151,7 +154,7 @@ fn params(value: serde_json::Value) -> Params {
     }
 }
 
-impl ExchangeApi for Backpack {
+impl Exchange for Backpack {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Backpack
     }
@@ -159,7 +162,9 @@ impl ExchangeApi for Backpack {
     fn market_type(&self) -> MarketType {
         MarketType::Spot
     }
+}
 
+impl MarketDataApi for Backpack {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         self.markets().await
     }
@@ -208,7 +213,37 @@ impl ExchangeApi for Backpack {
         // prices (skipped above) would leave holes, so fill those.
         Ok(kline::fill_query_gaps(klines, &query, usize::from(limit)))
     }
+}
 
+impl MarketStreamApi for Backpack {
+    /// Every public channel is supported, depth and 24h tickers included.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        let mut streams = Vec::with_capacity(subscriptions.len());
+        let mut depth_symbols = HashMap::new();
+        for sub in &subscriptions {
+            let local = self
+                .local_symbol(sub.symbol())
+                .await
+                .map_err(|e| e.to_string());
+            if let (Subscription::Depth { symbol }, Ok(local)) = (sub, &local) {
+                depth_symbols.insert(symbol.clone(), local.clone());
+            }
+            match local.and_then(|local| stream::stream_name(sub, &local)) {
+                Ok(name) => streams.push(name),
+                Err(error) => {
+                    tracing::error!(session = %sink.session(), symbol = %sub.symbol(), %error, "Backpack subscription skipped");
+                }
+            }
+        }
+        stream::run_market_stream(&self.ws_url, &self.rest, streams, depth_symbols, sink).await;
+    }
+}
+
+impl TradingApi for Backpack {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let capital: Capital = self
             .rest
@@ -293,33 +328,9 @@ impl ExchangeApi for Backpack {
             .map(|o| OrderId::new(o.id.as_str()))
             .collect())
     }
+}
 
-    /// Every public channel is supported, depth and 24h tickers included.
-    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
-        Ok(())
-    }
-
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        let mut streams = Vec::with_capacity(subscriptions.len());
-        let mut depth_symbols = HashMap::new();
-        for sub in &subscriptions {
-            let local = self
-                .local_symbol(sub.symbol())
-                .await
-                .map_err(|e| e.to_string());
-            if let (Subscription::Depth { symbol }, Ok(local)) = (sub, &local) {
-                depth_symbols.insert(symbol.clone(), local.clone());
-            }
-            match local.and_then(|local| stream::stream_name(sub, &local)) {
-                Ok(name) => streams.push(name),
-                Err(error) => {
-                    tracing::error!(session = %sink.session(), symbol = %sub.symbol(), %error, "Backpack subscription skipped");
-                }
-            }
-        }
-        stream::run_market_stream(&self.ws_url, &self.rest, streams, depth_symbols, sink).await;
-    }
-
+impl UserStreamApi for Backpack {
     async fn run_user_stream(&self, sink: EventSink) {
         if !self.rest.has_credentials() {
             tracing::error!(session = %sink.session(), "Backpack user stream needs API credentials");

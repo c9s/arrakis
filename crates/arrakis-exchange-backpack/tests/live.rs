@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use arrakis_exchange::{Credentials, EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_types::{
     BookUpdate, Event, ExchangeError, Interval, MarketEvent, MarketType, OrderId, SessionId,

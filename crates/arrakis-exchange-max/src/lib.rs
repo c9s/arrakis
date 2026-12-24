@@ -12,7 +12,10 @@ mod model;
 mod rest;
 mod stream;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -84,7 +87,7 @@ impl Max {
     }
 }
 
-impl ExchangeApi for Max {
+impl Exchange for Max {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Max
     }
@@ -92,7 +95,9 @@ impl ExchangeApi for Max {
     fn market_type(&self) -> MarketType {
         self.market_type
     }
+}
 
+impl MarketDataApi for Max {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let markets: Vec<MarketInfo> = self.rest.public("/api/v3/markets", &[]).await?;
         Ok(markets
@@ -137,7 +142,20 @@ impl ExchangeApi for Max {
         }
         Ok(klines)
     }
+}
 
+impl MarketStreamApi for Max {
+    /// Every public channel is supported, depth and 24h tickers included.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        stream::run_market_stream(&self.ws_url, subscriptions, sink).await;
+    }
+}
+
+impl TradingApi for Max {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let accounts: Vec<Account> = self
             .rest
@@ -199,16 +217,9 @@ impl ExchangeApi for Max {
             .filter_map(|e| e.order.map(|o| OrderId::from(o.id)))
             .collect())
     }
+}
 
-    /// Every public channel is supported, depth and 24h tickers included.
-    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
-        Ok(())
-    }
-
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        stream::run_market_stream(&self.ws_url, subscriptions, sink).await;
-    }
-
+impl UserStreamApi for Max {
     async fn run_user_stream(&self, sink: EventSink) {
         let Some(credentials) = self.rest.credentials() else {
             tracing::error!(session = %sink.session(), "MAX user stream needs API credentials");

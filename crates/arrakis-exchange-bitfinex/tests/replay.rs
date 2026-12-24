@@ -3,7 +3,7 @@
 //! response parsing, without the network.
 
 use arrakis_exchange::auth::hmac_sha384;
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

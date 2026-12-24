@@ -17,7 +17,10 @@ mod symbols;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery, Result};
+use arrakis_exchange::{
+    EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
+    UserStreamApi,
+};
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
     SubmitOrder, Subscription, Symbol, Timestamp,
@@ -128,7 +131,7 @@ fn generate_client_oid() -> String {
     )
 }
 
-impl ExchangeApi for Kucoin {
+impl Exchange for Kucoin {
     fn exchange(&self) -> ExchangeId {
         ExchangeId::Kucoin
     }
@@ -136,7 +139,9 @@ impl ExchangeApi for Kucoin {
     fn market_type(&self) -> MarketType {
         self.market_type
     }
+}
 
+impl MarketDataApi for Kucoin {
     async fn query_markets(&self) -> Result<Vec<Market>> {
         let infos: Vec<SymbolInfo> = self.rest.public(Method::GET, SYMBOLS_PATH, &[]).await?;
         self.symbols.remember(&infos);
@@ -198,7 +203,15 @@ impl ExchangeApi for Kucoin {
         }
         Ok(klines)
     }
+}
 
+impl MarketStreamApi for Kucoin {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        stream::run_market_stream(&self.rest, &self.symbols, subscriptions, sink).await;
+    }
+}
+
+impl TradingApi for Kucoin {
     async fn query_balances(&self) -> Result<BalanceMap> {
         let accounts: Vec<Account> = self
             .rest
@@ -299,11 +312,9 @@ impl ExchangeApi for Kucoin {
             .map(OrderId::new)
             .collect())
     }
+}
 
-    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
-        stream::run_market_stream(&self.rest, &self.symbols, subscriptions, sink).await;
-    }
-
+impl UserStreamApi for Kucoin {
     async fn run_user_stream(&self, sink: EventSink) {
         if !self.rest.has_auth() {
             tracing::error!(session = %sink.session(), "KuCoin user stream needs API credentials and passphrase");

@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use arrakis_config::{Config, SessionConfig};
 use arrakis_engine::{Runtime, Strategy};
-use arrakis_exchange::{Credentials, ExchangeApi};
+use arrakis_exchange::{Credentials, ExchangeApi, PublicApi};
 use arrakis_exchange_backpack::{Backpack, BackpackConfig};
 use arrakis_exchange_binance::{Binance, BinanceConfig};
 use arrakis_exchange_bitfinex::{Bitfinex, BitfinexConfig};
@@ -309,15 +309,31 @@ macro_rules! with_exchange {
                 let $ex = coinbase(name, session, need)?;
                 $body
             }
-            ExchangeId::Kraken => {
-                let $ex = kraken(name, session, need)?;
-                $body
-            }
+            ExchangeId::Kraken => bail!(
+                "session {name:?}: Kraken supports public market data only so far (marketdata serve)"
+            ),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }};
 }
 pub(crate) use with_exchange;
+
+/// [`with_exchange!`] for public market data (`marketdata serve`, feed
+/// checks): also builds the adapters that implement only the public API
+/// traits, and needs no credentials.
+macro_rules! with_public {
+    ($name:expr, $session:expr, |$ex:ident| $body:expr) => {{
+        let (name, session): (&str, &SessionConfig) = ($name, $session);
+        match session.exchange {
+            ExchangeId::Kraken => {
+                let $ex = kraken(name, session)?;
+                $body
+            }
+            _ => with_exchange!(name, session, Need::PublicData, |$ex| $body),
+        }
+    }};
+}
+pub(crate) use with_public;
 
 fn kucoin(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Kucoin> {
     if session.testnet {
@@ -373,14 +389,9 @@ fn bitfinex(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<B
     Bitfinex::new(config).with_context(|| format!("session {name:?}"))
 }
 
-fn kraken(name: &str, session: &SessionConfig, need: Need) -> anyhow::Result<Kraken> {
+fn kraken(name: &str, session: &SessionConfig) -> anyhow::Result<Kraken> {
     if session.testnet {
         bail!("session {name:?}: Kraken has no testnet");
-    }
-    if need == Need::Trading {
-        bail!(
-            "session {name:?}: Kraken supports public market data only so far (marketdata serve)"
-        );
     }
     Kraken::new(KrakenConfig::new(session.market_type()))
         .with_context(|| format!("session {name:?}"))
@@ -549,12 +560,8 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
         for (name, feed) in &md.feeds {
             let session = &config.sessions[name];
             let subscriptions: BTreeSet<Subscription> = feed.subscriptions().into_iter().collect();
-            with_exchange!(name, session, Need::PublicData, |ex| probe_feed(
-                name,
-                &ex,
-                &subscriptions
-            )
-            .await?);
+            with_public!(name, session, |ex| probe_feed(name, &ex, &subscriptions)
+                .await?);
         }
     }
     println!("all checks passed");
@@ -563,7 +570,7 @@ async fn check(config: Config, online: bool) -> anyhow::Result<()> {
 
 /// Read-only check of a market data feed: channels supported, symbols
 /// listed. Needs no credentials.
-async fn probe_feed<E: ExchangeApi>(
+async fn probe_feed<E: PublicApi>(
     name: &str,
     exchange: &E,
     subscriptions: &BTreeSet<Subscription>,

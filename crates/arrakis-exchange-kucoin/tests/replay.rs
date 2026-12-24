@@ -6,7 +6,7 @@
 //! written in the shape of KuCoin's API documentation.
 
 use arrakis_exchange::auth::hmac_sha256_base64;
-use arrakis_exchange::{Credentials, ExchangeApi, KLineQuery};
+use arrakis_exchange::{Credentials, KLineQuery, prelude::*};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_testkit::{ReceivedRequest, Recording, ReplayServer};
 use arrakis_types::{

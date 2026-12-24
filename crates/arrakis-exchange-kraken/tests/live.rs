@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use arrakis_exchange::{EventSink, ExchangeApi, KLineQuery};
+use arrakis_exchange::{EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_kraken::{Kraken, KrakenConfig};
 use arrakis_types::{
     BookUpdate, Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription,
