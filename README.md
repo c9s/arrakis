@@ -82,6 +82,7 @@ shape:
 | [`arrakis-exchange-htx`](crates/arrakis-exchange-htx) | HTX spot public market data: klines, trades, 400-level MBP order books (seqNum/prevSeqNum, gzip WebSocket), best bid/ask, 24h tickers; no trading |
 | [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange spot public market data (API v1): klines, trades, 50-level order books (u/pu), 24h tickers; no trading |
 | [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT spot public market data: klines, trades, 100-level order books (update_id/past_update_id), book tickers, 24h market stats; no trading |
+| [`arrakis-exchange-bullish`](crates/arrakis-exchange-bullish) | Bullish spot public market data: whole 200-level order books checked by sequence range, trades, klines built from trades (REST candles for history), 24h tickers, best bid/ask; no trading |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; klines built from trades |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | Market data core: venue-keyed topics, kline series kept in order with gap backfill, order books (Binance depth today); shared by the engine and the market data service |
@@ -247,7 +248,7 @@ the `[marketdata]` section of the config. It reads public data only, so it
 needs no API keys. One process can serve one exchange or several: every
 topic carries its venue, e.g. `binance:spot:kline:BTCUSDT:1m` or
 `binance-testnet:usdt_futures:depth:BTCUSDT`. 24h tickers come from Binance,
-Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT so far; other exchanges refuse them at startup.
+Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com, WhiteBIT and Bullish so far; other exchanges refuse them at startup.
 
 ```toml
 [sessions.binance]
@@ -377,7 +378,7 @@ and its shutdown hook sells whatever it still holds if a step fails.
 - [x] Market data service over gRPC: klines and order books, snapshot + sequenced updates
 - [x] Market data service over WebSocket (JSON, same port)
 - [x] Web dashboards (Next.js): live markets, order books, stream health
-- [x] Market data service: public trades and 24h tickers (Binance, Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com and WhiteBIT tickers)
+- [x] Market data service: public trades and 24h tickers (Binance, Kraken, MAX, Backpack, Bitfinex, OKX, Bybit, Bitget, KuCoin, Gate, HTX, Crypto.com, WhiteBIT and Bullish tickers)
 - [ ] Market data service: strategies subscribing through it, pricing and feature engines on top
 - [ ] Backtesting on the same engine
 - [ ] Persistence: trade history via sqlx, strategy state across restarts

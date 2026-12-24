@@ -73,6 +73,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-htx`](crates/arrakis-exchange-htx) | HTX 現貨公開行情：K 線、成交、400 檔 MBP order book（seqNum/prevSeqNum，gzip WebSocket）、最佳買賣價、24h ticker；不支援交易 |
 | [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange 現貨公開行情（API v1）：K 線、成交、50 檔 order book（u/pu）、24h ticker；不支援交易 |
 | [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT 現貨公開行情：K 線、成交、100 檔 order book（update_id/past_update_id）、最佳買賣價、24h 行情；不支援交易 |
+| [`arrakis-exchange-bullish`](crates/arrakis-exchange-bullish) | Bullish 現貨公開行情：以序號區間檢查的 200 檔完整 order book、成交、由成交組成的 K 線（歷史用 REST）、24h ticker、最佳買賣價；不支援交易 |
 | [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與行情服務共用 |
@@ -227,7 +228,7 @@ docker stop -t 30 arrakis                         # SIGTERM：優雅關閉
 order book、公開成交與 24 小時滾動 ticker。它只讀公開資料，不需要 API key。一個行程可以服務一家或多家
 交易所：每個 topic 都帶有 venue，例如 `binance:spot:kline:BTCUSDT:1m` 或
 `binance-testnet:usdt_futures:depth:BTCUSDT`。24h ticker 目前支援 Binance、
-Kraken、MAX、Backpack、Bitfinex、OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com 與 WhiteBIT，其他交易所會在啟動時拒絕。
+Kraken、MAX、Backpack、Bitfinex、OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT 與 Bullish，其他交易所會在啟動時拒絕。
 
 ```toml
 [sessions.binance]
@@ -345,7 +346,7 @@ cargo test -p arrakis-exchange-binance --test live -- --ignored --test-threads=1
 - [x] gRPC 行情服務：K 線與 order book，snapshot 加有序號的更新
 - [x] WebSocket 行情服務（JSON，同一個 port）
 - [x] Web dashboard（Next.js）：即時行情、order book、串流健康狀態
-- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken、MAX、Backpack、Bitfinex、OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com 與 WhiteBIT）
+- [x] 行情服務：公開成交與 24h ticker（ticker 目前支援 Binance、Kraken、MAX、Backpack、Bitfinex、OKX、Bybit、Bitget、KuCoin、Gate、HTX、Crypto.com、WhiteBIT 與 Bullish）
 - [ ] 行情服務：策略透過它訂閱，再往上接 pricing 與 feature engine
 - [ ] 在同一個 engine 上回測
 - [ ] 持久化：用 sqlx 保存成交紀錄、重啟後延續策略狀態
