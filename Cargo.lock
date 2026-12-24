@@ -85,6 +85,7 @@ dependencies = [
  "arrakis-exchange-kucoin",
  "arrakis-exchange-max",
  "arrakis-exchange-okx",
+ "arrakis-exchange-whitebit",
  "arrakis-marketdata",
  "arrakis-marketdata-proto",
  "arrakis-marketdata-service",
@@ -324,6 +325,22 @@ dependencies = [
  "arrakis-types",
  "dotenvy",
  "reqwest",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "arrakis-exchange-whitebit"
+version = "0.2.0"
+dependencies = [
+ "arrakis-exchange",
+ "arrakis-types",
+ "futures-util",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",

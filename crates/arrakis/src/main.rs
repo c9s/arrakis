@@ -22,6 +22,7 @@ use arrakis_exchange_kraken::{Kraken, KrakenConfig};
 use arrakis_exchange_kucoin::{Kucoin, KucoinConfig};
 use arrakis_exchange_max::{Max, MaxConfig};
 use arrakis_exchange_okx::{Okx, OkxConfig};
+use arrakis_exchange_whitebit::{Whitebit, WhitebitConfig};
 use arrakis_marketdata::Topic;
 use arrakis_types::{ExchangeId, SessionId, Subscription, Symbol};
 use clap::{Parser, Subcommand};
@@ -312,6 +313,9 @@ macro_rules! with_exchange {
             ExchangeId::Kraken => bail!(
                 "session {name:?}: Kraken supports public market data only so far (marketdata serve)"
             ),
+            ExchangeId::Whitebit => bail!(
+                "session {name:?}: WhiteBIT supports public market data only so far (marketdata serve)"
+            ),
             other => bail!("session {name:?}: {} is not supported yet", other.as_str()),
         }
     }};
@@ -327,6 +331,10 @@ macro_rules! with_public {
         match session.exchange {
             ExchangeId::Kraken => {
                 let $ex = kraken(name, session)?;
+                $body
+            }
+            ExchangeId::Whitebit => {
+                let $ex = whitebit(name, session)?;
                 $body
             }
             _ => with_exchange!(name, session, Need::PublicData, |$ex| $body),
@@ -394,6 +402,14 @@ fn kraken(name: &str, session: &SessionConfig) -> anyhow::Result<Kraken> {
         bail!("session {name:?}: Kraken has no testnet");
     }
     Kraken::new(KrakenConfig::new(session.market_type()))
+        .with_context(|| format!("session {name:?}"))
+}
+
+fn whitebit(name: &str, session: &SessionConfig) -> anyhow::Result<Whitebit> {
+    if session.testnet {
+        bail!("session {name:?}: WhiteBIT has no testnet");
+    }
+    Whitebit::new(WhitebitConfig::new(session.market_type()))
         .with_context(|| format!("session {name:?}"))
 }
 

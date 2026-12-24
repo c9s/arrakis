@@ -16,7 +16,7 @@ use tracing::info;
 
 use crate::{
     Need, backpack, binance, bitfinex, bitget, bybit, coinbase, kraken, kucoin, max, okx,
-    shutdown_signal, with_exchange, with_public,
+    shutdown_signal, whitebit, with_exchange, with_public,
 };
 
 pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result<()> {
