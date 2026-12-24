@@ -18,6 +18,15 @@
 //! snapshot is fetched (without going stale) and replaces the book. A side
 //! the snapshot had fewer than 100 levels of is complete and unbounded.
 //!
+//! The REST snapshot lags the stream: measured live, its `sequence` was
+//! usually tens to hundreds (up to ~500) of changes behind the stream when
+//! the request was sent (the answer is served from a cache 30-200 ms old).
+//! So the book stays live during a refresh and the last [`HISTORY`] diffs
+//! are kept: the snapshot is bridged from them and the diffs after it are
+//! forwarded again. The first snapshot of a connection usually lags the
+//! first diff buffered and is fetched again a second later (quietly: not a
+//! gap).
+//!
 //! The level2 stream is real time, unlike the 50-level snapshot channel
 //! (`/spotMarket/level2Depth50`, every 100 ms), which is why it is used.
 
@@ -47,6 +56,10 @@ pub(crate) const REFRESH_BELOW: usize = 50;
 /// At most one refresh per symbol this often (by message time), so a book
 /// that keeps thinning does not hammer the REST API.
 pub(crate) const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Diffs kept per symbol for bridging a refresh snapshot that lags the
+/// stream (a level2 message is usually one change).
+pub(crate) const HISTORY: usize = 2_000;
 
 /// The last change of each price, oldest price first. Price 0 marks a
 /// sequence that changed no level, and is skipped.
@@ -127,6 +140,9 @@ pub(crate) async fn fetch(
         .public::<RestLevel2>(Method::GET, SNAPSHOT_PATH, &[("symbol", local)])
         .await
         .and_then(|d| snapshot(symbol.clone(), d));
+    if let Ok(s) = &result {
+        tracing::debug!(%symbol, sequence = s.update_id, "kucoin depth snapshot fetched");
+    }
     (symbol, result)
 }
 
@@ -234,7 +250,7 @@ pub(crate) struct Books {
 impl Default for Books {
     fn default() -> Self {
         Self {
-            sync: DiffBooks::new("kucoin", Chain::FirstId),
+            sync: DiffBooks::with_history("kucoin", Chain::FirstId, HISTORY),
             windows: HashMap::new(),
         }
     }
@@ -490,16 +506,19 @@ mod tests {
         let step = books.on_diff(diff(level2(52, 52, &[("50", "0")], &[])).unwrap());
         assert!(matches!(step.updates.as_slice(), [BookUpdate::Delta(_)]));
         assert_eq!(step.fetch, Some((btc.clone(), Duration::ZERO)));
-        // Diffs wait for the snapshot, then follow it.
-        assert_eq!(
-            books.on_diff(diff(level2(53, 53, &[("49", "0")], &[])).unwrap()),
-            Step::default()
-        );
+        // The book stays live while the snapshot is on the way.
+        let step = books.on_diff(diff(level2(53, 53, &[("49", "0")], &[])).unwrap());
+        assert!(matches!(step.updates.as_slice(), [BookUpdate::Delta(d)] if d.update_id == 53));
+        assert_eq!(step.fetch, None);
+        // The snapshot lags the stream (52 < 53): bridged, 53 forwarded
+        // again on top of it.
         let step = books.on_snapshot(btc.clone(), Ok(full(52)));
+        assert_eq!(step.fetch, None);
         let [BookUpdate::Snapshot(_), BookUpdate::Delta(d)] = step.updates.as_slice() else {
             panic!("{:?}", step.updates)
         };
         assert_eq!(d.update_id, 53);
+        assert_eq!(prices(&d.bids), [(dec!(49), dec!(0))]);
         // Thin again right away: no refresh within MIN_REFRESH_INTERVAL.
         let removed: Vec<(String, &str)> = (1..=60).map(|p| (p.to_string(), "0")).collect();
         let removed: Vec<(&str, &str)> = removed.iter().map(|(p, s)| (p.as_str(), *s)).collect();

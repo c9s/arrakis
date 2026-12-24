@@ -9,6 +9,13 @@
 //!   ([`Chain::PrevId`], Binance futures, whose ids are not contiguous).
 //! - On a break the book is stale: buffer again and fetch a new snapshot.
 //!
+//! A venue whose snapshots are partial (KuCoin's public top 100) may ask for
+//! a new snapshot while in sync ([`DiffBooks::refresh`]). Such snapshots
+//! can lag the stream (KuCoin's REST snapshot is usually tens to hundreds
+//! of ids behind it), so those venues keep the last diffs applied
+//! ([`DiffBooks::with_history`]) and the snapshot is bridged from them while
+//! the book stays live.
+//!
 //! [`DepthSync`] is that procedure for one symbol as a pure state machine;
 //! [`DiffBooks`] keeps one per symbol and says when to fetch snapshots, so
 //! an adapter's stream task only parses, fetches and forwards.
@@ -87,15 +94,46 @@ pub struct DepthSync {
     venue: &'static str,
     chain: Chain,
     state: State,
+    /// The last diffs applied while in sync, oldest first, at most
+    /// `history_len`; for bridging a refresh snapshot.
+    history: VecDeque<DepthDiff>,
+    history_len: usize,
+    /// A snapshot was asked for while in sync ([`DepthSync::refresh`]).
+    refreshing: bool,
+}
+
+/// Whether `diff` continues a book at `last`; `fresh` right after a
+/// snapshot.
+fn continues(chain: Chain, fresh: bool, last: u64, diff: &DepthDiff) -> bool {
+    match (chain, fresh) {
+        (Chain::FirstId, _) => diff.first <= last + 1,
+        (Chain::PrevId, false) => diff.prev == Some(last),
+        // Right after the snapshot: the diff spans its id, or starts where
+        // it ends. A snapshot taken between two events has the next
+        // event's `pu` as its id, while that event's `U` may be far past
+        // it (futures ids are not contiguous: quiet symbols resynced
+        // forever).
+        (Chain::PrevId, true) => diff.first <= last + 1 || diff.prev == Some(last),
+    }
 }
 
 impl DepthSync {
     /// `venue` names the exchange in logs.
     pub fn new(venue: &'static str, chain: Chain) -> Self {
+        Self::with_history(venue, chain, 0)
+    }
+
+    /// Keeps the last `history_len` diffs applied, so a snapshot asked for
+    /// by [`DepthSync::refresh`] that lags the stream by up to that many
+    /// diffs still bridges.
+    pub fn with_history(venue: &'static str, chain: Chain, history_len: usize) -> Self {
         Self {
             venue,
             chain,
             state: State::Buffering(VecDeque::new()),
+            history: VecDeque::new(),
+            history_len,
+            refreshing: false,
         }
     }
 
@@ -112,19 +150,15 @@ impl DepthSync {
                 if diff.last <= *last {
                     return OnDiff::Ignored;
                 }
-                let continues = match (self.chain, *fresh) {
-                    (Chain::FirstId, _) => diff.first <= *last + 1,
-                    (Chain::PrevId, false) => diff.prev == Some(*last),
-                    // Right after the snapshot: the diff spans its id, or
-                    // starts where it ends. A snapshot taken between two
-                    // events has the next event's `pu` as its id, while
-                    // that event's `U` may be far past it (futures ids are
-                    // not contiguous: quiet symbols resynced forever).
-                    (Chain::PrevId, true) => diff.first <= *last + 1 || diff.prev == Some(*last),
-                };
-                if continues {
+                if continues(self.chain, *fresh, *last, &diff) {
                     *last = diff.last;
                     *fresh = false;
+                    if self.history_len > 0 {
+                        if self.history.len() == self.history_len {
+                            self.history.pop_front();
+                        }
+                        self.history.push_back(diff.clone());
+                    }
                     OnDiff::Update(BookUpdate::Delta(diff.levels))
                 } else {
                     tracing::warn!(
@@ -136,6 +170,8 @@ impl DepthSync {
                         "depth gap; resyncing"
                     );
                     self.state = State::Buffering(VecDeque::from([diff]));
+                    self.history.clear();
+                    self.refreshing = false;
                     OnDiff::NeedSnapshot { stale: true }
                 }
             }
@@ -144,22 +180,64 @@ impl DepthSync {
 
     /// Asks for a new snapshot while in sync, without going stale: for an
     /// adapter whose snapshots are partial and whose known part shrinks
-    /// (KuCoin). The book stays valid as last forwarded; diffs wait for the
-    /// snapshot, which replaces it. `false` if a snapshot is awaited
-    /// already.
+    /// (KuCoin). Diffs keep being forwarded; the snapshot, once it bridges
+    /// the history (see [`DepthSync::with_history`]), replaces the book and
+    /// the diffs after it are forwarded again. `false` if a snapshot is
+    /// awaited already.
     pub fn refresh(&mut self) -> bool {
-        if matches!(self.state, State::Buffering(_)) {
+        if matches!(self.state, State::Buffering(_)) || self.refreshing {
             return false;
         }
-        self.state = State::Buffering(VecDeque::new());
+        self.refreshing = true;
         true
+    }
+
+    /// A refresh snapshot while in sync at `last`.
+    fn on_refresh_snapshot(&mut self, snapshot: BookLevels, last: u64) -> OnSnapshot {
+        let id = snapshot.update_id;
+        let after: Vec<&DepthDiff> = self.history.iter().filter(|d| d.last > id).collect();
+        let bridges = id >= last
+            || after
+                .first()
+                .is_some_and(|d| continues(self.chain, true, id, d));
+        if !bridges {
+            return OnSnapshot::Retry;
+        }
+        let mut out = vec![BookUpdate::Snapshot(snapshot)];
+        out.extend(
+            after
+                .into_iter()
+                .map(|d| BookUpdate::Delta(d.levels.clone())),
+        );
+        self.history.retain(|d| d.last > id);
+        self.refreshing = false;
+        self.state = State::Synced {
+            last: last.max(id),
+            fresh: id >= last,
+        };
+        OnSnapshot::Synced(out)
     }
 
     /// `snapshot.update_id` is the snapshot's `lastUpdateId`.
     pub fn on_snapshot(&mut self, snapshot: BookLevels) -> OnSnapshot {
-        let State::Buffering(buffer) = &mut self.state else {
-            return OnSnapshot::Synced(Vec::new());
+        let buffer = match &mut self.state {
+            State::Buffering(buffer) => buffer,
+            State::Synced { last, .. } if self.refreshing => {
+                let last = *last;
+                return self.on_refresh_snapshot(snapshot, last);
+            }
+            State::Synced { .. } => return OnSnapshot::Synced(Vec::new()),
         };
+        // Older than every buffered diff it should bridge: fetch another,
+        // the buffer intact (not a gap in the stream).
+        if buffer
+            .iter()
+            .find(|d| d.last > snapshot.update_id)
+            .is_some_and(|d| !continues(self.chain, true, snapshot.update_id, d))
+        {
+            return OnSnapshot::Retry;
+        }
+        self.refreshing = false;
         let mut buffered = std::mem::take(buffer);
         self.state = State::Synced {
             last: snapshot.update_id,
@@ -200,15 +278,23 @@ pub struct Step {
 pub struct DiffBooks {
     venue: &'static str,
     chain: Chain,
+    history_len: usize,
     books: HashMap<Symbol, DepthSync>,
     fetching: HashSet<Symbol>,
 }
 
 impl DiffBooks {
     pub fn new(venue: &'static str, chain: Chain) -> Self {
+        Self::with_history(venue, chain, 0)
+    }
+
+    /// Each book keeps its last `history_len` diffs: see
+    /// [`DepthSync::with_history`].
+    pub fn with_history(venue: &'static str, chain: Chain, history_len: usize) -> Self {
         Self {
             venue,
             chain,
+            history_len,
             books: HashMap::new(),
             fetching: HashSet::new(),
         }
@@ -216,11 +302,11 @@ impl DiffBooks {
 
     pub fn on_diff(&mut self, diff: DepthDiff) -> Step {
         let symbol = diff.levels.symbol.clone();
-        let (venue, chain) = (self.venue, self.chain);
+        let (venue, chain, history_len) = (self.venue, self.chain, self.history_len);
         let book = self
             .books
             .entry(symbol.clone())
-            .or_insert_with(|| DepthSync::new(venue, chain));
+            .or_insert_with(|| DepthSync::with_history(venue, chain, history_len));
         match book.on_diff(diff) {
             OnDiff::Update(update) => Step {
                 updates: vec![update],
@@ -250,9 +336,10 @@ impl DiffBooks {
         let Some(book) = self.books.get_mut(symbol) else {
             return Step::default();
         };
-        if !book.refresh() || !self.fetching.insert(symbol.clone()) {
+        if self.fetching.contains(symbol) || !book.refresh() {
             return Step::default();
         }
+        self.fetching.insert(symbol.clone());
         Step {
             updates: Vec::new(),
             fetch: Some((symbol.clone(), Duration::ZERO)),
@@ -432,20 +519,71 @@ mod tests {
     }
 
     #[test]
-    fn refresh_fetches_without_going_stale() {
-        let mut books = DiffBooks::new("test", Chain::FirstId);
+    fn refresh_keeps_the_book_live_and_bridges_a_lagging_snapshot() {
+        let mut books = DiffBooks::with_history("test", Chain::FirstId, 100);
         let symbol = Symbol::new("BNBBTC");
         assert_eq!(books.refresh(&symbol), Step::default(), "no book yet");
         books.on_diff(diff(1, 10, None));
         assert_eq!(books.refresh(&symbol), Step::default(), "fetching already");
         books.on_snapshot(symbol.clone(), Ok(snapshot(5)));
+        books.on_diff(diff(11, 20, None));
         let step = books.refresh(&symbol);
         assert_eq!(step.updates, vec![]);
         assert_eq!(step.fetch, Some((symbol.clone(), Duration::ZERO)));
-        // Diffs wait for the new snapshot, which bridges them.
-        assert_eq!(books.on_diff(diff(11, 20, None)), Step::default());
-        let synced = books.on_snapshot(symbol, Ok(snapshot(15)));
-        assert_eq!(ids(&synced.updates), [0, 20]);
+        assert_eq!(books.refresh(&symbol), Step::default(), "once at a time");
+        // Diffs still flow while the snapshot is on the way.
+        assert_eq!(ids(&books.on_diff(diff(21, 30, None)).updates), [30]);
+        // The snapshot lags the stream (15 < 30): bridged from the history,
+        // the diffs after it forwarded again.
+        let synced = books.on_snapshot(symbol.clone(), Ok(snapshot(15)));
+        assert_eq!(synced.fetch, None);
+        assert_eq!(ids(&synced.updates), [0, 20, 30]);
+        assert_eq!(ids(&books.on_diff(diff(31, 40, None)).updates), [40]);
+
+        // A snapshot ahead of the stream: diffs it includes are ignored.
+        books.refresh(&symbol);
+        let synced = books.on_snapshot(symbol.clone(), Ok(snapshot(45)));
+        assert_eq!(ids(&synced.updates), [0]);
+        assert_eq!(books.on_diff(diff(41, 45, None)), Step::default());
+        assert_eq!(ids(&books.on_diff(diff(46, 50, None)).updates), [50]);
+
+        // A gap while refreshing still goes stale.
+        books.refresh(&symbol);
+        let gap = books.on_diff(diff(60, 70, None));
+        assert!(matches!(gap.updates.as_slice(), [BookUpdate::Stale { .. }]));
+        assert_eq!(gap.fetch, None, "the refresh fetch is on the way");
+        let synced = books.on_snapshot(symbol, Ok(snapshot(65)));
+        assert_eq!(ids(&synced.updates), [0, 70]);
+    }
+
+    #[test]
+    fn refresh_snapshot_older_than_the_history_is_retried() {
+        let mut s = DepthSync::with_history("test", Chain::FirstId, 2);
+        s.on_diff(diff(1, 10, None));
+        s.on_snapshot(snapshot(10));
+        for (first, last) in [(11, 20), (21, 30), (31, 40)] {
+            assert!(matches!(
+                s.on_diff(diff(first, last, None)),
+                OnDiff::Update(_)
+            ));
+        }
+        assert!(s.refresh());
+        // The history holds 21..40 only: 15 cannot be bridged.
+        assert_eq!(s.on_snapshot(snapshot(15)), OnSnapshot::Retry);
+        // Still in sync, still refreshing.
+        assert!(matches!(s.on_diff(diff(41, 50, None)), OnDiff::Update(_)));
+        let OnSnapshot::Synced(out) = s.on_snapshot(snapshot(35)) else {
+            panic!("expected sync");
+        };
+        assert_eq!(ids(&out), [0, 40, 50]);
+        // Without a history a lagging snapshot never bridges.
+        let mut s = DepthSync::new("test", Chain::FirstId);
+        s.on_diff(diff(1, 10, None));
+        s.on_snapshot(snapshot(10));
+        s.on_diff(diff(11, 20, None));
+        assert!(s.refresh());
+        assert_eq!(s.on_snapshot(snapshot(15)), OnSnapshot::Retry);
+        assert!(matches!(s.on_snapshot(snapshot(20)), OnSnapshot::Synced(out) if ids(&out) == [0]));
     }
 
     #[test]
