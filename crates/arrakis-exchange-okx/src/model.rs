@@ -175,6 +175,8 @@ pub struct WsMessage {
     #[serde(default)]
     pub msg: String,
     pub arg: Option<WsArg>,
+    /// `snapshot` / `update`, on order book pushes.
+    pub action: Option<String>,
     pub data: Option<Value>,
 }
 
@@ -191,6 +193,53 @@ pub struct WsBook {
     /// `[price, size, deprecated, order count]`.
     pub asks: Vec<Vec<String>>,
     pub bids: Vec<Vec<String>>,
+    #[serde(deserialize_with = "millis")]
+    pub ts: i64,
+}
+
+/// A `books` push: levels as `[price, size, deprecated, order count]`
+/// strings, kept as sent for the checksum.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsBookUpdate {
+    #[serde(default)]
+    pub asks: Vec<Vec<String>>,
+    #[serde(default)]
+    pub bids: Vec<Vec<String>>,
+    #[serde(deserialize_with = "millis")]
+    pub ts: i64,
+    /// CRC32 of the top 25 levels; 0 (what OKX sends now) for none.
+    #[serde(default)]
+    pub checksum: i32,
+    /// -1 in a snapshot.
+    #[serde(default = "minus_one")]
+    pub prev_seq_id: i64,
+    pub seq_id: i64,
+}
+
+fn minus_one() -> i64 {
+    -1
+}
+
+/// A `tickers` push (or a `market/ticker` row): the rolling 24 hours.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsTicker {
+    pub inst_id: String,
+    #[serde(deserialize_with = "dec")]
+    pub last: Decimal,
+    #[serde(deserialize_with = "dec")]
+    pub open24h: Decimal,
+    #[serde(deserialize_with = "dec")]
+    pub high24h: Decimal,
+    #[serde(deserialize_with = "dec")]
+    pub low24h: Decimal,
+    /// Base currency for spot.
+    #[serde(deserialize_with = "dec")]
+    pub vol24h: Decimal,
+    /// Quote currency for spot.
+    #[serde(deserialize_with = "dec")]
+    pub vol_ccy24h: Decimal,
     #[serde(deserialize_with = "millis")]
     pub ts: i64,
 }

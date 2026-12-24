@@ -19,6 +19,7 @@
 //! symbol (`BTCUSDT`), so the adapter keeps the instrument list it reads
 //! and fetches it on first use.
 
+mod book;
 mod convert;
 mod model;
 mod rest;
@@ -333,6 +334,18 @@ impl MarketDataApi for Okx {
 }
 
 impl MarketStreamApi for Okx {
+    /// Klines, trades, book tickers, order book depth (`books`, 400
+    /// levels) and 24-hour tickers.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        match subscription {
+            Subscription::KLine { interval, .. } => convert::bar(*interval).map(|_| ()),
+            Subscription::Trade { .. }
+            | Subscription::BookTicker { .. }
+            | Subscription::Depth { .. }
+            | Subscription::Ticker { .. } => Ok(()),
+        }
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         let mut resolved = Vec::with_capacity(subscriptions.len());
         for sub in subscriptions {

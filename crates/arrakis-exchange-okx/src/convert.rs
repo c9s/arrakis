@@ -6,12 +6,12 @@ use std::time::Duration;
 use arrakis_types::{
     Amount, Balance, ClientOrderId, Currency, ExchangeError, ExchangeId, Interval, KLine,
     MarginSideEffect, Market, MarketType, Order, OrderId, OrderKind, OrderStatus, Price, Quantity,
-    Side, SubmitOrder, Symbol, TimeInForce, Timestamp, Trade, TradeId,
+    Side, SubmitOrder, Symbol, Ticker, TimeInForce, Timestamp, Trade, TradeId,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
-use crate::model::{BalanceDetail, Instrument, OrderAck, OrderDetail};
+use crate::model::{BalanceDetail, Instrument, OrderAck, OrderDetail, WsTicker};
 
 type Result<T> = std::result::Result<T, ExchangeError>;
 
@@ -130,6 +130,25 @@ pub fn kline(symbol: &Symbol, interval: Interval, row: &[String]) -> Result<KLin
         trade_count: 0,
         closed: confirm.is_some_and(|c| c == "1"),
     })
+}
+
+/// A 24-hour ticker. OKX's window is the rolling 24 hours up to `ts`;
+/// `vol24h` is in base currency and `volCcy24h` in quote currency for
+/// spot. OKX sends no trade count.
+pub fn ticker(t: &WsTicker) -> Ticker {
+    let updated_at = Timestamp::from_millis(t.ts);
+    Ticker {
+        symbol: symbol(&t.inst_id),
+        open: Price::new(t.open24h),
+        high: Price::new(t.high24h),
+        low: Price::new(t.low24h),
+        last: Price::new(t.last),
+        volume: Quantity::new(t.vol24h),
+        quote_volume: Amount::new(t.vol_ccy24h),
+        trade_count: 0,
+        window_start: updated_at - Duration::from_secs(24 * 3600),
+        updated_at,
+    }
 }
 
 pub fn balance(d: &BalanceDetail) -> Balance {
@@ -416,6 +435,31 @@ mod tests {
             None,
             "Hong Kong time bars are not ours"
         );
+    }
+
+    #[test]
+    fn tickers() {
+        // A live `market/ticker` row (the `tickers` channel sends the same).
+        let t: WsTicker = serde_json::from_str(
+            r#"{"instType":"SPOT","instId":"BTC-USDT","last":"49043.2","lastSz":"0.0006",
+            "askPx":"49043.3","askSz":"0.23655242","bidPx":"49043.1","bidSz":"0.69003542",
+            "open24h":"46904.3","high24h":"49196.6","low24h":"46124.2",
+            "volCcy24h":"377749164.907825551","vol24h":"7908.3513162","ts":"1798124495722",
+            "sodUtc0":"47063.8","sodUtc8":"46677"}"#,
+        )
+        .unwrap();
+        let t = ticker(&t);
+        assert_eq!(t.symbol.as_str(), "BTCUSDT");
+        assert_eq!(
+            (t.open.get(), t.high.get(), t.low.get(), t.last.get()),
+            (dec!(46904.3), dec!(49196.6), dec!(46124.2), dec!(49043.2))
+        );
+        assert_eq!(
+            (t.volume.get(), t.quote_volume.get(), t.trade_count),
+            (dec!(7908.3513162), dec!(377749164.907825551), 0)
+        );
+        assert_eq!(t.updated_at.as_millis(), 1798124495722);
+        assert_eq!(t.window_start.as_millis(), 1798124495722 - 86_400_000);
     }
 
     #[test]

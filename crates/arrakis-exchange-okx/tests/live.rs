@@ -11,9 +11,12 @@ use std::time::Duration;
 
 use arrakis_exchange::{Credentials, EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_okx::{Okx, OkxConfig};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
 use arrakis_types::{
-    Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,
-    Timestamp,
+    BookUpdate, Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription,
+    Symbol, Timestamp,
 };
 use tokio::sync::mpsc;
 
@@ -167,6 +170,109 @@ async fn market_stream_delivers_book_trades_and_klines() {
         }
     }
     println!("both endpoints (public, business) connected");
+    drop(rx);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "network"]
+async fn market_stream_depth_and_ticker() {
+    let ex = okx(MarketType::Spot);
+    let symbol = Symbol::new("BTCUSDT");
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker { symbol },
+    ];
+    for sub in &subs {
+        ex.check_subscription(sub).unwrap();
+    }
+    let (tx, mut rx) = mpsc::channel(4096);
+    let sink = EventSink::new(SessionId::new("okx"), StreamKind::Market, tx);
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+
+    // The book as a consumer keeps it, to check it stays crossed-free.
+    let mut bids: BTreeMap<Reverse<_>, _> = BTreeMap::new();
+    let mut asks = BTreeMap::new();
+    let (mut snapshots, mut deltas, mut stale, mut tickers) = (0, 0, 0, 0);
+    let mut max_depth = (0, 0);
+    let mut last_id = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while deltas < 100 || tickers == 0 {
+        let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            panic!("timed out: snapshots={snapshots} deltas={deltas} tickers={tickers}");
+        };
+        let Event::Market { event, .. } = event else {
+            continue;
+        };
+        match event {
+            MarketEvent::Book(BookUpdate::Snapshot(b)) => {
+                snapshots += 1;
+                println!(
+                    "snapshot: {} bids, {} asks, id {}, best {} / {}",
+                    b.bids.len(),
+                    b.asks.len(),
+                    b.update_id,
+                    b.bids[0].price,
+                    b.asks[0].price
+                );
+                bids = b
+                    .bids
+                    .iter()
+                    .map(|l| (Reverse(l.price), l.quantity))
+                    .collect();
+                asks = b.asks.iter().map(|l| (l.price, l.quantity)).collect();
+                last_id = b.update_id;
+            }
+            MarketEvent::Book(BookUpdate::Delta(d)) => {
+                assert!(snapshots > 0, "a delta before the snapshot");
+                assert!(d.update_id > last_id, "ids increase");
+                last_id = d.update_id;
+                deltas += 1;
+                for l in &d.bids {
+                    if l.quantity.is_zero() {
+                        bids.remove(&Reverse(l.price));
+                    } else {
+                        bids.insert(Reverse(l.price), l.quantity);
+                    }
+                }
+                for l in &d.asks {
+                    if l.quantity.is_zero() {
+                        asks.remove(&l.price);
+                    } else {
+                        asks.insert(l.price, l.quantity);
+                    }
+                }
+                let (Reverse(bid), ask) =
+                    (bids.keys().next().unwrap(), asks.keys().next().unwrap());
+                assert!(bid < ask, "crossed book: {bid} >= {ask}");
+                max_depth = (max_depth.0.max(bids.len()), max_depth.1.max(asks.len()));
+            }
+            MarketEvent::Book(BookUpdate::Stale { .. }) => stale += 1,
+            MarketEvent::Ticker(t) => {
+                if tickers == 0 {
+                    println!(
+                        "ticker: open {} high {} low {} last {} volume {} quote volume {} at {}",
+                        t.open, t.high, t.low, t.last, t.volume, t.quote_volume, t.updated_at
+                    );
+                    assert!(t.low <= t.last && t.last <= t.high);
+                    assert!(!t.volume.is_zero() && !t.quote_volume.is_zero());
+                }
+                tickers += 1;
+            }
+            _ => {}
+        }
+    }
+    println!(
+        "{snapshots} snapshot(s), {deltas} deltas, {stale} stale, {tickers} tickers; \
+         largest book {} bids / {} asks",
+        max_depth.0, max_depth.1
+    );
+    assert_eq!((snapshots, stale), (1, 0));
     drop(rx);
     tokio::time::timeout(Duration::from_secs(5), task)
         .await
