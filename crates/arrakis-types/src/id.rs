@@ -108,10 +108,14 @@ pub enum ExchangeId {
     Bitfinex,
     Backpack,
     Kraken,
+    Gate,
+    Htx,
+    CryptoCom,
+    Whitebit,
 }
 
 impl ExchangeId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Binance,
         Self::Max,
         Self::Okx,
@@ -122,6 +126,10 @@ impl ExchangeId {
         Self::Bitfinex,
         Self::Backpack,
         Self::Kraken,
+        Self::Gate,
+        Self::Htx,
+        Self::CryptoCom,
+        Self::Whitebit,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -136,6 +144,10 @@ impl ExchangeId {
             Self::Bitfinex => "bitfinex",
             Self::Backpack => "backpack",
             Self::Kraken => "kraken",
+            Self::Gate => "gate",
+            Self::Htx => "htx",
+            Self::CryptoCom => "cryptocom",
+            Self::Whitebit => "whitebit",
         }
     }
 }
