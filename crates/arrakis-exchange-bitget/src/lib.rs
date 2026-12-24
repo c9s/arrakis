@@ -8,6 +8,7 @@
 //! orders (Bitget's separate plan-order API), reduce-only orders and margin
 //! side effects.
 
+mod book;
 mod convert;
 mod model;
 mod rest;
@@ -15,7 +16,7 @@ mod stream;
 
 use arrakis_exchange::{
     EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
-    UserStreamApi,
+    UserStreamApi, kline,
 };
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
@@ -222,15 +223,30 @@ impl MarketDataApi for Bitget {
             })
             .collect::<Result<Vec<_>>>()?;
         klines.sort_by_key(|k| k.start_time);
+        klines.dedup_by_key(|k| k.start_time);
         klines.retain(|k| {
             query.start.is_none_or(|s| k.start_time >= s)
                 && query.end.is_none_or(|e| k.start_time <= e)
         });
-        Ok(klines)
+        // Most markets get flat candles for intervals without trades; some
+        // (tokenized stocks, outside their trading hours) get none.
+        Ok(kline::fill_query_gaps(klines, &query, usize::from(limit)))
     }
 }
 
 impl MarketStreamApi for Bitget {
+    /// Klines (of the intervals Bitget has channels for), trades, book
+    /// tickers, order book depth and 24h tickers.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        match subscription {
+            Subscription::KLine { interval, .. } => convert::candle_channel(*interval).map(drop),
+            Subscription::Trade { .. }
+            | Subscription::BookTicker { .. }
+            | Subscription::Depth { .. }
+            | Subscription::Ticker { .. } => Ok(()),
+        }
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         stream::run_market_stream(&self.public_ws_url, subscriptions, sink).await;
     }

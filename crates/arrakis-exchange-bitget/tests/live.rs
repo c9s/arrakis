@@ -15,8 +15,8 @@ use std::time::Duration;
 use arrakis_exchange::{EventSink, KLineQuery, prelude::*};
 use arrakis_exchange_bitget::{Bitget, BitgetConfig};
 use arrakis_types::{
-    Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription, Symbol,
-    Timestamp,
+    BookUpdate, Event, Interval, MarketEvent, MarketType, SessionId, StreamKind, Subscription,
+    Symbol, Timestamp,
 };
 use tokio::sync::mpsc;
 
@@ -178,6 +178,83 @@ async fn market_stream_delivers_book_trades_and_klines() {
             _ => {}
         }
     }
+    drop(rx);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}
+
+/// Full order book depth (`books`: a snapshot, then changes chained by
+/// `pseq`) and 24h tickers for BTCUSDT, for 20 s: no stale book.
+#[tokio::test]
+#[ignore = "network, 20 s"]
+async fn market_stream_depth_and_ticker() {
+    load_env();
+    let ex = Bitget::new(BitgetConfig::new(MarketType::Spot, None, None)).unwrap();
+    let symbol = Symbol::new("BTCUSDT");
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker { symbol },
+    ];
+    for sub in &subs {
+        ex.check_subscription(sub).unwrap();
+    }
+    let (tx, mut rx) = mpsc::channel(1024);
+    let sink = EventSink::new(SessionId::new("bitget"), StreamKind::Market, tx);
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+    let (mut snapshots, mut deltas, mut stale, mut tickers) = (0, 0, 0, 0);
+    let mut last_id = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        let Event::Market { event, .. } = event else {
+            continue;
+        };
+        match event {
+            MarketEvent::Book(BookUpdate::Snapshot(b)) => {
+                println!(
+                    "snapshot: {} bids, {} asks, best {} / {}, seq {}",
+                    b.bids.len(),
+                    b.asks.len(),
+                    b.bids[0].price,
+                    b.asks[0].price,
+                    b.update_id
+                );
+                assert!(b.bids[0].price < b.asks[0].price);
+                snapshots += 1;
+                last_id = b.update_id;
+            }
+            MarketEvent::Book(BookUpdate::Delta(b)) => {
+                assert!(b.update_id > last_id, "{} after {last_id}", b.update_id);
+                last_id = b.update_id;
+                deltas += 1;
+            }
+            MarketEvent::Book(BookUpdate::Stale { .. }) => stale += 1,
+            MarketEvent::Ticker(t) => {
+                if tickers == 0 {
+                    println!(
+                        "ticker: last {} open {} high {} low {} volume {} quote {}",
+                        t.last, t.open, t.high, t.low, t.volume, t.quote_volume
+                    );
+                }
+                // Bitget's high and low lag the last price at times (seen
+                // with last above high24h during a rally): no range check.
+                assert!(t.low <= t.high && !t.last.get().is_zero());
+                if t.last > t.high || t.last < t.low {
+                    println!("ticker last {} outside {}..{}", t.last, t.low, t.high);
+                }
+                tickers += 1;
+            }
+            _ => {}
+        }
+    }
+    println!("{snapshots} snapshots, {deltas} deltas, {stale} stale, {tickers} tickers");
+    assert_eq!(snapshots, 1);
+    assert_eq!(stale, 0);
+    assert!(deltas > 10, "{deltas} deltas");
+    assert!(tickers > 0);
     drop(rx);
     tokio::time::timeout(Duration::from_secs(5), task)
         .await

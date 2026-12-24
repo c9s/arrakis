@@ -206,6 +206,42 @@ pub struct WsBook {
     pub ts: i64,
 }
 
+/// A `books` (full depth) push. Prices and sizes stay as sent: the
+/// checksum is computed over the original strings.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsDepth {
+    #[serde(default)]
+    pub asks: Vec<(String, String)>,
+    #[serde(default)]
+    pub bids: Vec<(String, String)>,
+    #[serde(deserialize_with = "int")]
+    pub ts: i64,
+    /// Increases with every change of the book.
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// The `seq` of the previous push; 0 in a snapshot. Sent, not documented.
+    #[serde(default)]
+    pub pseq: Option<u64>,
+    /// CRC32 of the top 25 levels, when sent (documented for v1, absent
+    /// from v2 pushes at the time of writing).
+    #[serde(default)]
+    pub checksum: Option<i64>,
+}
+
+/// A `ticker` push: rolling 24 hours.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsTicker {
+    pub last_pr: Decimal,
+    pub open24h: Decimal,
+    pub high24h: Decimal,
+    pub low24h: Decimal,
+    pub base_volume: Decimal,
+    pub quote_volume: Decimal,
+    #[serde(deserialize_with = "int")]
+    pub ts: i64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WsTrade {

@@ -144,6 +144,39 @@ async fn klines() {
     assert_eq!(sent.query_param("startTime"), None);
 }
 
+/// Some markets (tokenized stocks) get no candle for a minute without
+/// trades; the adapter fills it flat at the previous close. Rows as Bitget
+/// sent them for RRICOYUSDT (newest first is not guaranteed).
+#[tokio::test]
+async fn klines_without_trades_are_filled_flat() {
+    let body = r#"{"code":"00000","msg":"success","requestTime":1,"data":[
+        ["1798036200000","10.45","10.46","10.44","10.45","2","20.9","20.9"],
+        ["1798036020000","10.40","10.41","10.40","10.41","1","10.41","10.41"]]}"#;
+    let (ex, _s) = bitget(vec![ok("GET", "/api/v2/spot/market/candles", body)]).await;
+    let klines = ex
+        .query_klines(
+            &Symbol::new("RRICOYUSDT"),
+            Interval::M1,
+            KLineQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let starts: Vec<i64> = klines.iter().map(|k| k.start_time.as_millis()).collect();
+    assert_eq!(
+        starts,
+        vec![1798036020000, 1798036080000, 1798036140000, 1798036200000]
+    );
+    let flat = &klines[1];
+    assert_eq!(
+        (flat.open.get(), flat.close.get(), flat.volume.get()),
+        (dec!(10.41), dec!(10.41), dec!(0))
+    );
+    assert!(klines.iter().all(|k| k.closed));
+}
+
 #[tokio::test]
 async fn balances_are_signed_and_include_frozen() {
     let (ex, s) = bitget(vec![

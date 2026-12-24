@@ -4,22 +4,31 @@
 //! Both want a text `"ping"` at least every 30 s and answer `"pong"`. The
 //! private stream takes a `login` first and only accepts subscriptions once
 //! the login is confirmed.
+//!
+//! Public channels: `candle*` (klines; never marked closed, so a candle is
+//! closed when the next one starts, and intervals Bitget leaves out are
+//! filled flat), `trade`, `books1` (book tickers), `books` (depth, kept
+//! locally by [`DepthBook`]; on a sequence gap or checksum mismatch the
+//! book goes stale and that channel is resubscribed for a fresh snapshot)
+//! and `ticker` (24h tickers).
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
+    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, KLine, MarketEvent, MarketType, Price, PriceLevel, PublicTrade,
-    Quantity, Subscription, Timestamp, TradeId,
+    AccountEvent, Amount, BookLevels, BookTicker, BookUpdate, KLine, MarketEvent, MarketType,
+    Price, PriceLevel, PublicTrade, Quantity, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
+use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::book::{DepthBook, Step};
 use crate::convert;
-use crate::model::{CandleRow, WsBalance, WsBook, WsMessage, WsOrder, WsTrade};
+use crate::model::{CandleRow, WsBalance, WsBook, WsDepth, WsMessage, WsOrder, WsTicker, WsTrade};
 use crate::rest::Signer;
 
 fn options() -> WsOptions {
@@ -42,22 +51,31 @@ pub(crate) fn channel_arg(sub: &Subscription) -> Result<Value, String> {
         // `books1` is the top of book, pushed as a fresh snapshot each time.
         Subscription::BookTicker { .. } => "books1",
         Subscription::Trade { .. } => "trade",
-        Subscription::Depth { .. } => {
-            return Err("Bitget order book depth is not supported yet".into());
-        }
-        Subscription::Ticker { .. } => {
-            return Err("Bitget 24h tickers are not supported yet".into());
-        }
+        // Full depth: a snapshot, then changes.
+        Subscription::Depth { .. } => DEPTH_CHANNEL,
+        Subscription::Ticker { .. } => "ticker",
     };
-    Ok(json!({
-        "instType": "SPOT",
-        "channel": channel,
-        "instId": convert::local_symbol(sub.symbol()),
-    }))
+    Ok(spot_arg(channel, &convert::local_symbol(sub.symbol())))
+}
+
+const DEPTH_CHANNEL: &str = "books";
+
+fn spot_arg(channel: &str, inst_id: &str) -> Value {
+    json!({"instType": "SPOT", "channel": channel, "instId": inst_id})
 }
 
 pub(crate) fn subscribe_message(args: &[Value]) -> Value {
     json!({"op": "subscribe", "args": args})
+}
+
+/// Unsubscribes and subscribes again the depth channel of `inst_id`, for a
+/// fresh snapshot.
+pub(crate) fn resubscribe_messages(inst_id: &str) -> [Value; 2] {
+    let arg = spot_arg(DEPTH_CHANNEL, inst_id);
+    [
+        json!({"op": "unsubscribe", "args": [arg.clone()]}),
+        subscribe_message(&[arg]),
+    ]
 }
 
 pub(crate) async fn run_market_stream(url: &str, subs: Vec<Subscription>, sink: EventSink) {
@@ -83,10 +101,11 @@ pub(crate) async fn run_market_stream(url: &str, subs: Vec<Subscription>, sink: 
 async fn market_connection(url: &str, args: &[Value], sink: &EventSink) -> Result<(), StreamError> {
     let mut ws = WsConnection::connect(url, options()).await?;
     ws.send_json(&subscribe_message(args)).await?;
-    let mut candles = Candles::default();
+    let mut state = MarketState::default();
     loop {
         let text = ws.recv(sink).await?;
-        match parse_market_message(&text, &mut candles) {
+        let parsed = parse_market_message(&text, &mut state);
+        match parsed {
             Ok(Parsed::Subscribed) => {
                 if !ws.is_connected() {
                     tracing::info!(session = %sink.session(), "bitget market stream subscribed");
@@ -105,6 +124,11 @@ async fn market_connection(url: &str, args: &[Value], sink: &EventSink) -> Resul
             Ok(Parsed::LoggedIn | Parsed::Ignored) => {}
             Err(e) => tracing::warn!(error = %e, message = %text, "bad Bitget market message"),
         }
+        for inst_id in state.take_resubscribe() {
+            for msg in resubscribe_messages(&inst_id) {
+                ws.send_json(&msg).await?;
+            }
+        }
     }
 }
 
@@ -117,10 +141,23 @@ pub(crate) enum Parsed<T> {
     Ignored,
 }
 
-/// The latest candle per channel and symbol. Bitget never flags a candle
-/// as closed: it is closed when the next one starts.
+/// Per-connection state of the market stream.
 #[derive(Default)]
-pub(crate) struct Candles(HashMap<(String, String), KLine>);
+pub(crate) struct MarketState {
+    /// The latest candle per channel and symbol. Bitget never flags a
+    /// candle as closed: it is closed when the next one starts.
+    candles: HashMap<(String, String), KLine>,
+    /// Depth books by Bitget symbol.
+    books: HashMap<String, DepthBook>,
+    /// Bitget symbols whose depth channel needs a fresh snapshot.
+    resubscribe: Vec<String>,
+}
+
+impl MarketState {
+    pub(crate) fn take_resubscribe(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.resubscribe)
+    }
+}
 
 fn data<T: DeserializeOwned>(msg: &WsMessage) -> Result<Vec<T>, String> {
     serde_json::from_value(msg.data.clone()).map_err(|e| e.to_string())
@@ -144,7 +181,7 @@ fn op_result<T>(msg: &WsMessage, text: &str) -> Parsed<T> {
 
 pub(crate) fn parse_market_message(
     text: &str,
-    candles: &mut Candles,
+    state: &mut MarketState,
 ) -> Result<Parsed<MarketEvent>, String> {
     if text == "pong" {
         return Ok(Parsed::Ignored);
@@ -172,6 +209,18 @@ pub(crate) fn parse_market_message(
                 }))
             })
             .collect(),
+        "books" => {
+            let mut events = Vec::new();
+            for push in data::<WsDepth>(&msg)? {
+                depth(state, &arg.inst_id, &symbol, &push, snapshot, &mut events)?;
+            }
+            events
+        }
+        // Always a snapshot.
+        "ticker" => data::<WsTicker>(&msg)?
+            .iter()
+            .map(|t| MarketEvent::Ticker(ticker(&symbol, t)))
+            .collect(),
         // The snapshot repeats recent trades from before we connected.
         "trade" if snapshot => vec![],
         "trade" => data::<WsTrade>(&msg)?
@@ -198,17 +247,22 @@ pub(crate) fn parse_market_message(
             for row in &rows {
                 let kline =
                     convert::kline(&symbol, interval, row, false).map_err(|e| e.to_string())?;
-                match candles.0.get(&key) {
+                match state.candles.get(&key) {
                     Some(last) if kline.start_time < last.start_time => continue,
                     Some(last) if kline.start_time > last.start_time && !snapshot => {
-                        events.push(MarketEvent::KLine(KLine {
+                        let closed = KLine {
                             closed: true,
                             ..last.clone()
-                        }));
+                        };
+                        // Some markets (tokenized stocks) skip intervals
+                        // without trades; most send them flat.
+                        let flats = kline::flat_between(&closed, kline.start_time);
+                        events.push(MarketEvent::KLine(closed));
+                        events.extend(flats.into_iter().map(MarketEvent::KLine));
                     }
                     _ => {}
                 }
-                candles.0.insert(key.clone(), kline.clone());
+                state.candles.insert(key.clone(), kline.clone());
                 if !snapshot {
                     events.push(MarketEvent::KLine(kline));
                 }
@@ -217,6 +271,74 @@ pub(crate) fn parse_market_message(
         }
     };
     Ok(Parsed::Events(events))
+}
+
+/// Applies a `books` push to the symbol's local book and says what changed.
+fn depth(
+    state: &mut MarketState,
+    inst_id: &str,
+    symbol: &Symbol,
+    push: &WsDepth,
+    snapshot: bool,
+    events: &mut Vec<MarketEvent>,
+) -> Result<(), String> {
+    let book = state.books.entry(inst_id.to_owned()).or_default();
+    let levels = |bids: Vec<PriceLevel>, asks: Vec<PriceLevel>| BookLevels {
+        symbol: symbol.clone(),
+        bids,
+        asks,
+        update_id: push.seq.unwrap_or(0),
+        event_time: Timestamp::from_millis(push.ts),
+    };
+    match book.apply(push, snapshot)? {
+        Step::Snapshot => events.push(MarketEvent::Book(BookUpdate::Snapshot(levels(
+            book.bids().map(level).collect(),
+            book.asks().map(level).collect(),
+        )))),
+        Step::Delta { bids, asks } => {
+            if !bids.is_empty() || !asks.is_empty() {
+                events.push(MarketEvent::Book(BookUpdate::Delta(levels(
+                    bids.into_iter().map(level).collect(),
+                    asks.into_iter().map(level).collect(),
+                ))));
+            }
+        }
+        Step::Ignored => {}
+        Step::Stale(reason) => {
+            tracing::warn!(%symbol, %reason, "Bitget book out of sync; resubscribing");
+            events.push(MarketEvent::Book(BookUpdate::Stale {
+                symbol: symbol.clone(),
+            }));
+            if !state.resubscribe.iter().any(|s| s == inst_id) {
+                state.resubscribe.push(inst_id.to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn level((price, qty): (Decimal, Decimal)) -> PriceLevel {
+    PriceLevel {
+        price: Price::new(price),
+        quantity: Quantity::new(qty),
+    }
+}
+
+/// A rolling 24h ticker; Bitget does not count trades.
+fn ticker(symbol: &Symbol, t: &WsTicker) -> Ticker {
+    let updated_at = Timestamp::from_millis(t.ts);
+    Ticker {
+        symbol: symbol.clone(),
+        open: Price::new(t.open24h),
+        high: Price::new(t.high24h),
+        low: Price::new(t.low24h),
+        last: Price::new(t.last_pr),
+        volume: Quantity::new(t.base_volume),
+        quote_volume: Amount::new(t.quote_volume),
+        trade_count: 0,
+        window_start: updated_at - Duration::from_secs(24 * 3600),
+        updated_at,
+    }
 }
 
 /// `login` with a signature over `timestamp + "GET" + "/user/verify"`,
@@ -375,7 +497,7 @@ mod tests {
 
     #[test]
     fn op_events_from_bbgo_samples() {
-        let mut c = Candles::default();
+        let mut c = MarketState::default();
         // From bbgo's bitget/stream_test.go.
         let subscribed = r#"{"event":"subscribe","arg":{"instType":"SPOT","channel":"books5","instId":"BTCUSDT"}}"#;
         assert_eq!(
@@ -401,7 +523,7 @@ mod tests {
         let text = r#"{"action":"snapshot","arg":{"instType":"SPOT","channel":"books1","instId":"BTCUSDT"},
             "data":[{"asks":[["28350.78","0.2082"]],"bids":[["28350.70","0.5585"]],"checksum":0,"ts":"1697593934630"}],
             "ts":1697593934630}"#;
-        let e = events(parse_market_message(text, &mut Candles::default()).unwrap());
+        let e = events(parse_market_message(text, &mut MarketState::default()).unwrap());
         let [MarketEvent::BookTicker(t)] = e.as_slice() else {
             panic!("{e:?}")
         };
@@ -424,7 +546,7 @@ mod tests {
                 "tradeId":"1206914205132210181"}}],"ts":1697697791670}}"#
             )
         };
-        let mut c = Candles::default();
+        let mut c = MarketState::default();
         assert!(events(parse_market_message(&text("snapshot"), &mut c).unwrap()).is_empty());
         let e = events(parse_market_message(&text("update"), &mut c).unwrap());
         let [MarketEvent::Trade(t)] = e.as_slice() else {
@@ -445,7 +567,7 @@ mod tests {
                 "data":[["{start}","34361.49","34458.98","34355.53","{close}","99.6631","123456","123"]],"ts":1}}"#
             )
         };
-        let mut c = Candles::default();
+        let mut c = MarketState::default();
         let t0 = 1698744600000;
         // The snapshot only seeds the state.
         assert!(
@@ -472,6 +594,176 @@ mod tests {
         assert_eq!(open.start_time.as_millis(), t0 + 300_000);
         // A late update of an older candle is dropped.
         assert!(events(parse_market_message(&text("update", t0, "3"), &mut c).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn depth_and_ticker_channels() {
+        let symbol = Symbol::new("BTCUSDT");
+        assert_eq!(
+            channel_arg(&Subscription::Depth {
+                symbol: symbol.clone()
+            })
+            .unwrap(),
+            json!({"instType": "SPOT", "channel": "books", "instId": "BTCUSDT"})
+        );
+        assert_eq!(
+            channel_arg(&Subscription::Ticker { symbol }).unwrap()["channel"],
+            "ticker"
+        );
+        let [unsub, sub] = resubscribe_messages("BTCUSDT");
+        assert_eq!(
+            unsub,
+            json!({"op": "unsubscribe", "args": [
+                {"instType": "SPOT", "channel": "books", "instId": "BTCUSDT"}]})
+        );
+        assert_eq!(sub["op"], "subscribe");
+        assert_eq!(sub["args"], unsub["args"]);
+    }
+
+    fn books(action: &str, seq: u64, pseq: u64, bids: &str, asks: &str) -> String {
+        format!(
+            r#"{{"action":"{action}","arg":{{"instType":"SPOT","channel":"books","instId":"BTCUSDT"}},
+            "data":[{{"asks":{asks},"bids":{bids},"ts":"{}","seq":{seq},"pseq":{pseq}}}],"ts":1}}"#,
+            1798124409000 + seq
+        )
+    }
+
+    fn book(e: &[MarketEvent]) -> &BookUpdate {
+        let [MarketEvent::Book(b)] = e else {
+            panic!("{e:?}")
+        };
+        b
+    }
+
+    /// Shaped like live BTCUSDT pushes (500 levels a side in a snapshot).
+    #[test]
+    fn depth_snapshot_deltas_and_resync() {
+        let mut state = MarketState::default();
+        let snap = books(
+            "snapshot",
+            100,
+            0,
+            r#"[["49078.62","0.145559"],["49076.94","0.001029"]]"#,
+            r#"[["49078.63","0.410013"],["49080.13","0.197605"]]"#,
+        );
+        let e = events(parse_market_message(&snap, &mut state).unwrap());
+        let BookUpdate::Snapshot(b) = book(&e) else {
+            panic!("{e:?}")
+        };
+        assert_eq!(b.symbol.as_str(), "BTCUSDT");
+        assert_eq!((b.bids.len(), b.asks.len()), (2, 2));
+        assert_eq!(b.bids[0].price.get(), dec!(49078.62));
+        assert_eq!(b.asks[1].quantity.get(), dec!(0.197605));
+        assert_eq!(
+            (b.update_id, b.event_time.as_millis()),
+            (100, 1798124409100)
+        );
+
+        let delta = books(
+            "update",
+            105,
+            100,
+            r#"[["49078.62","0.1496"],["49076.94","0"]]"#,
+            r#"[["49080.12","0.05"]]"#,
+        );
+        let e = events(parse_market_message(&delta, &mut state).unwrap());
+        let BookUpdate::Delta(d) = book(&e) else {
+            panic!("{e:?}")
+        };
+        assert_eq!(d.update_id, 105);
+        assert_eq!(
+            d.bids
+                .iter()
+                .map(|l| (l.price.get(), l.quantity.get()))
+                .collect::<Vec<_>>(),
+            vec![(dec!(49078.62), dec!(0.1496)), (dec!(49076.94), dec!(0))]
+        );
+        assert_eq!(d.asks[0].price.get(), dec!(49080.12));
+        assert!(state.take_resubscribe().is_empty());
+
+        // pseq 107 is not the last seq (105): stale, resubscribe.
+        let gap = books("update", 110, 107, "[]", r#"[["49080.12","0"]]"#);
+        let e = events(parse_market_message(&gap, &mut state).unwrap());
+        assert_eq!(
+            book(&e),
+            &BookUpdate::Stale {
+                symbol: Symbol::new("BTCUSDT")
+            }
+        );
+        assert_eq!(state.take_resubscribe(), vec!["BTCUSDT".to_owned()]);
+        // Old updates are dropped until the new snapshot.
+        let late = books("update", 111, 110, "[]", r#"[["49080.12","1"]]"#);
+        assert!(events(parse_market_message(&late, &mut state).unwrap()).is_empty());
+        assert!(state.take_resubscribe().is_empty());
+        let snap = books("snapshot", 200, 0, r#"[["1","1"]]"#, r#"[["2","1"]]"#);
+        let e = events(parse_market_message(&snap, &mut state).unwrap());
+        assert!(matches!(book(&e), BookUpdate::Snapshot(_)));
+    }
+
+    #[test]
+    fn ticker_from_a_live_push() {
+        let text = r#"{"action":"snapshot","arg":{"instType":"SPOT","channel":"ticker","instId":"BTCUSDT"},
+            "data":[{"instId":"BTCUSDT","lastPr":"49088.2","open24h":"46681.15","high24h":"49153.08",
+            "low24h":"46132.63","change24h":"0.04809","bidPr":"49082","askPr":"49082.01","bidSz":"0.125185",
+            "askSz":"0.416345","baseVolume":"6414.888021","quoteVolume":"305466041.168771",
+            "openUtc":"47063.34","changeUtc24h":"0.04302","ts":"1798124409369"}],"ts":1798124409371}"#;
+        let e = events(parse_market_message(text, &mut MarketState::default()).unwrap());
+        let [MarketEvent::Ticker(t)] = e.as_slice() else {
+            panic!("{e:?}")
+        };
+        assert_eq!(t.symbol.as_str(), "BTCUSDT");
+        assert_eq!(
+            (t.open.get(), t.high.get(), t.low.get(), t.last.get()),
+            (
+                dec!(46681.15),
+                dec!(49153.08),
+                dec!(46132.63),
+                dec!(49088.2)
+            )
+        );
+        assert_eq!(t.volume.get(), dec!(6414.888021));
+        assert_eq!(t.quote_volume.get(), dec!(305466041.168771));
+        assert_eq!(t.trade_count, 0);
+        assert_eq!(t.updated_at.as_millis(), 1798124409369);
+        assert_eq!(t.window_start.as_millis(), 1798124409369 - 86_400_000);
+    }
+
+    #[test]
+    fn skipped_candles_are_filled_flat() {
+        let text = |start: i64, close: &str| {
+            format!(
+                r#"{{"action":"update","arg":{{"instType":"SPOT","channel":"candle1m","instId":"RRICOYUSDT"}},
+                "data":[["{start}","10.40","10.41","10.40","{close}","1","10.41","10.41"]],"ts":1}}"#
+            )
+        };
+        let mut c = MarketState::default();
+        let t0 = 1798036020000;
+        events(parse_market_message(&text(t0, "10.41"), &mut c).unwrap());
+        let e = events(parse_market_message(&text(t0 + 180_000, "10.45"), &mut c).unwrap());
+        let klines: Vec<&KLine> = e
+            .iter()
+            .map(|e| match e {
+                MarketEvent::KLine(k) => k,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            klines
+                .iter()
+                .map(|k| (
+                    (k.start_time.as_millis() - t0) / 60_000,
+                    k.closed,
+                    k.close.get(),
+                    k.volume.get()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, true, dec!(10.41), dec!(1)),
+                (1, true, dec!(10.41), dec!(0)),
+                (2, true, dec!(10.41), dec!(0)),
+                (3, false, dec!(10.45), dec!(1)),
+            ]
+        );
     }
 
     #[test]
