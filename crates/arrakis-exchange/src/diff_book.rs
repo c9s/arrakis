@@ -142,6 +142,19 @@ impl DepthSync {
         }
     }
 
+    /// Asks for a new snapshot while in sync, without going stale: for an
+    /// adapter whose snapshots are partial and whose known part shrinks
+    /// (KuCoin). The book stays valid as last forwarded; diffs wait for the
+    /// snapshot, which replaces it. `false` if a snapshot is awaited
+    /// already.
+    pub fn refresh(&mut self) -> bool {
+        if matches!(self.state, State::Buffering(_)) {
+            return false;
+        }
+        self.state = State::Buffering(VecDeque::new());
+        true
+    }
+
     /// `snapshot.update_id` is the snapshot's `lastUpdateId`.
     pub fn on_snapshot(&mut self, snapshot: BookLevels) -> OnSnapshot {
         let State::Buffering(buffer) = &mut self.state else {
@@ -227,6 +240,22 @@ impl DiffBooks {
                     .insert(symbol.clone())
                     .then_some((symbol, Duration::ZERO)),
             },
+        }
+    }
+
+    /// [`DepthSync::refresh`] for `symbol`: fetches a new snapshot without
+    /// forwarding [`BookUpdate::Stale`]. Nothing if the symbol has no book
+    /// yet or a snapshot is on the way.
+    pub fn refresh(&mut self, symbol: &Symbol) -> Step {
+        let Some(book) = self.books.get_mut(symbol) else {
+            return Step::default();
+        };
+        if !book.refresh() || !self.fetching.insert(symbol.clone()) {
+            return Step::default();
+        }
+        Step {
+            updates: Vec::new(),
+            fetch: Some((symbol.clone(), Duration::ZERO)),
         }
     }
 
@@ -400,6 +429,23 @@ mod tests {
         let mut s = DepthSync::new("test", Chain::PrevId);
         s.on_diff(diff(80_000, 80_100, Some(60_000)));
         assert_eq!(s.on_snapshot(snapshot(50_000)), OnSnapshot::Retry);
+    }
+
+    #[test]
+    fn refresh_fetches_without_going_stale() {
+        let mut books = DiffBooks::new("test", Chain::FirstId);
+        let symbol = Symbol::new("BNBBTC");
+        assert_eq!(books.refresh(&symbol), Step::default(), "no book yet");
+        books.on_diff(diff(1, 10, None));
+        assert_eq!(books.refresh(&symbol), Step::default(), "fetching already");
+        books.on_snapshot(symbol.clone(), Ok(snapshot(5)));
+        let step = books.refresh(&symbol);
+        assert_eq!(step.updates, vec![]);
+        assert_eq!(step.fetch, Some((symbol.clone(), Duration::ZERO)));
+        // Diffs wait for the new snapshot, which bridges them.
+        assert_eq!(books.on_diff(diff(11, 20, None)), Step::default());
+        let synced = books.on_snapshot(symbol, Ok(snapshot(15)));
+        assert_eq!(ids(&synced.updates), [0, 20]);
     }
 
     #[test]

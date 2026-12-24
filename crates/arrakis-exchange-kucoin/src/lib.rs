@@ -6,10 +6,17 @@
 //! are stop and take-profit orders, which KuCoin keeps in a separate
 //! stop-order API with its own ids.
 //!
+//! Public market data needs no key: klines (quiet intervals KuCoin leaves
+//! out filled with flat candles), trades, book tickers, order books (level-2
+//! changes kept to the window of the public top-100 snapshot; the full
+//! snapshot needs a key) and 24h tickers (`/market/snapshot`, no trade
+//! count).
+//!
 //! KuCoin API keys come with a passphrase chosen when the key was created;
 //! private endpoints need all three.
 
 mod convert;
+mod depth;
 mod model;
 mod rest;
 mod stream;
@@ -19,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arrakis_exchange::{
     EventSink, Exchange, KLineQuery, MarketDataApi, MarketStreamApi, Result, TradingApi,
-    UserStreamApi,
+    UserStreamApi, kline,
 };
 use arrakis_types::{
     BalanceMap, ExchangeError, ExchangeId, Interval, KLine, Market, MarketType, Order, OrderId,
@@ -193,19 +200,26 @@ impl MarketDataApi for Kucoin {
             .collect::<Result<Vec<_>>>()?;
         klines.sort_by_key(|k| k.start_time);
         klines.dedup_by_key(|k| k.start_time);
-        let limit = usize::from(limit);
-        if klines.len() > limit {
-            if query.start.is_some() {
-                klines.truncate(limit);
-            } else {
-                klines.drain(..klines.len() - limit);
-            }
-        }
-        Ok(klines)
+        // KuCoin sends flat candles for quiet intervals only for some hours
+        // after a trade; past that it leaves them out.
+        Ok(kline::fill_query_gaps(klines, &query, usize::from(limit)))
     }
 }
 
 impl MarketStreamApi for Kucoin {
+    /// Every channel: klines, trades, book tickers, order book depth (the
+    /// window of a public top-100 snapshot, see the `depth` module) and 24h
+    /// tickers.
+    fn check_subscription(&self, subscription: &Subscription) -> Result<()> {
+        match subscription {
+            Subscription::KLine { interval, .. } => convert::interval_type(*interval).map(|_| ()),
+            Subscription::Trade { .. }
+            | Subscription::BookTicker { .. }
+            | Subscription::Depth { .. }
+            | Subscription::Ticker { .. } => Ok(()),
+        }
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         stream::run_market_stream(&self.rest, &self.symbols, subscriptions, sink).await;
     }

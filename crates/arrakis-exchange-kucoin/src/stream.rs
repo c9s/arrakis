@@ -9,20 +9,28 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use arrakis_exchange::diff_book::DepthDiff;
 use arrakis_exchange::http::query_string;
+use arrakis_exchange::kline;
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
 use arrakis_types::{
-    AccountEvent, BookTicker, KLine, MarketEvent, MarketType, Price, PriceLevel, PublicTrade,
-    Quantity, Subscription, Timestamp, TradeId,
+    AccountEvent, Amount, BookTicker, KLine, MarketEvent, MarketType, Price, PriceLevel,
+    PublicTrade, Quantity, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::convert;
-use crate::model::{Bullet, WsBalance, WsCandle, WsMatch, WsMessage, WsOrderChange, WsTicker};
+use crate::depth::{self, Books};
+use crate::model::{
+    Bullet, WsBalance, WsCandle, WsLevel2, WsMatch, WsMessage, WsOrderChange, WsSnapshotMessage,
+    WsTicker,
+};
 use crate::rest::RestClient;
 use crate::symbols::SymbolMap;
 
@@ -71,13 +79,16 @@ pub(crate) fn subscribe_messages(topics: &[String], private: bool) -> Vec<Value>
 }
 
 /// Market topics for `subs`, with `local` mapping symbols to KuCoin's.
-/// Tickers and matches take many symbols per topic; candles one each.
+/// Book tickers, matches, level-2 changes and 24h snapshots take many
+/// symbols per topic; candles one each.
 pub(crate) fn market_topics(
     subs: &[Subscription],
     local: impl Fn(&arrakis_types::Symbol) -> String,
 ) -> Result<Vec<String>, String> {
     let mut tickers = Vec::new();
     let mut matches = Vec::new();
+    let mut level2 = Vec::new();
+    let mut snapshots = Vec::new();
     let mut topics = Vec::new();
     for sub in subs {
         let symbol = local(sub.symbol());
@@ -88,15 +99,16 @@ pub(crate) fn market_topics(
             }
             Subscription::BookTicker { .. } => tickers.push(symbol),
             Subscription::Trade { .. } => matches.push(symbol),
-            Subscription::Depth { .. } => {
-                return Err("KuCoin order book depth is not supported yet".into());
-            }
-            Subscription::Ticker { .. } => {
-                return Err("KuCoin 24h tickers are not supported yet".into());
-            }
+            Subscription::Depth { .. } => level2.push(symbol),
+            Subscription::Ticker { .. } => snapshots.push(symbol),
         }
     }
-    for (prefix, mut symbols) in [("/market/ticker:", tickers), ("/market/match:", matches)] {
+    for (prefix, mut symbols) in [
+        ("/market/ticker:", tickers),
+        ("/market/match:", matches),
+        ("/market/level2:", level2),
+        ("/market/snapshot:", snapshots),
+    ] {
         symbols.sort();
         symbols.dedup();
         // KuCoin takes at most 100 symbols per topic.
@@ -115,6 +127,8 @@ pub(crate) enum Parsed<T> {
     Ack(String),
     Pong,
     Events(Vec<T>),
+    /// An order book change, for [`Books`] (market streams only).
+    Depth(DepthDiff),
     Error(String),
     Ignored,
 }
@@ -139,7 +153,10 @@ fn topic_arg(topic: Option<&str>) -> Option<&str> {
 }
 
 /// Candles KuCoin pushes as they change, never marked closed: a candle
-/// counts as closed when the next one starts.
+/// counts as closed when the next one starts. KuCoin pushes a candle only
+/// when it trades, so the intervals between it and the next without trades
+/// are filled with flat candles. Per connection: across a reconnect a
+/// missing interval may have traded.
 #[derive(Default)]
 pub(crate) struct Candles(HashMap<String, KLine>);
 
@@ -152,8 +169,11 @@ impl Candles {
                     closed: true,
                     ..last.clone()
                 };
-                self.0.insert(topic.to_owned(), kline.clone());
-                vec![closed, kline]
+                let mut out = kline::flat_between(&closed, kline.start_time);
+                out.insert(0, closed);
+                out.push(kline.clone());
+                self.0.insert(topic.to_owned(), kline);
+                out
             }
             _ => {
                 self.0.insert(topic.to_owned(), kline.clone());
@@ -215,6 +235,28 @@ pub(crate) fn parse_market_message(
                 .into_iter()
                 .map(MarketEvent::KLine)
                 .collect()
+        }
+        Some("trade.l2update") => {
+            let d: WsLevel2 = decode(msg.data)?;
+            return depth::diff(d).map(Parsed::Depth);
+        }
+        Some("trade.snapshot") => {
+            // Numbers here are JSON numbers: read them from the text.
+            let m: WsSnapshotMessage = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            let t = m.data.data;
+            let updated_at = Timestamp::from_millis(t.datetime);
+            vec![MarketEvent::Ticker(Ticker {
+                symbol: convert::symbol(&t.symbol),
+                open: Price::new(t.open),
+                high: Price::new(t.high),
+                low: Price::new(t.low),
+                last: Price::new(t.last_traded_price),
+                volume: Quantity::new(t.vol),
+                quote_volume: Amount::new(t.vol_value),
+                trade_count: 0,
+                window_start: updated_at - Duration::from_secs(24 * 3600),
+                updated_at,
+            })]
         }
         _ => return Ok(Parsed::Ignored),
     };
@@ -332,11 +374,17 @@ async fn market_connection(
     sink: &EventSink,
 ) -> Result<(), StreamError> {
     let mut locals = HashMap::new();
+    // KuCoin's name of each symbol with a depth subscription, by the symbol
+    // its messages carry, for snapshots.
+    let mut depth_symbols: HashMap<Symbol, String> = HashMap::new();
     for sub in subs {
         let local = symbols
             .local(rest, sub.symbol())
             .await
             .map_err(|e| connection_error(false, e))?;
+        if matches!(sub, Subscription::Depth { .. }) {
+            depth_symbols.insert(convert::symbol(&local), local.clone());
+        }
         locals.insert(sub.symbol().clone(), local);
     }
     let topics =
@@ -348,17 +396,42 @@ async fn market_connection(
     let mut ws = open(bullet, &topics, false, sink).await?;
     tracing::info!(session = %sink.session(), topics = topics.len(), "kucoin market stream subscribed");
     let mut candles = Candles::default();
+    let mut books = Books::default();
+    let mut snapshots = FuturesUnordered::new();
     loop {
-        let text = ws.recv(sink).await?;
-        match parse_market_message(&text, &mut candles) {
-            Ok(Parsed::Events(events)) => {
-                for event in events {
-                    sink.market(event).await?;
+        let step = tokio::select! {
+            text = ws.recv(sink) => {
+                let text = text?;
+                match parse_market_message(&text, &mut candles) {
+                    Ok(Parsed::Events(events)) => {
+                        for event in events {
+                            sink.market(event).await?;
+                        }
+                        continue;
+                    }
+                    Ok(Parsed::Depth(diff)) => books.on_diff(diff),
+                    Ok(Parsed::Error(message)) => {
+                        return Err(ws.error(format!("KuCoin error: {message}")));
+                    }
+                    Ok(_) => continue,
+                    Err(e) => {
+                        tracing::warn!(error = %e, message = %text, "bad KuCoin market message");
+                        continue;
+                    }
                 }
             }
-            Ok(Parsed::Error(message)) => return Err(ws.error(format!("KuCoin error: {message}"))),
-            Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, message = %text, "bad KuCoin market message"),
+            Some((symbol, result)) = snapshots.next(), if !snapshots.is_empty() => {
+                books.on_snapshot(symbol, result)
+            }
+        };
+        for update in step.updates {
+            sink.market(MarketEvent::Book(update)).await?;
+        }
+        if let Some((symbol, delay)) = step.fetch {
+            match depth_symbols.get(&symbol) {
+                Some(local) => snapshots.push(depth::fetch(rest, symbol, local.clone(), delay)),
+                None => tracing::warn!(%symbol, "KuCoin level2 change for an unsubscribed symbol"),
+            }
         }
     }
 }
@@ -621,6 +694,60 @@ mod tests {
 
         // A late update for a closed candle is dropped.
         assert!(market(&candle(1_700_000_040, "99"), &mut candles).is_empty());
+
+        // Two minutes without trades: flat candles at the last close.
+        let next = market(&candle(1_700_000_280, "104"), &mut candles);
+        let starts: Vec<_> = next
+            .iter()
+            .map(|e| match e {
+                MarketEvent::KLine(k) => (
+                    k.start_time.as_millis() / 1000,
+                    k.close.get(),
+                    k.volume.get(),
+                    k.closed,
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                (1_700_000_100, dec!(103), dec!(1.5), true),
+                (1_700_000_160, dec!(103), dec!(0), true),
+                (1_700_000_220, dec!(103), dec!(0), true),
+                (1_700_000_280, dec!(104), dec!(1.5), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn level2_change_and_24h_snapshot() {
+        let mut candles = Candles::default();
+        let text = r#"{"topic":"/market/level2:BTC-USDT","type":"message","subject":"trade.l2update","data":{"changes":{"asks":[],"bids":[["48905","0","43098565644"]]},"sequenceEnd":43098565644,"sequenceStart":43098565644,"symbol":"BTC-USDT","time":1798124435642}}"#;
+        let Ok(Parsed::Depth(d)) = parse_market_message(text, &mut candles) else {
+            panic!("expected a depth diff")
+        };
+        assert_eq!((d.first, d.last), (43098565644, 43098565644));
+        assert_eq!(d.levels.symbol, Symbol::new("BTCUSDT"));
+        assert_eq!(d.levels.bids[0].price.get(), dec!(48905));
+        assert!(d.levels.bids[0].quantity.is_zero());
+
+        // Recorded 2026-12-24; numbers are JSON numbers.
+        let text = r#"{"topic":"/market/snapshot:BTC-USDT","type":"message","subject":"trade.snapshot","data":{"sequence":"43098567351","data":{"symbol":"BTC-USDT","symbolCode":"BTC-USDT","buy":49146.5,"bidSize":0.55460753,"sell":49146.6,"askSize":0.00009607,"low":46018.3,"high":49144.1,"open":46532.9,"lastTradedPrice":49146.5,"marketChange1h":{"low":48182.5,"high":49144.1,"open":48589,"changeRate":0.0114,"changePrice":557.5,"vol":229.09959414,"volValue":11152143.945796252},"changeRate":0.0561,"changePrice":2613.6,"datetime":1798124441698,"vol":5208.17303646584468185844,"volValue":246122248.83362730109520031908,"close":49146.5,"lastSize":0.00050868,"baseCurrency":"BTC","quoteCurrency":"USDT","trading":true,"sort":100,"board":1,"mark":0,"market":"USDS","markets":["USDS","Majors","PoW","Layer1"],"averagePrice":46957.16803907,"takerFeeRate":0.001,"makerFeeRate":0.001,"takerCoefficient":1.0000,"makerCoefficient":1.0000,"siteTypes":["global"],"sequence":"43098567351","marginTrade":true}}}"#;
+        let events = market(text, &mut candles);
+        let [MarketEvent::Ticker(t)] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(t.symbol, Symbol::new("BTCUSDT"));
+        assert_eq!(
+            (t.open.get(), t.high.get(), t.low.get(), t.last.get()),
+            (dec!(46532.9), dec!(49144.1), dec!(46018.3), dec!(49146.5))
+        );
+        assert_eq!(t.volume.get(), dec!(5208.17303646584468185844));
+        assert_eq!(t.quote_volume.get(), dec!(246122248.83362730109520031908));
+        assert_eq!(t.trade_count, 0);
+        assert_eq!(t.updated_at.as_millis(), 1798124441698);
+        assert_eq!(t.window_start.as_millis(), 1798124441698 - 24 * 3600 * 1000);
     }
 
     #[test]
@@ -670,6 +797,15 @@ mod tests {
                 symbol: btc.clone(),
                 interval: Interval::H1,
             },
+            Subscription::Depth {
+                symbol: btc.clone(),
+            },
+            Subscription::Depth {
+                symbol: eth.clone(),
+            },
+            Subscription::Ticker {
+                symbol: eth.clone(),
+            },
         ];
         let local = |s: &Symbol| {
             let s = s.as_str();
@@ -680,14 +816,16 @@ mod tests {
             topics,
             [
                 "/market/candles:BTC-USDT_1hour",
+                "/market/level2:BTC-USDT,ETH-USDT",
                 "/market/match:BTC-USDT",
+                "/market/snapshot:ETH-USDT",
                 "/market/ticker:BTC-USDT,ETH-USDT",
             ]
         );
         let messages = subscribe_messages(&topics, false);
         assert_eq!(
-            messages[2],
-            json!({"id": "2", "type": "subscribe", "topic": "/market/ticker:BTC-USDT,ETH-USDT",
+            messages[4],
+            json!({"id": "4", "type": "subscribe", "topic": "/market/ticker:BTC-USDT,ETH-USDT",
                    "privateChannel": false, "response": true})
         );
         let bad = vec![Subscription::KLine {

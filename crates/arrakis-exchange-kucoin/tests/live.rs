@@ -228,3 +228,120 @@ async fn market_stream_closes_klines() {
         .expect("stream stops")
         .unwrap();
 }
+
+/// Order book depth (level2 changes on the top-100 snapshot) and 24h
+/// tickers on the public stream, no key. Runs 30 s.
+#[tokio::test]
+#[ignore = "network, slow"]
+async fn market_stream_depth_and_ticker() {
+    use std::collections::BTreeMap;
+
+    use arrakis_types::{BookLevels, BookUpdate, Price, Quantity};
+
+    let ex = kucoin();
+    let symbol = Symbol::new("BTCUSDT");
+    for sub in [
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker {
+            symbol: symbol.clone(),
+        },
+    ] {
+        ex.check_subscription(&sub).unwrap();
+    }
+    let (tx, mut rx) = mpsc::channel(4096);
+    let sink = EventSink::new(SessionId::new("kucoin"), StreamKind::Market, tx);
+    let subs = vec![
+        Subscription::Depth {
+            symbol: symbol.clone(),
+        },
+        Subscription::Ticker { symbol },
+    ];
+    let task = tokio::spawn(async move { ex.run_market_stream(subs, sink).await });
+
+    let mut bids: BTreeMap<Price, Quantity> = BTreeMap::new();
+    let mut asks: BTreeMap<Price, Quantity> = BTreeMap::new();
+    let merge = |book: &mut BTreeMap<Price, Quantity>, levels: &[arrakis_types::PriceLevel]| {
+        for l in levels {
+            if l.quantity.is_zero() {
+                book.remove(&l.price);
+            } else {
+                book.insert(l.price, l.quantity);
+            }
+        }
+    };
+    let (mut snapshots, mut deltas, mut stale, mut tickers, mut crossed) = (0, 0, 0, 0, 0);
+    let mut last_id = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        let Event::Market { event, .. } = event else {
+            continue;
+        };
+        match event {
+            MarketEvent::Book(BookUpdate::Snapshot(BookLevels {
+                bids: b,
+                asks: a,
+                update_id,
+                ..
+            })) => {
+                println!("snapshot {update_id}: {} bids, {} asks", b.len(), a.len());
+                snapshots += 1;
+                bids.clear();
+                asks.clear();
+                merge(&mut bids, &b);
+                merge(&mut asks, &a);
+                last_id = update_id;
+            }
+            MarketEvent::Book(BookUpdate::Delta(levels)) => {
+                assert!(snapshots > 0, "delta before a snapshot");
+                assert!(levels.update_id > last_id, "update ids increase");
+                last_id = levels.update_id;
+                deltas += 1;
+                merge(&mut bids, &levels.bids);
+                merge(&mut asks, &levels.asks);
+                if let (Some((bid, _)), Some((ask, _))) =
+                    (bids.last_key_value(), asks.first_key_value())
+                    && bid >= ask
+                {
+                    crossed += 1;
+                }
+            }
+            MarketEvent::Book(BookUpdate::Stale { .. }) => stale += 1,
+            MarketEvent::Ticker(t) => {
+                if tickers == 0 {
+                    println!(
+                        "ticker open {} high {} low {} last {} vol {} quote vol {} window {}..{}",
+                        t.open,
+                        t.high,
+                        t.low,
+                        t.last,
+                        t.volume,
+                        t.quote_volume,
+                        t.window_start,
+                        t.updated_at
+                    );
+                    assert!(t.low <= t.last && t.last <= t.high);
+                    assert!(!t.volume.is_zero() && !t.quote_volume.is_zero());
+                }
+                tickers += 1;
+            }
+            _ => {}
+        }
+    }
+    println!(
+        "{snapshots} snapshots, {deltas} deltas, {stale} stale, {tickers} tickers, {crossed} crossed; book now {} bids, {} asks",
+        bids.len(),
+        asks.len()
+    );
+    assert!(snapshots >= 1, "a snapshot");
+    assert!(deltas > 0, "deltas");
+    assert_eq!(stale, 0, "no gaps");
+    assert_eq!(crossed, 0, "never crossed");
+    assert!(tickers > 0, "a ticker");
+    drop(rx);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stream stops")
+        .unwrap();
+}

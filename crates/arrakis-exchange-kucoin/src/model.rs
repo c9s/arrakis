@@ -1,5 +1,5 @@
 //! KuCoin REST and WebSocket wire formats. KuCoin sends every number as a
-//! string; timestamps are integers in milliseconds, except the WebSocket
+//! string, except in the 24h snapshot channel; timestamps are integers in milliseconds, except the WebSocket
 //! `ts`, `orderTime` and match `time`, which are nanoseconds.
 
 use std::str::FromStr;
@@ -7,6 +7,7 @@ use std::str::FromStr;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// A decimal that KuCoin may send as `null`, `""` or a string or number.
 fn opt_decimal<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Decimal>, D::Error> {
@@ -252,6 +253,102 @@ pub struct WsBalance {
     pub relation_event: String,
 }
 
+/// A decimal sent as a JSON number (or string), read from its text so no
+/// digit is lost to `f64`. Digits past what [`Decimal`] holds (KuCoin's
+/// 24h volumes carry up to 20 decimals) are rounded off.
+fn number<'de, D: Deserializer<'de>>(d: D) -> Result<Decimal, D::Error> {
+    let raw = Box::<RawValue>::deserialize(d)?;
+    parse_number(raw.get()).map_err(serde::de::Error::custom)
+}
+
+pub(crate) fn parse_number(text: &str) -> Result<Decimal, String> {
+    let text = text.trim().trim_matches('"');
+    if let Ok(d) = Decimal::from_str(text).or_else(|_| Decimal::from_scientific(text)) {
+        return Ok(d);
+    }
+    // Too many digits: drop fraction digits until it fits.
+    if let Some((int, frac)) = text.split_once('.') {
+        for keep in (0..frac.len()).rev() {
+            let shorter = format!("{int}.{}", &frac[..keep]);
+            if let Ok(d) = Decimal::from_str(shorter.trim_end_matches('.')) {
+                return Ok(d);
+            }
+        }
+    }
+    Err(format!("bad decimal {text:?}"))
+}
+
+/// One level-2 change: price, size (0 removes the level) and the change's
+/// sequence. Price 0 marks a sequence that changed no level.
+pub type WsChange = (Decimal, Decimal, String);
+
+/// `/market/level2:{symbols}`, subject `trade.l2update`: the changes with
+/// sequences `sequence_start..=sequence_end`, contiguous per symbol.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsLevel2 {
+    pub symbol: String,
+    pub sequence_start: u64,
+    pub sequence_end: u64,
+    pub changes: WsChanges,
+    /// Milliseconds.
+    pub time: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WsChanges {
+    #[serde(default)]
+    pub asks: Vec<WsChange>,
+    #[serde(default)]
+    pub bids: Vec<WsChange>,
+}
+
+/// `GET /api/v1/market/orderbook/level2_100` (public; the full book,
+/// `/api/v3/market/orderbook/level2`, needs an API key).
+#[derive(Debug, Deserialize)]
+pub struct RestLevel2 {
+    /// Milliseconds.
+    pub time: i64,
+    pub sequence: String,
+    pub bids: Vec<(Decimal, Decimal)>,
+    pub asks: Vec<(Decimal, Decimal)>,
+}
+
+/// `/market/snapshot:{symbols}`, subject `trade.snapshot`, read from the
+/// message text: unlike the other channels its numbers are JSON numbers.
+#[derive(Debug, Deserialize)]
+pub struct WsSnapshotMessage {
+    pub data: WsSnapshotEnvelope,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WsSnapshotEnvelope {
+    pub data: WsSnapshot,
+}
+
+/// A symbol's rolling 24-hour statistics, pushed every two seconds or so.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsSnapshot {
+    pub symbol: String,
+    #[serde(deserialize_with = "number")]
+    pub open: Decimal,
+    #[serde(deserialize_with = "number")]
+    pub high: Decimal,
+    #[serde(deserialize_with = "number")]
+    pub low: Decimal,
+    #[serde(deserialize_with = "number")]
+    pub last_traded_price: Decimal,
+    /// Base volume.
+    #[serde(deserialize_with = "number")]
+    pub vol: Decimal,
+    /// Quote volume.
+    #[serde(deserialize_with = "number")]
+    pub vol_value: Decimal,
+    /// Milliseconds.
+    pub datetime: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +368,23 @@ mod tests {
         assert_eq!(parse(r#"{"a":"0.0001"}"#), Some(dec!(0.0001)));
         assert_eq!(parse(r#"{"a":"1e-8"}"#), Some(dec!(0.00000001)));
         assert_eq!(parse(r#"{"a":2.5}"#), Some(dec!(2.5)));
+    }
+
+    #[test]
+    fn numbers_keep_their_digits() {
+        assert_eq!(parse_number("49114.7"), Ok(dec!(49114.7)));
+        assert_eq!(parse_number("0.00009607"), Ok(dec!(0.00009607)));
+        assert_eq!(parse_number("1e-8"), Ok(dec!(0.00000001)));
+        // KuCoin's 24h quote volume, more digits than a Decimal holds.
+        let v = parse_number("2461222488336273010952.0031908123").unwrap();
+        assert!(
+            v.to_string().starts_with("2461222488336273010952.003"),
+            "{v}"
+        );
+        assert_eq!(
+            parse_number("246122248.83362730109520031908"),
+            Ok(dec!(246122248.83362730109520031908))
+        );
+        assert!(parse_number("x").is_err());
     }
 }

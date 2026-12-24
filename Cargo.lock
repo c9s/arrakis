@@ -286,6 +286,7 @@ dependencies = [
  "arrakis-testkit",
  "arrakis-types",
  "dotenvy",
+ "futures-util",
  "reqwest",
  "rust_decimal",
  "rust_decimal_macros",
