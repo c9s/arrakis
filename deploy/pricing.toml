@@ -118,6 +118,138 @@ sources = [
   "bitfinex:spot:depth:USDCUSDT",
 ]
 
+# Gold tokens (XAUT, PAXG) and alts: the same venues as the majors where
+# they list the coin; Kraken quotes most of them in USD only.
+[[indexes]]
+name = "XAUTUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:XAUTUSDT",
+  "kraken:spot:depth:XAUTUSDT",
+  "max:spot:depth:XAUTUSDT",
+  "bitfinex:spot:depth:XAUTUSDT",
+]
+
+[[indexes]]
+name = "PAXGUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:PAXGUSDT",
+  "kraken:spot:depth:PAXGUSD",
+  "max:spot:depth:PAXGUSDT",
+  "backpack:spot:depth:PAXGUSDC",
+]
+
+[[indexes]]
+name = "POLUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:POLUSDT",
+  "kraken:spot:depth:POLUSD",
+  "max:spot:depth:POLUSDT",
+  "backpack:spot:depth:POLUSDC",
+  "bitfinex:spot:depth:POLUSDT",
+]
+
+[[indexes]]
+name = "ADAUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:ADAUSDT",
+  "kraken:spot:depth:ADAUSDT",
+  "max:spot:depth:ADAUSDT",
+  "bitfinex:spot:depth:ADAUSDT",
+]
+
+[[indexes]]
+name = "AVAXUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:AVAXUSDT",
+  "kraken:spot:depth:AVAXUSDT",
+  "max:spot:depth:AVAXUSDT",
+  "bitfinex:spot:depth:AVAXUSDT",
+]
+
+[[indexes]]
+name = "LINKUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:LINKUSDT",
+  "kraken:spot:depth:LINKUSDT",
+  "max:spot:depth:LINKUSDT",
+  "backpack:spot:depth:LINKUSDC",
+  "bitfinex:spot:depth:LINKUSDT",
+]
+
+[[indexes]]
+name = "AAVEUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:AAVEUSDT",
+  "kraken:spot:depth:AAVEUSD",
+  "max:spot:depth:AAVEUSDT",
+  "backpack:spot:depth:AAVEUSDC",
+  "bitfinex:spot:depth:AAVEUSDT",
+]
+
+[[indexes]]
+name = "ZECUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:ZECUSDT",
+  "kraken:spot:depth:ZECUSD",
+  "backpack:spot:depth:ZECUSDC",
+  "bitfinex:spot:depth:ZECUSDT",
+]
+
+[[indexes]]
+name = "NEARUSDT"
+quote = "USDT"
+also = ["TWD"]
+weighting = "liquidity"
+max_weight = 0.4
+min_sources = 3
+sources = [
+  "binance:spot:depth:NEARUSDT",
+  "kraken:spot:depth:NEARUSD",
+  "max:spot:depth:NEARUSDT",
+  "backpack:spot:depth:NEARUSDC",
+  "bitfinex:spot:depth:NEARUSDT",
+]
+
 [[marks]]
 name = "BTCUSDT-PERP"
 index = "BTCUSDT"
@@ -141,3 +273,57 @@ name = "SOLUSDT-PERP"
 index = "SOLUSDT"
 book = "binance:usdt_futures:depth:SOLUSDT"
 trades = "binance:usdt_futures:trade:SOLUSDT"
+
+[[marks]]
+name = "XAUTUSDT-PERP"
+index = "XAUTUSDT"
+book = "binance:usdt_futures:depth:XAUTUSDT"
+trades = "binance:usdt_futures:trade:XAUTUSDT"
+
+[[marks]]
+name = "PAXGUSDT-PERP"
+index = "PAXGUSDT"
+book = "binance:usdt_futures:depth:PAXGUSDT"
+trades = "binance:usdt_futures:trade:PAXGUSDT"
+
+[[marks]]
+name = "POLUSDT-PERP"
+index = "POLUSDT"
+book = "binance:usdt_futures:depth:POLUSDT"
+trades = "binance:usdt_futures:trade:POLUSDT"
+
+[[marks]]
+name = "ADAUSDT-PERP"
+index = "ADAUSDT"
+book = "binance:usdt_futures:depth:ADAUSDT"
+trades = "binance:usdt_futures:trade:ADAUSDT"
+
+[[marks]]
+name = "AVAXUSDT-PERP"
+index = "AVAXUSDT"
+book = "binance:usdt_futures:depth:AVAXUSDT"
+trades = "binance:usdt_futures:trade:AVAXUSDT"
+
+[[marks]]
+name = "LINKUSDT-PERP"
+index = "LINKUSDT"
+book = "binance:usdt_futures:depth:LINKUSDT"
+trades = "binance:usdt_futures:trade:LINKUSDT"
+
+[[marks]]
+name = "AAVEUSDT-PERP"
+index = "AAVEUSDT"
+book = "binance:usdt_futures:depth:AAVEUSDT"
+trades = "binance:usdt_futures:trade:AAVEUSDT"
+
+[[marks]]
+name = "ZECUSDT-PERP"
+index = "ZECUSDT"
+book = "binance:usdt_futures:depth:ZECUSDT"
+trades = "binance:usdt_futures:trade:ZECUSDT"
+
+[[marks]]
+name = "NEARUSDT-PERP"
+index = "NEARUSDT"
+book = "binance:usdt_futures:depth:NEARUSDT"
+trades = "binance:usdt_futures:trade:NEARUSDT"
