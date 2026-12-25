@@ -489,7 +489,9 @@ async fn errors() {
             "/api/v5/account/balance",
             429,
             json!({"msg": "Too Many Requests", "code": "50011"}),
-        ),
+        )
+        // The client pauses after a 429; not for long here.
+        .with_header("retry-after", "0"),
         instruments("SPOT"),
         // An order refused: code 1, the reason in the item.
         Recording::json(

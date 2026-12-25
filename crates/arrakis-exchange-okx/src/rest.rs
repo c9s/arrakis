@@ -5,7 +5,9 @@
 //! the server clock) and `OK-ACCESS-SIGN`: the base64 HMAC-SHA256 of
 //! `timestamp + METHOD + path?query + body`.
 
+use arrakis_exchange::{Limit, RateLimiter};
 use std::fmt;
+use std::time::Duration;
 
 use arrakis_exchange::auth::hmac_sha256_base64;
 use arrakis_exchange::http::query_string;
@@ -48,7 +50,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, keys: Option<Keys>, demo_trading: bool) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             keys,
             demo_trading,
@@ -229,6 +231,20 @@ pub(crate) fn error_for(code: &str, msg: &str) -> ExchangeError {
             message: msg.to_owned(),
         },
     }
+}
+
+/// Half of OKX's per-endpoint limits (public per IP, private per user, per
+/// 2 s): candles 40, history candles 20, instruments 20, orders 60.
+fn rate_limits() -> RateLimiter {
+    let two = Duration::from_secs(2);
+    RateLimiter::new(vec![
+        Limit::new("candles", 20, two).path("/api/v5/market/candles"),
+        Limit::new("history candles", 10, two).path("/api/v5/market/history-candles"),
+        Limit::new("instruments", 10, two).path("/api/v5/public/instruments"),
+        Limit::new("time", 5, two).path("/api/v5/public/time"),
+        Limit::new("orders", 30, two).path("/api/v5/trade/"),
+        Limit::new("account", 5, two).path("/api/v5/account/"),
+    ])
 }
 
 #[cfg(test)]

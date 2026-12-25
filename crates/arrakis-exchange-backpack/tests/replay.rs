@@ -41,6 +41,7 @@ fn server_time() -> Recording {
         status: 200,
         content_type: "text/plain".into(),
         body: SERVER_MS.to_string(),
+        headers: Vec::new(),
     }
 }
 

@@ -5,8 +5,10 @@
 
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 use crate::model::Envelope;
 
@@ -19,7 +21,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -70,6 +72,12 @@ pub(crate) fn map_error(code: i64, message: &str) -> ExchangeError {
             message: message.to_owned(),
         },
     }
+}
+
+/// Crypto.com allows 100 public requests per second per method per IP;
+/// half of that for all of them together.
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![Limit::new("public", 50, Duration::from_secs(1))])
 }
 
 #[cfg(test)]

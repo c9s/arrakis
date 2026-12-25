@@ -4,6 +4,9 @@
 use arrakis_exchange::auth::hmac_sha256_hex;
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{Credentials, HttpClient, HttpResponse, Result};
+use std::time::Duration;
+
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::{ExchangeError, Timestamp};
 use reqwest::Method;
 use serde::Deserialize;
@@ -23,7 +26,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, credentials: Option<Credentials>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.to_owned(),
             credentials,
         })
@@ -131,6 +134,66 @@ fn map_error(response: &HttpResponse) -> ExchangeError {
             message: e.msg,
         },
         Err(_) => response.status_error(),
+    }
+}
+
+/// About half of Binance's limits (per IP, `exchangeInfo.rateLimits`):
+/// spot 6000 weight/min, USDT-M futures 2400/min, orders 100/10 s spot and
+/// 300/10 s futures. Weights per the endpoint docs; Binance answers 418
+/// (an IP ban) to clients that go on after 429s.
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![
+        Limit::new("spot weight", 3000, Duration::from_secs(60))
+            .path("/api/")
+            .weigh(spot_weight),
+        Limit::new("spot orders", 50, Duration::from_secs(10)).path("/api/v3/order"),
+        Limit::new("margin weight", 3000, Duration::from_secs(60)).path("/sapi/"),
+        Limit::new("futures weight", 1200, Duration::from_secs(60))
+            .path("/fapi/")
+            .weigh(futures_weight),
+        Limit::new("futures orders", 150, Duration::from_secs(10)).path("/fapi/v1/order"),
+    ])
+}
+
+fn query_limit(url: &reqwest::Url) -> Option<u32> {
+    url.query_pairs()
+        .find(|(k, _)| k == "limit")
+        .and_then(|(_, v)| v.parse().ok())
+}
+
+fn spot_weight(url: &reqwest::Url) -> u32 {
+    match url.path() {
+        "/api/v3/klines" => 2,
+        "/api/v3/exchangeInfo" => 20,
+        "/api/v3/depth" => match query_limit(url).unwrap_or(100) {
+            0..=100 => 5,
+            101..=500 => 25,
+            501..=1000 => 50,
+            1001..=5000 => 250,
+            _ => 500,
+        },
+        "/api/v3/account" | "/api/v3/openOrders" => 20,
+        _ => 2,
+    }
+}
+
+fn futures_weight(url: &reqwest::Url) -> u32 {
+    match url.path() {
+        "/fapi/v1/depth" => match query_limit(url).unwrap_or(500) {
+            0..=50 => 2,
+            51..=100 => 5,
+            101..=500 => 10,
+            _ => 20,
+        },
+        "/fapi/v1/klines" => match query_limit(url).unwrap_or(500) {
+            0..=99 => 1,
+            100..=499 => 2,
+            500..=1000 => 5,
+            _ => 10,
+        },
+        "/fapi/v1/exchangeInfo" | "/fapi/v2/balance" => 5,
+        "/fapi/v1/openOrders" => 40,
+        _ => 1,
     }
 }
 

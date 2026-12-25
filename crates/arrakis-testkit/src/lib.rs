@@ -31,6 +31,8 @@ pub struct Recording {
     pub status: u16,
     pub content_type: String,
     pub body: String,
+    /// Extra response headers, e.g. `Retry-After`.
+    pub headers: Vec<(String, String)>,
 }
 
 impl Recording {
@@ -42,7 +44,14 @@ impl Recording {
             status,
             content_type: "application/json".into(),
             body: body.to_string(),
+            headers: Vec::new(),
         }
+    }
+
+    /// Adds a response header.
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 }
 
@@ -75,6 +84,7 @@ pub fn parse_bbgo(json: &str) -> Result<Vec<Recording>, String> {
                 status: u16::try_from(status).map_err(|e| e.to_string())?,
                 content_type,
                 body,
+                headers: Vec::new(),
             })
         })
         .collect()
@@ -243,10 +253,15 @@ async fn handle(
         .iter()
         .position(|r| r.method == method && r.path == path);
     let response = match position.and_then(|i| state.queue.remove(i)) {
-        Some(r) => Response::builder()
-            .status(r.status)
-            .header("content-type", r.content_type)
-            .body(Full::new(Bytes::from(r.body))),
+        Some(r) => {
+            let mut builder = Response::builder()
+                .status(r.status)
+                .header("content-type", r.content_type);
+            for (name, value) in r.headers {
+                builder = builder.header(name, value);
+            }
+            builder.body(Full::new(Bytes::from(r.body)))
+        }
         None => Response::builder()
             .status(StatusCode::NOT_IMPLEMENTED)
             .header("content-type", "text/plain")

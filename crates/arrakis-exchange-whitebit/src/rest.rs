@@ -7,8 +7,10 @@
 
 use arrakis_exchange::http::{query_string, truncate};
 use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 use crate::model::Envelope;
 
@@ -21,7 +23,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -117,6 +119,17 @@ pub(crate) fn message_text(message: &serde_json::Value) -> String {
             .join("; "),
         other => truncate(&other.to_string(), 200).to_owned(),
     }
+}
+
+/// Half of WhiteBIT's limits per IP: klines 1000 and markets 2000 per 10 s,
+/// 10000 per 10 s by default.
+fn rate_limits() -> RateLimiter {
+    let ten = Duration::from_secs(10);
+    RateLimiter::new(vec![
+        Limit::new("ip", 5000, ten),
+        Limit::new("kline", 500, ten).path("/api/v1/public/kline"),
+        Limit::new("markets", 1000, ten).path("/api/v4/public/markets"),
+    ])
 }
 
 #[cfg(test)]

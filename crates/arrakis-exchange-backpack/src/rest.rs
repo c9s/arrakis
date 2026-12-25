@@ -14,7 +14,9 @@
 //! `X-Signature` (base64), next to `X-API-Key`, `X-Timestamp` and `X-Window`.
 //! Errors are `{"code": "INVALID_ORDER", "message": ...}` with a 4xx/5xx.
 
+use arrakis_exchange::{Limit, RateLimiter};
 use std::fmt;
+use std::time::Duration;
 
 use arrakis_exchange::auth::{base64_decode, base64_encode};
 use arrakis_exchange::http::{query_string, truncate};
@@ -123,7 +125,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, credentials: Option<&Credentials>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             keys: credentials.map(KeyPair::new).transpose()?,
             clock_offset: OnceCell::new(),
@@ -269,6 +271,16 @@ pub(crate) fn map_error(error: &ApiError) -> ExchangeError {
             message,
         },
     }
+}
+
+/// Half of Backpack's 2000 requests per minute per IP and 1000 weight per
+/// minute per account (weight 1 for what we call).
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![
+        Limit::new("ip", 1000, Duration::from_secs(60)),
+        Limit::new("account", 500, Duration::from_secs(60)).path("/api/v1/order"),
+        Limit::new("capital", 500, Duration::from_secs(60)).path("/api/v1/capital"),
+    ])
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@
 //! `"/api" + path + nonce + body`. Errors come back as
 //! `["error", CODE, MESSAGE]`, usually with HTTP 500.
 
+use arrakis_exchange::{Limit, RateLimiter};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 use arrakis_exchange::auth::hmac_sha384;
 use arrakis_exchange::http::query_string;
@@ -26,7 +28,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, credentials: Option<Credentials>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             credentials,
         })
@@ -120,6 +122,17 @@ fn map_code(code: i64, message: String) -> ExchangeError {
             message,
         },
     }
+}
+
+/// Half of Bitfinex's per-endpoint limits (per IP, per minute): candles 30,
+/// conf 90, authenticated endpoints 90. Going over blocks the IP for 60 s.
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![
+        Limit::new("candles", 15, Duration::from_secs(60)).path("/v2/candles/"),
+        Limit::new("conf", 45, Duration::from_secs(60)).path("/v2/conf/"),
+        Limit::new("auth", 45, Duration::from_secs(60)).path("/v2/auth/"),
+    ])
+    .cooldown(Duration::from_secs(60))
 }
 
 #[cfg(test)]

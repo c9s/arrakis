@@ -29,6 +29,7 @@ mod credentials;
 pub mod diff_book;
 pub mod http;
 pub mod kline;
+pub mod rate_limit;
 mod sink;
 pub mod ws;
 
@@ -42,6 +43,7 @@ use arrakis_types::{
 pub use backoff::Backoff;
 pub use credentials::Credentials;
 pub use http::{HttpClient, HttpResponse};
+pub use rate_limit::{Limit, RateLimiter};
 pub use sink::{
     EventSink, SinkClosed, StreamError, depth_symbols, reconnect_books, reconnect_loop,
 };

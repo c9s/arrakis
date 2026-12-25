@@ -5,8 +5,10 @@
 
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 use crate::model::Envelope;
 
@@ -19,7 +21,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -72,6 +74,16 @@ pub(crate) fn map_error(code: &str, message: &str) -> ExchangeError {
         code: None,
         message: format!("{code}: {message}"),
     }
+}
+
+/// HTX's current public limit per IP is not published; its last notice set
+/// 100 per 10 s for the market endpoints, half of which is kept here.
+fn rate_limits() -> RateLimiter {
+    let ten = Duration::from_secs(10);
+    RateLimiter::new(vec![
+        Limit::new("market", 50, ten).path("/market/"),
+        Limit::new("common", 50, ten).path("/v1/common/"),
+    ])
 }
 
 #[cfg(test)]

@@ -10,9 +10,11 @@
 use arrakis_exchange::auth::{base64_decode, base64_encode, hmac_sha256};
 use arrakis_exchange::http::{query_string, truncate};
 use arrakis_exchange::{Credentials, HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::{ExchangeError, Timestamp};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 use crate::model::{ErrorBody, ServerTime};
@@ -69,7 +71,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, auth: Option<Auth>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             auth,
             clock_offset: OnceCell::new(),
@@ -173,6 +175,18 @@ pub(crate) fn map_error(response: &HttpResponse) -> ExchangeError {
             message,
         },
     }
+}
+
+/// Half of Coinbase Exchange's limits: public 10 per second per IP (bursts
+/// to 15), private 15 per second per profile (bursts to 30).
+fn rate_limits() -> RateLimiter {
+    let second = Duration::from_secs(1);
+    RateLimiter::new(vec![
+        Limit::new("products", 5, second).path("/products"),
+        Limit::new("time", 5, second).path("/time"),
+        Limit::new("orders", 7, second).path("/orders"),
+        Limit::new("accounts", 7, second).path("/accounts"),
+    ])
 }
 
 #[cfg(test)]

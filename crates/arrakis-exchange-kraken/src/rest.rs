@@ -5,8 +5,10 @@
 
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 use crate::model::Envelope;
 
@@ -19,7 +21,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -71,6 +73,13 @@ pub(crate) fn map_error(error: &str) -> ExchangeError {
         code: None,
         message: error.to_owned(),
     }
+}
+
+/// Kraken documents no public limit per IP (its counter is per API key:
+/// 15 to 20 calls, decaying 0.33 to 1 per second); one call a second with
+/// a few at once stays well under it.
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![Limit::new("all", 5, Duration::from_secs(5))])
 }
 
 #[cfg(test)]

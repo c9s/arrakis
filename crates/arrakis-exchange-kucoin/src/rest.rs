@@ -10,10 +10,12 @@
 use arrakis_exchange::auth::hmac_sha256_base64;
 use arrakis_exchange::http::{query_string, truncate};
 use arrakis_exchange::{Credentials, HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::{ExchangeError, Timestamp};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 use crate::model::Envelope;
@@ -79,7 +81,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, auth: Option<Auth>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             auth,
             clock_offset: OnceCell::new(),
@@ -197,6 +199,37 @@ pub(crate) fn code_error(code: &str, message: String) -> ExchangeError {
             code: code.parse().ok(),
             message,
         },
+    }
+}
+
+/// Half of KuCoin's pools: public 2000 weight per 30 s per IP, spot 4000
+/// per 30 s per account (the lowest VIP level). Weights per endpoint docs.
+fn rate_limits() -> RateLimiter {
+    let window = Duration::from_secs(30);
+    RateLimiter::new(vec![
+        Limit::new("public", 1000, window)
+            .path("/api/v1/market/")
+            .weigh(public_weight),
+        Limit::new("symbols", 1000, window)
+            .path("/api/v2/symbols")
+            .weigh(|_| 4),
+        Limit::new("bullet", 1000, window)
+            .path("/api/v1/bullet-public")
+            .weigh(|_| 10),
+        Limit::new("spot", 2000, window)
+            .path("/api/v1/orders")
+            .weigh(|_| 2),
+        Limit::new("accounts", 2000, window)
+            .path("/api/v1/accounts")
+            .weigh(|_| 5),
+    ])
+}
+
+fn public_weight(url: &reqwest::Url) -> u32 {
+    if url.path().starts_with("/api/v1/market/orderbook/level2") {
+        2
+    } else {
+        3
     }
 }
 

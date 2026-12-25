@@ -5,8 +5,10 @@
 
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 use crate::model::ErrorBody;
 
@@ -19,7 +21,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -68,6 +70,16 @@ pub(crate) fn map_error(body: &ErrorBody) -> ExchangeError {
             message: format!("{}: {}", body.label, body.message),
         },
     }
+}
+
+/// Half of Gate's 200 requests per 10 s per public endpoint per IP.
+fn rate_limits() -> RateLimiter {
+    let ten = Duration::from_secs(10);
+    RateLimiter::new(vec![
+        Limit::new("candlesticks", 100, ten).path("/api/v4/spot/candlesticks"),
+        Limit::new("order book", 100, ten).path("/api/v4/spot/order_book"),
+        Limit::new("pairs", 100, ten).path("/api/v4/spot/currency_pairs"),
+    ])
 }
 
 #[cfg(test)]

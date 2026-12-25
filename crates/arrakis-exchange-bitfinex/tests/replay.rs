@@ -386,7 +386,9 @@ async fn errors() {
                     "/v2/auth/r/wallets",
                     429,
                     json!({"error": "ERR_RATE_LIMIT"}),
-                ),
+                )
+                // The client pauses after a 429; not for long here.
+                .with_header("retry-after", "0"),
             ],
         ]
         .concat(),

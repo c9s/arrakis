@@ -9,16 +9,15 @@
 //! back were refused after 50 in 7.6 s, and at 3.5 a second after 64 in
 //! 18.5 s; repeated blocks then lasted several minutes. A kline warmup
 //! pages through 10 candle requests per topic, so requests here are spaced
-//! [`SPACING`] apart: 2 a second at most.
+//! [`SPACING`] apart (2 a second at most), and a 429 pauses them all for
+//! five minutes (see [`arrakis_exchange::rate_limit`]).
 
 use std::time::Duration;
 
 use arrakis_exchange::http::query_string;
-use arrakis_exchange::{HttpClient, HttpResponse, Result};
+use arrakis_exchange::{HttpClient, HttpResponse, Limit, RateLimiter, Result};
 use arrakis_types::ExchangeError;
 use serde::de::DeserializeOwned;
-use tokio::sync::Mutex;
-use tokio::time::Instant;
 
 use crate::model::ErrorBody;
 
@@ -29,16 +28,17 @@ pub(crate) const SPACING: Duration = Duration::from_millis(500);
 pub(crate) struct RestClient {
     http: HttpClient,
     base_url: String,
-    /// When the next request may go.
-    next: Mutex<Instant>,
 }
 
 impl RestClient {
     pub(crate) fn new(base_url: &str) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(
+                // One at a time, SPACING apart.
+                RateLimiter::new(vec![Limit::new("spacing", 1, SPACING)])
+                    .cooldown(Duration::from_secs(300)),
+            ),
             base_url: base_url.trim_end_matches('/').to_owned(),
-            next: Mutex::new(Instant::now()),
         })
     }
 
@@ -52,18 +52,8 @@ impl RestClient {
         } else {
             format!("{}{path}?{}", self.base_url, query_string(params))
         };
-        self.pace().await;
         let response = self.http.send(self.http.client().get(url)).await?;
         decode(&response)
-    }
-
-    /// Waits for this request's turn, [`SPACING`] after the previous one.
-    async fn pace(&self) {
-        let mut next = self.next.lock().await;
-        let at = (*next).max(Instant::now());
-        *next = at + SPACING;
-        drop(next);
-        tokio::time::sleep_until(at).await;
     }
 }
 

@@ -10,10 +10,12 @@
 use arrakis_exchange::auth::hmac_sha256_hex;
 use arrakis_exchange::http::{query_string, truncate};
 use arrakis_exchange::{Credentials, HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::{ExchangeError, Timestamp};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 use crate::model::Envelope;
@@ -39,7 +41,7 @@ pub(crate) struct Response<T> {
 impl RestClient {
     pub(crate) fn new(base_url: &str, credentials: Option<Credentials>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             credentials,
             clock_offset: OnceCell::new(),
@@ -195,6 +197,18 @@ pub(crate) fn map_code(code: i64, message: String) -> ExchangeError {
             message,
         },
     }
+}
+
+/// Half of Bybit's 600 requests per 5 s per IP. Over it Bybit answers 403
+/// ("access too frequent") and blocks the IP for at least 10 minutes.
+/// Order endpoints: 10 per second per account.
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![
+        Limit::new("ip", 300, Duration::from_secs(5)),
+        Limit::new("orders", 5, Duration::from_secs(1)).path("/v5/order/"),
+    ])
+    .pause_on(403)
+    .cooldown(Duration::from_secs(600))
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@
 //! `path`, base64-encoded into `X-MAX-PAYLOAD`; `X-MAX-SIGNATURE` is its hex
 //! HMAC-SHA256.
 
+use arrakis_exchange::{Limit, RateLimiter};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use arrakis_exchange::auth::{base64_encode, hmac_sha256_hex};
 use arrakis_exchange::http::query_string;
@@ -38,7 +40,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, credentials: Option<Credentials>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             credentials,
             clock_offset: OnceCell::new(),
@@ -215,6 +217,11 @@ pub(crate) fn map_error(response: &HttpResponse) -> ExchangeError {
         },
         Err(_) => response.status_error(),
     }
+}
+
+/// Half of MAX's 1200 requests per minute (public per IP, private per user).
+fn rate_limits() -> RateLimiter {
+    RateLimiter::new(vec![Limit::new("all", 600, Duration::from_secs(60))])
 }
 
 #[cfg(test)]

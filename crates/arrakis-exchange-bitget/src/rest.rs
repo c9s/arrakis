@@ -10,10 +10,12 @@
 use arrakis_exchange::auth::hmac_sha256_base64;
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::{Credentials, HttpClient, HttpResponse, Result};
+use arrakis_exchange::{Limit, RateLimiter};
 use arrakis_types::{ExchangeError, Timestamp};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 use crate::model::{Envelope, SUCCESS, ServerTime};
@@ -73,7 +75,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     pub(crate) fn new(base_url: &str, signer: Option<Signer>) -> Result<Self> {
         Ok(Self {
-            http: HttpClient::new()?,
+            http: HttpClient::new()?.with_limits(rate_limits()),
             base_url: base_url.trim_end_matches('/').to_owned(),
             signer,
             clock_offset: OnceCell::new(),
@@ -178,6 +180,21 @@ fn envelope_error(envelope: &Envelope) -> ExchangeError {
             message: envelope.msg.clone(),
         },
     }
+}
+
+/// Half of Bitget's limits: 20 per second per endpoint for market data
+/// (per IP), 10 per second for orders (per account), 8000 per minute per IP
+/// overall.
+fn rate_limits() -> RateLimiter {
+    let second = Duration::from_secs(1);
+    RateLimiter::new(vec![
+        Limit::new("ip", 4000, Duration::from_secs(60)),
+        Limit::new("candles", 10, second).path("/api/v2/spot/market/candles"),
+        Limit::new("symbols", 10, second).path("/api/v2/spot/public/symbols"),
+        Limit::new("time", 10, second).path("/api/v2/public/time"),
+        Limit::new("orders", 5, second).path("/api/v2/spot/trade/"),
+        Limit::new("assets", 5, second).path("/api/v2/spot/account/"),
+    ])
 }
 
 #[cfg(test)]
