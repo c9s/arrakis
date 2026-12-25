@@ -72,10 +72,19 @@ klines = [
   { symbol = "ETHUSDC", interval = "1m" },
   { symbol = "XRPUSDC", interval = "1m" },
   { symbol = "SOLUSDC", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 [marketdata.feeds.binance-futures]
 klines = [
@@ -84,10 +93,19 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 # MAX: also the TWD markets and its own MAX token.
 [marketdata.feeds.max]
@@ -162,10 +180,17 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
 
 
 # OKX: public market data only (no keys), majors against USDT.
@@ -176,10 +201,19 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 # Bitget: public market data only (no keys), majors against USDT.
 [marketdata.feeds.bitget]
@@ -189,10 +223,19 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 # Gate: public market data only (no keys), majors against USDT.
 [marketdata.feeds.gate]
@@ -202,10 +245,19 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 # Crypto.com: public market data only (no keys), majors against USDT (no USDC/USDT spot pair).
 [marketdata.feeds.cryptocom]
