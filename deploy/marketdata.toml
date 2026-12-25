@@ -118,10 +118,18 @@ klines = [
   { symbol = "USDTTWD", interval = "1m" },
   { symbol = "MAXTWD", interval = "1m" },
   { symbol = "MAXUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
 
 # Kraken: the same USDT pairs as the other exchanges (for side-by-side
 # comparison), plus its deepest USD books for BTC and ETH. REST OHLC keeps
@@ -135,10 +143,19 @@ klines = [
   { symbol = "USDCUSDT", interval = "1m" },
   { symbol = "BTCUSD", interval = "1m" },
   { symbol = "ETHUSD", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSD", interval = "1m" },
+  { symbol = "POLUSD", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSD", interval = "1m" },
+  { symbol = "ZECUSD", interval = "1m" },
+  { symbol = "NEARUSD", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
 
 # Backpack lists the majors against USDC only (and USDT/USDC).
 [marketdata.feeds.backpack]
@@ -148,10 +165,16 @@ klines = [
   { symbol = "XRPUSDC", interval = "1m" },
   { symbol = "SOLUSDC", interval = "1m" },
   { symbol = "USDTUSDC", interval = "1m" },
+  { symbol = "PAXGUSDC", interval = "1m" },
+  { symbol = "POLUSDC", interval = "1m" },
+  { symbol = "LINKUSDC", interval = "1m" },
+  { symbol = "AAVEUSDC", interval = "1m" },
+  { symbol = "ZECUSDC", interval = "1m" },
+  { symbol = "NEARUSDC", interval = "1m" },
 ]
-depth = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
-trades = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
-tickers = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC"]
+depth = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC", "PAXGUSDC", "POLUSDC", "LINKUSDC", "AAVEUSDC", "ZECUSDC", "NEARUSDC"]
+trades = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC", "PAXGUSDC", "POLUSDC", "LINKUSDC", "AAVEUSDC", "ZECUSDC", "NEARUSDC"]
+tickers = ["BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "USDTUSDC", "PAXGUSDC", "POLUSDC", "LINKUSDC", "AAVEUSDC", "ZECUSDC", "NEARUSDC"]
 
 # Bitfinex quotes the majors in both USDT (UST) and USD, and has USDT/USD
 # itself: a direct check of what USDT is worth in dollars.
@@ -167,10 +190,18 @@ klines = [
   { symbol = "XRPUSD", interval = "1m" },
   { symbol = "SOLUSD", interval = "1m" },
   { symbol = "USDTUSD", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "XAUTUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 
 # Bybit: public market data only (no keys), majors against USDT.
 [marketdata.feeds.bybit]
@@ -266,10 +297,18 @@ klines = [
   { symbol = "ETHUSDT", interval = "1m" },
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
 
 # WhiteBIT: public market data only (no keys), majors against USDT.
 [marketdata.feeds.whitebit]
@@ -279,7 +318,16 @@ klines = [
   { symbol = "XRPUSDT", interval = "1m" },
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
+  { symbol = "XAUTUSDT", interval = "1m" },
+  { symbol = "PAXGUSDT", interval = "1m" },
+  { symbol = "POLUSDT", interval = "1m" },
+  { symbol = "ADAUSDT", interval = "1m" },
+  { symbol = "AVAXUSDT", interval = "1m" },
+  { symbol = "LINKUSDT", interval = "1m" },
+  { symbol = "AAVEUSDT", interval = "1m" },
+  { symbol = "ZECUSDT", interval = "1m" },
+  { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
