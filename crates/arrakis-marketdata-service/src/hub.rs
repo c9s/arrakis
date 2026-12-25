@@ -24,6 +24,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::source::Source;
 use crate::stats::{SessionStats, StaleCause, Stats, TopicStats};
+use crate::warmup::{self, History, Late};
 
 /// One update as every subscriber of its topic receives it, shared by
 /// reference: built once, and encoded for each transport at most once.
@@ -198,18 +199,24 @@ pub(crate) struct Hub {
     started_at: i64,
     backfill_tx: mpsc::UnboundedSender<Backfilled>,
     backfill_rx: mpsc::UnboundedReceiver<Backfilled>,
+    /// Kline topics whose warm-up failed, waiting for [`warmup::retry`].
+    late: Vec<Late>,
+    history_tx: mpsc::UnboundedSender<History>,
+    history_rx: mpsc::UnboundedReceiver<History>,
 }
 
 impl Hub {
     /// `md` tracks every kline and depth topic in `topics` (with warmed-up
-    /// kline history); each topic is owned by the named source. Trade
-    /// topics keep the newest `trade_history` trades for snapshots.
+    /// kline history, except for the `late` topics: their history comes
+    /// when a retry gets it); each topic is owned by the named source.
+    /// Trade topics keep the newest `trade_history` trades for snapshots.
     pub(crate) fn new(
         md: MarketData,
         topics: Vec<(Topic, SessionId)>,
         sources: HashMap<SessionId, Arc<dyn Source>>,
         broadcast_capacity: usize,
         trade_history: usize,
+        late: Vec<Late>,
     ) -> Self {
         let channels = topics
             .into_iter()
@@ -229,6 +236,7 @@ impl Hub {
             })
             .collect();
         let (backfill_tx, backfill_rx) = mpsc::unbounded_channel();
+        let (history_tx, history_rx) = mpsc::unbounded_channel();
         let session_stats = sources
             .keys()
             .map(|id| (id.clone(), SessionStats::new(id.to_string())))
@@ -241,6 +249,9 @@ impl Hub {
             started_at: now(),
             backfill_tx,
             backfill_rx,
+            late,
+            history_tx,
+            history_rx,
         }
     }
 
@@ -253,17 +264,25 @@ impl Hub {
         mut requests: mpsc::Receiver<Request>,
         mut stop: oneshot::Receiver<()>,
     ) {
+        let retries: Vec<_> = std::mem::take(&mut self.late)
+            .into_iter()
+            .map(|late| warmup::retry(late, self.history_tx.clone()))
+            .collect();
         loop {
             tokio::select! {
                 biased;
                 _ = &mut stop => break,
                 Some((topic, result)) = self.backfill_rx.recv() => self.on_backfill(&topic, result),
+                Some((topic, klines)) = self.history_rx.recv() => self.on_history(&topic, klines),
                 Some(event) = events.recv() => self.on_event(event),
                 request = requests.recv() => match request {
                     Some(request) => self.on_request(request),
                     None => break,
                 },
             }
+        }
+        for retry in retries {
+            retry.abort();
         }
     }
 
@@ -591,6 +610,15 @@ impl Hub {
             self.closed(topic, &kline);
             self.publish(topic, pb::update::Payload::Kline((&kline).into()));
         }
+    }
+
+    /// History a warm-up retry fetched: put before what the stream brought
+    /// since. Not published (subscribers have newer klines); snapshots
+    /// from now on include it.
+    fn on_history(&mut self, topic: &Topic, klines: Vec<KLine>) {
+        let series = self.md.klines_mut(topic).expect("kline topics are tracked");
+        let kept = series.prepend(klines);
+        tracing::info!(%topic, klines = kept, "kline history loaded late");
     }
 
     fn on_book(&mut self, topic: &Topic, update: &BookUpdate) {

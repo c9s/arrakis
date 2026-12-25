@@ -25,6 +25,7 @@ mod hub;
 mod source;
 pub mod stats;
 mod subscriptions;
+mod warmup;
 mod ws;
 
 use std::collections::HashMap;
@@ -32,8 +33,8 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use arrakis_exchange::{KLineQuery, PublicApi};
-use arrakis_marketdata::{MarketData, Topic};
+use arrakis_exchange::PublicApi;
+use arrakis_marketdata::Topic;
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_types::{ExchangeError, SessionId, Subscription};
 use tokio::net::TcpListener;
@@ -42,6 +43,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::grpc::Grpc;
 use crate::hub::{Hub, HubHandle};
 use crate::source::{ExchangeSource, Source};
+use crate::warmup::warm_up;
 use crate::ws::WsState;
 
 async fn stats(
@@ -58,9 +60,6 @@ async fn stats(
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
-
-/// Most klines one REST request returns on most exchanges.
-const MAX_KLINE_PAGE: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub struct ServiceOptions {
@@ -173,9 +172,11 @@ impl MarketDataService {
 
     /// Like [`Self::serve`] on a listener the caller bound, e.g. to port 0.
     ///
-    /// Checks every topic with its exchange and warms kline history up
-    /// before accepting connections; fails without serving if either step
-    /// fails. Runs until `shutdown` completes, then ends every subscription
+    /// Checks every topic with its exchange before accepting connections,
+    /// and fails without serving if that fails. Then warms kline history
+    /// up from REST: a source whose warm-up fails does not stop the
+    /// service; its kline topics start empty, fill from its stream, and get
+    /// their history when a retry in the background succeeds. Runs until `shutdown` completes, then ends every subscription
     /// and stops the exchange streams.
     pub async fn serve_with_listener(
         self,
@@ -184,7 +185,7 @@ impl MarketDataService {
     ) -> Result<(), ServiceError> {
         let options = self.options.clone();
         let plan = self.plan()?;
-        let md = warm_up(&plan, &options).await?;
+        let (md, late) = warm_up(&plan, &options).await;
 
         let (event_tx, event_rx) = mpsc::channel(options.event_buffer.max(1));
         let mut streams = Vec::new();
@@ -213,6 +214,7 @@ impl MarketDataService {
             sources,
             options.broadcast_capacity,
             options.trade_history,
+            late,
         );
         let (request_tx, request_rx) = mpsc::channel(256);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -326,52 +328,4 @@ impl MarketDataService {
 struct Plan {
     sources: Vec<Arc<dyn Source>>,
     topics: Vec<(Topic, SessionId)>,
-}
-
-/// Tracks every kline and depth topic and fills kline history from REST.
-async fn warm_up(plan: &Plan, options: &ServiceOptions) -> Result<MarketData, ServiceError> {
-    let mut md = MarketData::new();
-    for (topic, owner) in &plan.topics {
-        match &topic.channel {
-            Subscription::KLine { symbol, interval } => {
-                md.track_klines(
-                    topic.venue,
-                    symbol.clone(),
-                    *interval,
-                    options.kline_capacity,
-                );
-                let source = plan
-                    .sources
-                    .iter()
-                    .find(|s| s.id() == owner)
-                    .expect("planned topics have sources");
-                // One extra: the newest kline is usually still forming.
-                let limit = (options.kline_capacity + 1).min(MAX_KLINE_PAGE);
-                let query = KLineQuery {
-                    limit: Some(u16::try_from(limit).unwrap_or(u16::MAX)),
-                    ..KLineQuery::default()
-                };
-                let klines = source
-                    .query_klines(symbol.clone(), *interval, query)
-                    .await
-                    .map_err(|error| ServiceError::Exchange {
-                        session: owner.clone(),
-                        error,
-                    })?;
-                let series = md.klines_mut(topic).expect("just tracked");
-                let kept = klines
-                    .into_iter()
-                    .filter(|k| series.seed(k.clone()))
-                    .count();
-                tracing::info!(%topic, klines = kept, "kline history loaded");
-            }
-            Subscription::Depth { symbol } => {
-                md.track_book(topic.venue, symbol.clone());
-            }
-            // Kept by the hub, from the stream alone.
-            Subscription::Trade { .. } | Subscription::Ticker { .. } => {}
-            Subscription::BookTicker { .. } => unreachable!("refused by plan"),
-        }
-    }
-    Ok(md)
 }

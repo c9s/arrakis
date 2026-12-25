@@ -115,6 +115,28 @@ impl KLineSeries {
         true
     }
 
+    /// Puts history fetched late (a warm-up that failed at start) before
+    /// the klines the stream has brought since: keeps the closed klines of
+    /// this interval older than the oldest one held, as many as capacity
+    /// leaves room for, newest first. Returns how many were kept.
+    pub fn prepend(&mut self, history: Vec<KLine>) -> usize {
+        let first = self.bars.front().map(|k| k.start_time);
+        let mut older: Vec<KLine> = history
+            .into_iter()
+            .filter(|k| {
+                k.closed && k.interval == self.interval && first.is_none_or(|f| k.start_time < f)
+            })
+            .collect();
+        older.sort_by_key(|k| k.start_time);
+        older.dedup_by_key(|k| k.start_time);
+        let room = self.capacity - self.bars.len();
+        let kept = older.len().min(room);
+        for kline in older.into_iter().rev().take(kept) {
+            self.bars.push_front(kline);
+        }
+        kept
+    }
+
     /// Takes a kline from the live stream.
     pub fn push(&mut self, kline: KLine) -> Pushed {
         if !kline.closed || kline.interval != self.interval {
@@ -321,6 +343,30 @@ mod tests {
             panic!("expected a gap");
         };
         assert_eq!((gap.limit, gap.start), (1000, k(4000, true).start_time));
+    }
+
+    #[test]
+    fn prepend_puts_late_history_first() {
+        let mut s = KLineSeries::new(Interval::M1, 5);
+        s.push(k(10, true));
+        s.push(k(11, true));
+        // Overlapping, unordered, a repeat and a forming candle.
+        let history = vec![
+            k(11, true),
+            k(9, true),
+            k(7, true),
+            k(8, true),
+            k(9, true),
+            k(12, false),
+        ];
+        assert_eq!(s.prepend(history), 3);
+        assert_eq!(minutes(&s), [7, 8, 9, 10, 11]);
+        assert_eq!(s.prepend(vec![k(6, true)]), 0, "full");
+
+        let mut s = KLineSeries::new(Interval::M1, 2);
+        assert_eq!(s.prepend((0..5).map(|m| k(m, true)).collect()), 2);
+        assert_eq!(minutes(&s), [3, 4], "the newest are kept");
+        assert_eq!(s.push(k(5, true)), Pushed::Appended);
     }
 
     #[test]

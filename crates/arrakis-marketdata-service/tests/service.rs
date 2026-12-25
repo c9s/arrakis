@@ -48,6 +48,8 @@ struct Scripted {
     /// Queries with a start time (backfills) get the ones in range.
     history: Vec<KLine>,
     queries: Arc<Mutex<Vec<KLineQuery>>>,
+    /// Refuses every REST query, as an exchange that bans our region does.
+    refuse: bool,
 }
 
 impl Exchange for Scripted {
@@ -72,6 +74,9 @@ impl MarketDataApi for Scripted {
         query: KLineQuery,
     ) -> Result<Vec<KLine>, ExchangeError> {
         self.queries.lock().unwrap().push(query);
+        if self.refuse {
+            return Err(ExchangeError::Auth("HTTP 403".into()));
+        }
         Ok(match (query.start, query.end) {
             (Some(start), Some(end)) => self
                 .history
@@ -194,6 +199,7 @@ impl Harness {
             recent: (0..=6).map(|m| kline(m, m < 6)).collect(),
             history: (0..20).map(|m| kline(m, true)).collect(),
             queries: Arc::clone(&queries),
+            refuse: false,
         };
         let session = SessionId::new("binance");
         let mut service = MarketDataService::with_options(options);
@@ -681,6 +687,7 @@ async fn refuses_to_start_with_a_broken_plan() {
             recent: Vec::new(),
             history: Vec::new(),
             queries: Arc::default(),
+            refuse: false,
         },
     );
     service.publish(
@@ -1138,4 +1145,66 @@ async fn the_rust_client_feeds_books_and_trades_and_says_when_it_drops() {
     }
     drop(rx);
     feed.abort();
+}
+
+#[tokio::test]
+async fn serves_a_source_whose_warm_up_fails() {
+    let (feed, rx) = mpsc::unbounded_channel();
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let mut service = MarketDataService::new();
+    let session = SessionId::new("binance");
+    service.add_source(
+        session.clone(),
+        Scripted {
+            feed: Mutex::new(Some(rx)),
+            recent: Vec::new(),
+            history: Vec::new(),
+            queries: Arc::clone(&queries),
+            refuse: true,
+        },
+    );
+    for t in [KLINE, "binance:spot:kline:BTCUSDT:5m", TRADE] {
+        service.publish(session.clone(), t.parse::<Topic>().unwrap().channel);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(service.serve_with_listener(listener, async {
+        let _ = stopped.await;
+    }));
+    let mut client = Harness::connect(addr).await;
+    assert_eq!(
+        queries.lock().unwrap().len(),
+        1,
+        "the source's other kline topics are not asked after its first failure"
+    );
+
+    let mut stream = client
+        .subscribe(pb::SubscribeRequest {
+            topics: vec![wire(KLINE)],
+            kline_history: 10,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let first = next(&mut stream).await;
+    let Some(Payload::KlineSnapshot(s)) = first.payload else {
+        panic!("{first:?}")
+    };
+    assert!(s.klines.is_empty(), "no history yet");
+    // The stream still flows.
+    feed.send(Feed::Market(MarketEvent::KLine(kline(0, true))))
+        .unwrap();
+    let update = next(&mut stream).await;
+    let Some(Payload::Kline(k)) = update.payload else {
+        panic!("{update:?}")
+    };
+    assert_eq!(minutes(&[k]), [0]);
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("server stops")
+        .unwrap()
+        .unwrap();
 }
