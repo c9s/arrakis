@@ -10,7 +10,7 @@
 //! never waits for a subscriber; one that falls more than the channel's
 //! capacity behind is resynced with a fresh snapshot instead.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use arrakis_exchange::KLineQuery;
@@ -199,6 +199,11 @@ pub(crate) struct Hub {
     started_at: i64,
     backfill_tx: mpsc::UnboundedSender<Backfilled>,
     backfill_rx: mpsc::UnboundedReceiver<Backfilled>,
+    /// Sessions whose market connection just dropped: the stale books
+    /// that follow (`reconnect_books` sends them right after
+    /// `Disconnected`) count as drops, not gaps, until the session sends
+    /// anything else.
+    dropping: HashSet<SessionId>,
     /// Kline topics whose warm-up failed, waiting for [`warmup::retry`].
     late: Vec<Late>,
     history_tx: mpsc::UnboundedSender<History>,
@@ -249,6 +254,7 @@ impl Hub {
             started_at: now(),
             backfill_tx,
             backfill_rx,
+            dropping: HashSet::new(),
             late,
             history_tx,
             history_rx,
@@ -447,6 +453,11 @@ impl Hub {
                 let Some(venue) = self.venue_of(&session) else {
                     return;
                 };
+                let dropped = matches!(event, MarketEvent::Book(BookUpdate::Stale { .. }))
+                    && self.dropping.contains(&session);
+                if !dropped {
+                    self.dropping.remove(&session);
+                }
                 match event {
                     MarketEvent::KLine(kline) => {
                         let topic = Topic::kline(venue, kline.symbol.clone(), kline.interval);
@@ -457,7 +468,12 @@ impl Hub {
                     MarketEvent::Book(update) => {
                         let topic = Topic::depth(venue, update.symbol().clone());
                         if let Some(topic) = self.owned(&session, topic) {
-                            self.on_book(&topic, &update);
+                            let cause = if dropped {
+                                StaleCause::Drop
+                            } else {
+                                StaleCause::Gap
+                            };
+                            self.on_book(&topic, &update, cause);
                         }
                     }
                     MarketEvent::Trade(trade) => {
@@ -487,9 +503,13 @@ impl Hub {
                         ConnectionState::Disconnected => stats.disconnected(now),
                     }
                 }
-                if state == ConnectionState::Disconnected {
-                    self.invalidate_books(&session);
-                }
+                // The connection's books come stale next, from the adapter:
+                // only it knows which books that connection carried (a
+                // session may stream over several connections).
+                match state {
+                    ConnectionState::Disconnected => self.dropping.insert(session),
+                    ConnectionState::Connected => self.dropping.remove(&session),
+                };
             }
             _ => {}
         }
@@ -621,13 +641,14 @@ impl Hub {
         tracing::info!(%topic, klines = kept, "kline history loaded late");
     }
 
-    fn on_book(&mut self, topic: &Topic, update: &BookUpdate) {
+    /// `cause`: why the book went stale, if `update` makes it so.
+    fn on_book(&mut self, topic: &Topic, update: &BookUpdate, cause: StaleCause) {
         use pb::update::Payload;
         let book = self.md.book_mut(topic).expect("depth topics are tracked");
         let payload = match book.apply(update) {
             BookApplied::Ignored => return,
             BookApplied::Stale => {
-                self.stale(topic, StaleCause::Gap);
+                self.stale(topic, cause);
                 Payload::BookStale(pb::BookStale {})
             }
             BookApplied::Updated => match update {
@@ -638,26 +659,6 @@ impl Hub {
             },
         };
         self.publish(topic, payload);
-    }
-
-    /// The session's market stream dropped: its books can no longer be
-    /// trusted until the exchange resyncs them.
-    fn invalidate_books(&mut self, session: &SessionId) {
-        let stale: Vec<Topic> = self
-            .channels
-            .iter()
-            .filter(|(t, ch)| {
-                &ch.owner == session && matches!(t.channel, Subscription::Depth { .. })
-            })
-            .map(|(t, _)| t.clone())
-            .collect();
-        for topic in stale {
-            let book = self.md.book_mut(&topic).expect("depth topics are tracked");
-            if book.invalidate() == BookApplied::Stale {
-                self.stale(&topic, StaleCause::Drop);
-                self.publish(&topic, pb::update::Payload::BookStale(pb::BookStale {}));
-            }
-        }
     }
 }
 

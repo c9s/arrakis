@@ -36,7 +36,11 @@ const TICKER: &str = "binance:spot:ticker:BTCUSDT";
 
 enum Feed {
     Market(MarketEvent),
+    /// The connection with the books dropped: `Disconnected`, then each
+    /// book stale, as `reconnect_books` reports it.
     Disconnect,
+    /// Another connection of the session, without books, dropped.
+    DisconnectOther,
 }
 
 /// An exchange whose market stream plays what the test sends, and whose
@@ -94,7 +98,8 @@ impl MarketStreamApi for Scripted {
         Ok(())
     }
 
-    async fn run_market_stream(&self, _subscriptions: Vec<Subscription>, sink: EventSink) {
+    async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
+        let books = arrakis_exchange::depth_symbols(&subscriptions);
         let mut feed = self.feed.lock().unwrap().take().expect("one market stream");
         if sink.connection(ConnectionState::Connected).await.is_err() {
             return;
@@ -105,7 +110,17 @@ impl MarketStreamApi for Scripted {
                 item = feed.recv() => {
                     let sent = match item {
                         Some(Feed::Market(event)) => sink.market(event).await,
-                        Some(Feed::Disconnect) => sink.connection(ConnectionState::Disconnected).await,
+                        Some(Feed::Disconnect) => {
+                            let mut sent = sink.connection(ConnectionState::Disconnected).await;
+                            for symbol in &books {
+                                if sent.is_ok() {
+                                    let stale = BookUpdate::Stale { symbol: symbol.clone() };
+                                    sent = sink.market(MarketEvent::Book(stale)).await;
+                                }
+                            }
+                            sent
+                        }
+                        Some(Feed::DisconnectOther) => sink.connection(ConnectionState::Disconnected).await,
                         None => return sink.closed().await,
                     };
                     if sent.is_err() {
@@ -440,6 +455,10 @@ async fn books_snapshot_deltas_and_staleness() {
     let l = book.levels.unwrap();
     assert_eq!(prices(&l.bids), [("99", "2")]);
     assert_eq!(prices(&l.asks), [("101", "1"), ("102", "3")]);
+
+    // A drop of another connection of the session leaves the book alone.
+    h.feed.send(Feed::DisconnectOther).unwrap();
+    assert!(h.book().await.synced);
 
     h.feed.send(Feed::Disconnect).unwrap();
     let stale = next(&mut stream).await;

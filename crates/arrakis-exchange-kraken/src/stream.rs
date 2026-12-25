@@ -18,9 +18,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
-};
+use arrakis_exchange::depth_symbols;
+use arrakis_exchange::reconnect_books;
+use arrakis_exchange::{EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline};
 use arrakis_types::{
     BookLevels, BookTicker, BookUpdate, Interval, KLine, MarketEvent, Price, PriceLevel, Quantity,
     Subscription, Symbol, Timestamp,
@@ -406,7 +406,8 @@ pub(crate) async fn run_market_stream(url: &str, subs: Vec<(Subscription, Pair)>
         return;
     }
     let (state, requests, sink) = (&state, &requests, &sink);
-    reconnect_loop("kraken-market", sink, move || {
+    let books = depth_symbols(subs.iter().map(|(s, _)| s));
+    reconnect_books("kraken-market", sink, &books, move || {
         market_connection(url, requests, state.clone(), sink)
     })
     .await;

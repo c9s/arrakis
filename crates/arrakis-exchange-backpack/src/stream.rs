@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use arrakis_exchange::diff_book::{Chain, DepthDiff, DiffBooks};
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
@@ -81,7 +82,9 @@ pub(crate) async fn run_market_stream(
     if streams.is_empty() {
         return;
     }
-    reconnect_loop("backpack-market", &sink, || {
+    let mut books: Vec<Symbol> = depth_symbols.keys().cloned().collect();
+    books.sort();
+    reconnect_books("backpack-market", &sink, &books, || {
         market_connection(url, rest, &streams, &depth_symbols, &sink)
     })
     .await;

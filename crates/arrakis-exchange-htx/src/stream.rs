@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
 
+use arrakis_exchange::depth_symbols;
 use arrakis_exchange::diff_book::{Chain, DepthDiff, DiffBooks, Step};
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsFrame, WsOptions, kline, reconnect_loop,
 };
@@ -424,7 +426,8 @@ pub(crate) async fn run_market_stream(
             return;
         }
         let (depth, requests) = (&depth, depth.requests());
-        reconnect_loop("htx-depth", sink, || {
+        let books = depth_symbols(&subs);
+        reconnect_books("htx-depth", sink, &books, || {
             connection(feed_url, &requests, Parser::Depth(depth.clone()), sink)
         })
         .await;

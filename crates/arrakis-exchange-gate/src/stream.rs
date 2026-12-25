@@ -20,10 +20,10 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use arrakis_exchange::depth_symbols;
 use arrakis_exchange::diff_book::{Chain, DiffBooks, Step};
-use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
-};
+use arrakis_exchange::reconnect_books;
+use arrakis_exchange::{EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline};
 use arrakis_types::{Interval, KLine, MarketEvent, Subscription, Symbol, Timestamp};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -276,7 +276,8 @@ pub(crate) async fn run_market_stream(
         return;
     }
     let (state, requests, sink) = (&state, &requests, &sink);
-    reconnect_loop("gate-market", sink, move || {
+    let books = depth_symbols(subs.iter().map(|(s, _)| s));
+    reconnect_books("gate-market", sink, &books, move || {
         market_connection(url, rest, requests, state.clone(), sink)
     })
     .await;

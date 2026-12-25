@@ -19,9 +19,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
-};
+use arrakis_exchange::reconnect_books;
+use arrakis_exchange::{EventSink, Heartbeat, StreamError, WsConnection, WsOptions};
 use arrakis_types::{
     BookTicker, BookUpdate, Interval, MarketEvent, PriceLevel, Subscription, Symbol, Timestamp,
 };
@@ -355,7 +354,15 @@ pub(crate) async fn run_market_stream(base_url: &str, subs: Vec<Subscription>, s
         Some(async move {
             let (url, topics) = (&url, &topics);
             let name = format!("bullish-{}", endpoint.path());
-            reconnect_loop(&name, sink, move || connection(url, topics, plan, sink)).await;
+            let books: Vec<Symbol> = topics
+                .iter()
+                .filter(|(topic, _)| *topic == L2)
+                .map(|(_, symbol)| symbol.clone())
+                .collect();
+            reconnect_books(&name, sink, &books, move || {
+                connection(url, topics, plan, sink)
+            })
+            .await;
         })
     });
     futures_util::future::join_all(connections).await;

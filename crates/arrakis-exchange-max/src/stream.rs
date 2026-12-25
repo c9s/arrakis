@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use arrakis_exchange::auth::hmac_sha256_hex;
+use arrakis_exchange::depth_symbols;
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
@@ -79,7 +81,11 @@ pub(crate) async fn run_market_stream(url: &str, subs: Vec<Subscription>, sink: 
     if subs.is_empty() {
         return;
     }
-    reconnect_loop("max-market", &sink, || market_connection(url, &subs, &sink)).await;
+    let books = depth_symbols(&subs);
+    reconnect_books("max-market", &sink, &books, || {
+        market_connection(url, &subs, &sink)
+    })
+    .await;
 }
 
 async fn market_connection(

@@ -15,6 +15,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use arrakis_exchange::depth_symbols;
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
@@ -92,7 +94,8 @@ pub(crate) async fn run_market_stream(url: &str, subs: Vec<Subscription>, sink: 
     if args.is_empty() {
         return;
     }
-    reconnect_loop("bitget-market", &sink, || {
+    let books = depth_symbols(&subs);
+    reconnect_books("bitget-market", &sink, &books, || {
         market_connection(url, &args, &sink)
     })
     .await;

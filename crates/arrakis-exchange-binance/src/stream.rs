@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use arrakis_exchange::depth_symbols;
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
@@ -64,7 +66,8 @@ pub(crate) async fn run_market_stream(
     }
     let names: Vec<String> = subs.iter().map(|s| stream_name(s, false)).collect();
     let url = combined_url(ws_base, &names);
-    reconnect_loop("binance-market", &sink, || {
+    let books = depth_symbols(&subs);
+    reconnect_books("binance-market", &sink, &books, || {
         market_connection(&url, IDLE_TIMEOUT, depth, &sink)
     })
     .await;
@@ -105,10 +108,18 @@ pub(crate) async fn run_futures_market_stream(
     sink: EventSink,
 ) {
     let urls = futures_market_urls(ws_base, &subs);
+    // Depth is streamed from the `/public` host only.
+    let public = format!("{ws_base}/public/");
+    let all_books = depth_symbols(&subs);
     let streams = urls.iter().map(|url| {
         let sink = sink.clone();
+        let books = if url.starts_with(&public) {
+            all_books.clone()
+        } else {
+            Vec::new()
+        };
         async move {
-            reconnect_loop("binance-futures-market", &sink, || {
+            reconnect_books("binance-futures-market", &sink, &books, || {
                 market_connection(url, FUTURES_IDLE_TIMEOUT, depth, &sink)
             })
             .await;

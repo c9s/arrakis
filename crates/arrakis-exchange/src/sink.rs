@@ -1,6 +1,9 @@
 use std::future::Future;
 
-use arrakis_types::{AccountEvent, ConnectionState, Event, MarketEvent, SessionId, StreamKind};
+use arrakis_types::{
+    AccountEvent, BookUpdate, ConnectionState, Event, MarketEvent, SessionId, StreamKind,
+    Subscription, Symbol,
+};
 use tokio::sync::mpsc;
 
 use crate::Backoff;
@@ -94,7 +97,21 @@ impl From<SinkClosed> for StreamError {
 /// once subscribed, then forward messages until something fails. This loop
 /// reports `Disconnected` after a connection that had been up, and waits
 /// with exponential backoff between attempts.
-pub async fn reconnect_loop<F, Fut>(name: &str, sink: &EventSink, mut connect: F)
+pub async fn reconnect_loop<F, Fut>(name: &str, sink: &EventSink, connect: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), StreamError>>,
+{
+    reconnect_books(name, sink, &[], connect).await;
+}
+
+/// [`reconnect_loop`] for a connection that streams order books: each time
+/// it ends, every one of `books` is reported [`BookUpdate::Stale`], after
+/// `Disconnected` if it was up (the next connection starts them over from
+/// a snapshot). Only the books of
+/// this connection: a session may stream over several, and the others'
+/// books are still in sync.
+pub async fn reconnect_books<F, Fut>(name: &str, sink: &EventSink, books: &[Symbol], mut connect: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<(), StreamError>>,
@@ -118,10 +135,35 @@ where
                         return;
                     }
                 }
+                // Right after `Disconnected`, so a reader can tell these
+                // from books that fell out of sync on their own.
+                for symbol in books {
+                    let stale = BookUpdate::Stale {
+                        symbol: symbol.clone(),
+                    };
+                    if sink.market(MarketEvent::Book(stale)).await.is_err() {
+                        return;
+                    }
+                }
             }
         }
         tokio::time::sleep(backoff.next_delay()).await;
     }
+}
+
+/// The symbols of the order books (`Subscription::Depth`) among `subs`, for
+/// [`reconnect_books`].
+pub fn depth_symbols<'a>(subs: impl IntoIterator<Item = &'a Subscription>) -> Vec<Symbol> {
+    let mut symbols: Vec<Symbol> = subs
+        .into_iter()
+        .filter_map(|s| match s {
+            Subscription::Depth { symbol } => Some(symbol.clone()),
+            _ => None,
+        })
+        .collect();
+    symbols.sort();
+    symbols.dedup();
+    symbols
 }
 
 #[cfg(test)]
@@ -157,5 +199,68 @@ mod tests {
         }
         use ConnectionState::*;
         assert_eq!(states, [Connected, Disconnected, Connected, Disconnected]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_connection_reports_its_books_stale() {
+        let (tx, mut rx) = mpsc::channel(16);
+        let sink = EventSink::new(SessionId::new("s"), StreamKind::Market, tx);
+        let subs = [
+            Subscription::Trade {
+                symbol: Symbol::new("ETHUSDT"),
+            },
+            Subscription::Depth {
+                symbol: Symbol::new("BTCUSDT"),
+            },
+            Subscription::Depth {
+                symbol: Symbol::new("BTCUSDT"),
+            },
+        ];
+        let books = depth_symbols(&subs);
+        assert_eq!(books, [Symbol::new("BTCUSDT")]);
+        let mut attempts = 0;
+        reconnect_books("test", &sink, &books, || {
+            attempts += 1;
+            let n = attempts;
+            let sink = sink.clone();
+            async move {
+                match n {
+                    1 => {
+                        sink.connection(ConnectionState::Connected).await?;
+                        Err(StreamError::Connection {
+                            connected: true,
+                            message: "reset".into(),
+                        })
+                    }
+                    // Failed before it was up: no Disconnected, books still stale.
+                    2 => Err(StreamError::Connection {
+                        connected: false,
+                        message: "refused".into(),
+                    }),
+                    _ => Err(StreamError::SinkClosed),
+                }
+            }
+        })
+        .await;
+        let mut seen = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            seen.push(match event {
+                Event::Connection { state, .. } => format!("{state:?}"),
+                Event::Market {
+                    event: MarketEvent::Book(BookUpdate::Stale { symbol }),
+                    ..
+                } => format!("stale {symbol}"),
+                other => panic!("{other:?}"),
+            });
+        }
+        assert_eq!(
+            seen,
+            [
+                "Connected",
+                "Disconnected",
+                "stale BTCUSDT",
+                "stale BTCUSDT"
+            ]
+        );
     }
 }

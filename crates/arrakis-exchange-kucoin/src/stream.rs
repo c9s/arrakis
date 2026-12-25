@@ -9,9 +9,11 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use arrakis_exchange::depth_symbols;
 use arrakis_exchange::diff_book::DepthDiff;
 use arrakis_exchange::http::query_string;
 use arrakis_exchange::kline;
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
@@ -361,7 +363,8 @@ pub(crate) async fn run_market_stream(
     if subs.is_empty() {
         return;
     }
-    reconnect_loop("kucoin-market", &sink, || {
+    let books = depth_symbols(&subs);
+    reconnect_books("kucoin-market", &sink, &books, || {
         market_connection(rest, symbols, &subs, &sink)
     })
     .await;

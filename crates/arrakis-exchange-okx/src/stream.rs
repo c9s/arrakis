@@ -16,6 +16,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use arrakis_exchange::depth_symbols;
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
 };
@@ -247,7 +249,7 @@ pub(crate) async fn run_market_stream(
     let public = subscribe_args(&subs, false);
     let business = subscribe_args(&subs, true);
     let state = MarketState::new(&subs);
-    let run = |name: &'static str, url: &str, args: Vec<Value>| {
+    let run = |name: &'static str, url: &str, args: Vec<Value>, books: Vec<Symbol>| {
         let sink = sink.clone();
         let url = url.to_owned();
         let state = state.clone();
@@ -255,15 +257,21 @@ pub(crate) async fn run_market_stream(
             if args.is_empty() {
                 return;
             }
-            reconnect_loop(name, &sink, || {
+            reconnect_books(name, &sink, &books, || {
                 market_connection(&url, &args, state.clone(), &sink)
             })
             .await;
         }
     };
     tokio::join!(
-        run("okx-market-public", public_url, public),
-        run("okx-market-business", business_url, business),
+        // Books are on the public connection.
+        run(
+            "okx-market-public",
+            public_url,
+            public,
+            depth_symbols(subs.iter().map(|(s, _)| s)),
+        ),
+        run("okx-market-business", business_url, business, Vec::new()),
     );
 }
 

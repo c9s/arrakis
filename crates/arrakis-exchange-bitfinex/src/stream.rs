@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use arrakis_exchange::reconnect_books;
 use arrakis_exchange::{
     Credentials, EventSink, Heartbeat, StreamError, WsConnection, WsOptions, kline, reconnect_loop,
 };
@@ -165,12 +166,33 @@ pub(crate) async fn run_market_stream(
     let chunks: Vec<&[(Value, Subscription)]> = subs.chunks(CHANNELS_PER_CONNECTION).collect();
     let sink = &sink;
     let wants = &wants;
-    join_all(chunks.into_iter().map(|chunk| {
-        reconnect_loop("bitfinex-market", sink, move || {
+    join_all(chunks.into_iter().map(|chunk| async move {
+        let books = chunk_books(chunk, wants);
+        reconnect_books("bitfinex-market", sink, &books, move || {
             market_connection(url, chunk, wants, sink)
         })
+        .await;
     }))
     .await;
+}
+
+/// The order books (depth, not only the top) one connection streams.
+fn chunk_books(chunk: &[(Value, Subscription)], wants: &HashMap<String, BookWants>) -> Vec<Symbol> {
+    chunk
+        .iter()
+        .filter_map(|(msg, sub)| match sub {
+            Subscription::Depth { symbol } | Subscription::BookTicker { symbol }
+                if msg["channel"] == "book"
+                    && msg["symbol"]
+                        .as_str()
+                        .and_then(|local| wants.get(local))
+                        .is_some_and(|w| w.depth) =>
+            {
+                Some(symbol.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 async fn market_connection(
@@ -835,6 +857,50 @@ mod tests {
             Parsed::Events(e) => e,
             other => panic!("{other:?} for {text}"),
         }
+    }
+
+    #[test]
+    fn each_connection_names_only_its_own_books() {
+        // As deployed: 10 symbols with klines, depth, trades and tickers
+        // take two connections; books are subscribed last.
+        let names = ["BTCUST", "ETHUST", "XRPUST", "SOLUST", "UDCUST"];
+        let mut subs = Vec::new();
+        for name in names {
+            let symbol = symbols::symbol(&format!("t{name}"));
+            let local = format!("t{name}");
+            for sub in [
+                Subscription::KLine {
+                    symbol: symbol.clone(),
+                    interval: Interval::M1,
+                },
+                Subscription::Trade {
+                    symbol: symbol.clone(),
+                },
+                Subscription::Ticker {
+                    symbol: symbol.clone(),
+                },
+                Subscription::Depth {
+                    symbol: symbol.clone(),
+                },
+            ] {
+                subs.push((sub, local.clone()));
+            }
+        }
+        // A top-of-book-only symbol is not a book this connection reports.
+        subs.push((
+            Subscription::BookTicker {
+                symbol: Symbol::new("LTCUSD"),
+            },
+            "tLTCUSD".to_owned(),
+        ));
+        let plan = plan(subs);
+        let chunks: Vec<_> = plan.messages.chunks(8).collect();
+        let books: Vec<Vec<Symbol>> = chunks.iter().map(|c| chunk_books(c, &plan.wants)).collect();
+        assert_eq!(books.len(), 3);
+        assert!(books[0].is_empty(), "klines, trades, tickers only");
+        assert_eq!(books[1].len(), 1);
+        assert_eq!(books[2].len(), 4);
+        assert!(!books.concat().contains(&Symbol::new("LTCUSD")));
     }
 
     #[test]
