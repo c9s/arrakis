@@ -11,6 +11,7 @@ export interface DashboardEntry {
 export const dashboards: readonly DashboardEntry[] = [
   { slug: "markets", title: "Markets", description: "Prices, order books and stream health" },
   { slug: "compare", title: "Compare", description: "One symbol's order books and trades across exchanges" },
+  { slug: "aggregate", title: "Aggregated book", description: "One symbol's order books merged, each level split by exchange" },
   { slug: "pricing", title: "Pricing", description: "Index, mark and executable prices from the pricing service" },
 ];
 

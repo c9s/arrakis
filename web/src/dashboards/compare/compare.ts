@@ -37,7 +37,8 @@ export function commonSymbols(venues: readonly VenueGroup[], selected: readonly 
 }
 
 const MAJORS = ["BTC", "ETH", "XRP", "SOL"];
-function symbolOrder(a: string, b: string): number {
+/** Majors first, then by name. */
+export function symbolOrder(a: string, b: string): number {
   const rank = (s: string) => {
     const i = MAJORS.indexOf(splitSymbol(s)[0]);
     return i === -1 ? MAJORS.length : i;
