@@ -122,9 +122,10 @@ jobs:
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "$files"
           pick() { printf '%s\n' "$files" | grep -E "$1" | grep -Ev "${2:-^$}" | head -1; }
-          # The binary is shared, but pricing-only crates never change how market data runs.
-          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-pricing(-service)?/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
-          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
+          # The binary is shared, but pricing-only crates never change how market data runs,
+          # and the feature crate (not deployed yet) changes neither service.
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-(pricing(-service)?|feature)/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)' '^crates/arrakis-feature/')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
           [ -n "$(pick '^(web/|deploy/release\.sh$)')" ] && echo web=true >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - if: steps.enabled.outputs.yes

@@ -96,6 +96,7 @@ dependencies = [
  "arrakis-exchange-max",
  "arrakis-exchange-okx",
  "arrakis-exchange-whitebit",
+ "arrakis-feature",
  "arrakis-marketdata",
  "arrakis-marketdata-proto",
  "arrakis-marketdata-service",
@@ -421,6 +422,22 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "arrakis-feature"
+version = "0.2.0"
+dependencies = [
+ "arrakis-indicator",
+ "arrakis-marketdata",
+ "arrakis-types",
+ "inventory",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

@@ -94,6 +94,7 @@ shape:
 | [`arrakis-strategy`](crates/arrakis-strategy) | The compile-time strategy registry and the built-in strategies (`emacross`) |
 | [`arrakis-pricing`](crates/arrakis-pricing) | Pricing from order books, free of I/O: cross-venue median and index prices, mark prices, TWD conversion, the price of taking a notional (10,000 USD) from each side, liquidity within 1% of the mid, taker-fee-adjusted quotes |
 | [`arrakis-pricing-service`](crates/arrakis-pricing-service) | Pricing as a service, in its own process: market data in, prices out per topic over gRPC (`arrakis.pricing.v1`) and WebSocket (snapshot then sequenced updates) |
+| [`arrakis-feature`](crates/arrakis-feature) | Feature engine, free of I/O: a graph of incremental features over books, trades and klines, one symbol across venues, and features of features (spread, microprice, book depth, trade flow, realized volatility, EMA, ATR, venue premium, cross-venue spread, z-score); values are numbers or records with a status; reconfigured without stopping (`arrakis feature run`, SIGHUP) |
 | [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats`, `pricing run`/`serve` |
 
 ## Writing a strategy

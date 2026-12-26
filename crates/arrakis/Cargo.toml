@@ -11,6 +11,7 @@ anyhow.workspace = true
 arrakis-config.workspace = true
 arrakis-engine.workspace = true
 arrakis-exchange.workspace = true
+arrakis-feature.workspace = true
 arrakis-exchange-binance.workspace = true
 arrakis-exchange-max.workspace = true
 arrakis-exchange-bybit.workspace = true

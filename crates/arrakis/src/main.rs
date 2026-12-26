@@ -1,5 +1,6 @@
 //! `arrakis`: run trading strategies from a TOML config.
 
+mod feature;
 mod marketdata;
 mod pricing;
 
@@ -77,6 +78,24 @@ enum Command {
     /// The pricing engine: index, median and mark prices, depth quotes from a market data server.
     #[command(subcommand)]
     Pricing(PricingCommand),
+    /// The feature engine: features over books, trades and klines from a market data server.
+    #[command(subcommand)]
+    Feature(FeatureCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum FeatureCommand {
+    /// Subscribe to a market data server and print feature updates as JSON lines until
+    /// Ctrl-C or SIGTERM. SIGHUP reloads the config without stopping: unchanged features
+    /// keep their state.
+    Run {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Feature config (TOML), e.g. deploy/features.example.toml.
+        config: PathBuf,
+    },
+    /// List the feature kinds this binary was built with.
+    Kinds,
 }
 
 #[derive(Debug, Subcommand)]
@@ -189,6 +208,13 @@ fn main() -> anyhow::Result<()> {
         Command::Marketdata(MarketdataCommand::Stats { server, all, json }) => {
             return rt.block_on(marketdata::stats(&server.url, *all, *json));
         }
+        Command::Feature(FeatureCommand::Kinds) => {
+            feature::kinds();
+            return Ok(());
+        }
+        Command::Feature(FeatureCommand::Run { server, config }) => {
+            return rt.block_on(feature::run(&server.url, config));
+        }
         Command::Pricing(PricingCommand::Run { server, config }) => {
             return rt.block_on(pricing::run(&server.url, config));
         }
@@ -211,7 +237,10 @@ fn main() -> anyhow::Result<()> {
         Command::Marketdata(MarketdataCommand::Serve { listen }) => {
             rt.block_on(marketdata::serve(config, listen))
         }
-        Command::Strategies | Command::Marketdata(_) | Command::Pricing(_) => {
+        Command::Strategies
+        | Command::Marketdata(_)
+        | Command::Pricing(_)
+        | Command::Feature(_) => {
             unreachable!("handled above")
         }
     }

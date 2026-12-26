@@ -1,0 +1,96 @@
+# Features over the deployed market data (deploy/marketdata.toml):
+#
+#   ssh -L 50051:127.0.0.1:50051 <host>   # or a local `arrakis marketdata serve`
+#   arrakis feature run examples/features.toml
+#   kill -HUP <pid>                        # reload after editing, without stopping
+#
+# Each feature is published per key as feature:<name>:<key>. Markets the
+# server does not publish are left out (with a warning).
+
+min_interval_ms = 250              # a feature computed on input runs at most this often
+
+# --- one market's book ---
+
+[[features]]
+name = "spread"
+kind = "spread_bps"
+venues = ["binance:spot", "okx:spot", "bybit:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+
+[[features]]
+name = "micro"
+kind = "microprice"
+venues = ["binance:spot", "okx:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+
+[[features]]
+name = "depth"
+kind = "book_depth"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+bands_bps = [5, 25, 100]
+
+# --- one market's trades ---
+
+[[features]]
+name = "flow"
+kind = "trade_flow"
+venues = ["binance:spot", "okx:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+window_ms = 60000
+large_notional = 100000            # USDT
+
+# --- one market's klines ---
+
+[[features]]
+name = "rv_1m"
+kind = "realized_vol"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+interval = "1m"
+window = 60
+
+[[features]]
+name = "ema_1m"
+kind = "ema"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+interval = "1m"
+window = 20
+
+[[features]]
+name = "atr_1m"
+kind = "atr"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+interval = "1m"
+window = 14
+
+# --- one symbol across venues ---
+
+[[features]]
+name = "premium"
+kind = "venue_premium"
+venues = ["binance:spot", "okx:spot", "bybit:spot", "bitget:spot", "gate:spot", "whitebit:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+min_venues = 3
+
+[[features]]
+name = "xspread"
+kind = "cross_spread"
+venues = ["binance:spot", "okx:spot", "bybit:spot", "bitget:spot", "gate:spot", "whitebit:spot"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+
+# --- features of features ---
+
+[[features]]
+name = "imbalance_z"
+kind = "zscore"
+of = "micro.imbalance"
+window = 300                       # samples, one a second
+
+[[features]]
+name = "binance_premium_z"
+kind = "zscore"
+of = "premium.binance:spot"
+window = 300
