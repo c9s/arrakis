@@ -29,7 +29,11 @@
 //!   chained by `past_update_id` == the previous `update_id`, kept in a
 //!   [`LocalBook`]. A broken chain makes the book stale and resubscribes the
 //!   market; a snapshot also arrives after 10 s without a delta (a
-//!   keepalive) and resets the book.
+//!   keepalive) and resets the book. WhiteBIT may refuse a subscribe
+//!   (`internal error`, code 2, seen for all of them at once after a gap on
+//!   every book): a book still without a snapshot 10 s after asking is asked
+//!   again (20, 40, then every 60 s), and after five tries the connection is
+//!   dropped and opened again ([`MarketState::overdue`]).
 //! - `bookTicker_update`: WhiteBIT's own top of book, sent on each change.
 //! - `market_update`: rolling 24h statistics every second.
 
@@ -103,7 +107,18 @@ struct BookState {
     book: LocalBook,
     /// The last applied `update_id`; `None` while waiting for a snapshot.
     last_update: Option<u64>,
+    /// While waiting for a snapshot: since when, and how many times asked.
+    waiting: Option<(Timestamp, u32)>,
 }
+
+/// How long a book waits for a snapshot before asking again: 10 s, doubling
+/// to 60 s.
+fn snapshot_wait(attempts: u32) -> i64 {
+    (10_000i64 << attempts.saturating_sub(1).min(3)).min(60_000)
+}
+
+/// Subscribes without a snapshot before the connection is opened again.
+const SNAPSHOT_TRIES: u32 = 5;
 
 /// The state of one connection, built from its subscriptions.
 #[derive(Debug, Clone, Default)]
@@ -118,6 +133,18 @@ pub(crate) struct MarketState {
     next_id: u64,
     /// Subscribe requests not answered yet: id -> what was asked.
     pending: HashMap<u64, String>,
+    /// Resubscriptions not answered yet, for naming a refused one.
+    asked: HashMap<u64, String>,
+}
+
+/// What [`MarketState::overdue`] says.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Overdue {
+    /// Depth markets to ask for a snapshot again.
+    pub resubscribe: Vec<String>,
+    /// A book went without a snapshot through every try: open the
+    /// connection again.
+    pub give_up: Option<String>,
 }
 
 /// One connection: its state and the requests that set it up.
@@ -206,6 +233,7 @@ pub(crate) fn plan(subs: &[(Subscription, Pair)]) -> Vec<Connection> {
                             symbol: pair.symbol.clone(),
                             book: LocalBook::new(BOOK_DEPTH),
                             last_update: None,
+                            waiting: None,
                         },
                     );
                     requests.push(state.request(
@@ -236,6 +264,8 @@ impl MarketState {
         let id = self.next_id;
         if initial {
             self.pending.insert(id, format!("{method} {params}"));
+        } else {
+            self.asked.insert(id, format!("{method} {params}"));
         }
         json!({"id": id, "method": method, "params": params})
     }
@@ -243,6 +273,33 @@ impl MarketState {
     /// Whether every subscribe request has been answered.
     pub(crate) fn subscribed(&self) -> bool {
         self.pending.is_empty()
+    }
+
+    /// Books waiting too long for a snapshot (after a gap, or since the
+    /// connection opened): to ask again, or, after [`SNAPSHOT_TRIES`], to
+    /// give up on the connection. A waiting book's clock starts at the first
+    /// call that sees it waiting; asking again counts as a try.
+    pub(crate) fn overdue(&mut self, now: Timestamp) -> Overdue {
+        let mut out = Overdue::default();
+        let mut markets: Vec<String> = self.books.keys().cloned().collect();
+        markets.sort();
+        for market in markets {
+            let book = self.books.get_mut(&market).expect("listed");
+            if book.last_update.is_some() {
+                continue;
+            }
+            let (since, attempts) = *book.waiting.get_or_insert((now, 1));
+            if now.as_millis() - since.as_millis() < snapshot_wait(attempts) {
+                continue;
+            }
+            if attempts >= SNAPSHOT_TRIES {
+                out.give_up.get_or_insert_with(|| book.symbol.to_string());
+                continue;
+            }
+            book.waiting = Some((now, attempts + 1));
+            out.resubscribe.push(market);
+        }
+        out
     }
 
     /// Drops the depth subscription of `local` and asks for it again, which
@@ -263,6 +320,7 @@ impl MarketState {
             if asked.is_some() {
                 out.acks = 1;
             }
+            let asked = asked.or_else(|| msg.id.and_then(|id| self.asked.remove(&id)));
             if let Some(e) = msg.error {
                 let asked = asked.unwrap_or_else(|| format!("request {}", msg.id.unwrap_or(0)));
                 out.failure = Some(format!("{asked}: {} (code {})", e.message, e.code));
@@ -297,7 +355,7 @@ impl MarketState {
             }
             "depth_update" => {
                 let (full, depth, market): (bool, WsDepth, String) = decode(params)?;
-                self.depth(full, &depth, &market, &mut out)?;
+                self.depth(full, &depth, &market, now, &mut out)?;
             }
             "bookTicker_update" => {
                 for t in decode::<Vec<WsBookTicker>>(params)? {
@@ -350,6 +408,7 @@ impl MarketState {
         full: bool,
         d: &WsDepth,
         market: &str,
+        now: Timestamp,
         out: &mut Outcome,
     ) -> Result<(), String> {
         let Some(state) = self.books.get_mut(market) else {
@@ -360,6 +419,7 @@ impl MarketState {
             // The first message, or a keepalive after 10 s without a delta.
             state.book.snapshot(&d.bids, &d.asks);
             state.last_update = Some(d.update_id);
+            state.waiting = None;
             out.events
                 .push(MarketEvent::Book(BookUpdate::Snapshot(BookLevels {
                     symbol: state.symbol.clone(),
@@ -382,6 +442,7 @@ impl MarketState {
                 "WhiteBIT depth gap; resubscribing"
             );
             state.last_update = None;
+            state.waiting = Some((now, 1));
             state.book.clear();
             out.events.push(MarketEvent::Book(BookUpdate::Stale {
                 symbol: state.symbol.clone(),
@@ -468,7 +529,18 @@ async fn market_connection(
         for event in out.events {
             sink.market(event).await?;
         }
-        for market in &out.resubscribe {
+        // Checked on every message: the first connection always has some
+        // (24h statistics every second, pongs every 15 s).
+        let overdue = state.overdue(Timestamp::now());
+        if let Some(symbol) = overdue.give_up {
+            return Err(ws.error(format!(
+                "no WhiteBIT depth snapshot for {symbol} after {SNAPSHOT_TRIES} subscribes"
+            )));
+        }
+        for market in &overdue.resubscribe {
+            tracing::warn!(session = %sink.session(), %market, "no WhiteBIT depth snapshot yet; subscribing again");
+        }
+        for market in out.resubscribe.iter().chain(&overdue.resubscribe) {
             for request in state.depth_resubscribe(market) {
                 ws.send_json(&request).await?;
             }
@@ -820,6 +892,46 @@ mod tests {
             out.events.as_slice(),
             [MarketEvent::Book(BookUpdate::Snapshot(_))]
         ));
+    }
+
+    #[test]
+    fn a_refused_resubscription_is_asked_again_then_the_connection_given_up() {
+        let at = |s: i64| Timestamp::from_millis(T0.as_millis() + s * 1000);
+        let mut s = one(vec![Subscription::Depth { symbol: btc() }]);
+        // The first snapshot is overdue too: the clock starts when first seen.
+        assert_eq!(s.overdue(at(0)), Overdue::default());
+        s.parse(&depth(true, 10, None, r#"[["101", "1"]]"#, "[]"), at(1))
+            .unwrap();
+        assert_eq!(s.overdue(at(30)), Overdue::default());
+
+        let gap = depth(false, 14, Some(12), r#"[["101", "2"]]"#, "[]");
+        assert_eq!(s.parse(&gap, at(100)).unwrap().resubscribe, ["BTC_USDT"]);
+        let [_, sub] = s.depth_resubscribe("BTC_USDT");
+        let refused = format!(
+            r#"{{"error": {{"message": "internal error", "code": 2}}, "result": null, "id": {}}}"#,
+            sub["id"]
+        );
+        let failure = s.parse(&refused, at(100)).unwrap().failure.unwrap();
+        assert!(
+            failure.starts_with("depth_subscribe [\"BTC_USDT\""),
+            "{failure}"
+        );
+
+        // Asked again 10, 20, 40, 60 s apart, then given up.
+        let mut t = 100;
+        for wait in [10, 20, 40, 60] {
+            assert_eq!(s.overdue(at(t + wait - 1)), Overdue::default());
+            t += wait;
+            assert_eq!(s.overdue(at(t)).resubscribe, ["BTC_USDT"]);
+        }
+        assert_eq!(s.overdue(at(t + 60)).give_up.as_deref(), Some("BTCUSDT"));
+
+        // A snapshot in time stops the asking.
+        let mut s = one(vec![Subscription::Depth { symbol: btc() }]);
+        s.parse(&depth(true, 10, None, "[]", "[]"), at(0)).unwrap();
+        s.parse(&gap, at(1)).unwrap();
+        s.parse(&depth(true, 20, None, "[]", "[]"), at(5)).unwrap();
+        assert_eq!(s.overdue(at(100)), Overdue::default());
     }
 
     #[test]

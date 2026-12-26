@@ -201,3 +201,142 @@ async fn market_stream() {
     assert!(snapshots >= 2 && deltas > 50);
     assert_eq!(stale, 0, "update id gaps");
 }
+
+/// What `depth_unsubscribe` of one market does to the other markets'
+/// depth subscriptions on the same connection (multiple subscription flag):
+/// counts `depth_update`s per market before and after.
+#[tokio::test]
+#[ignore = "network"]
+async fn depth_unsubscribe_of_one_market() {
+    use arrakis_exchange::{Heartbeat, WsConnection, WsOptions};
+    use std::collections::BTreeMap;
+
+    let (tx, _rx) = mpsc::channel(1024);
+    let sink = EventSink::new(SessionId::new("whitebit"), StreamKind::Market, tx);
+    let options = WsOptions::new(Duration::from_secs(30), Heartbeat::Passive);
+    let mut ws = WsConnection::connect("wss://wss.whitebit.com/ws", options)
+        .await
+        .unwrap();
+    for (id, market) in [(1, "BTC_USDT"), (2, "ETH_USDT")] {
+        ws.send_json(&serde_json::json!({"id": id, "method": "depth_subscribe", "params": [market, 100, "0", true]}))
+            .await
+            .unwrap();
+    }
+    async fn count(
+        ws: &mut WsConnection,
+        sink: &EventSink,
+        secs: u64,
+    ) -> BTreeMap<String, (usize, usize)> {
+        let mut seen: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while let Ok(Ok(text)) = tokio::time::timeout_at(end, ws.recv(sink)).await {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if v["method"] == "depth_update" {
+                let market = v["params"][2].as_str().unwrap().to_owned();
+                let e = seen.entry(market).or_default();
+                if v["params"][0] == true {
+                    e.0 += 1
+                } else {
+                    e.1 += 1
+                }
+            } else {
+                println!("other: {text}");
+            }
+        }
+        seen
+    }
+    println!(
+        "both subscribed (snapshots, deltas): {:?}",
+        count(&mut ws, &sink, 5).await
+    );
+    ws.send_json(
+        &serde_json::json!({"id": 3, "method": "depth_unsubscribe", "params": ["BTC_USDT"]}),
+    )
+    .await
+    .unwrap();
+    println!(
+        "after unsubscribing BTC_USDT: {:?}",
+        count(&mut ws, &sink, 5).await
+    );
+    ws.send_json(&serde_json::json!({"id": 4, "method": "depth_subscribe", "params": ["BTC_USDT", 100, "0", true]}))
+        .await
+        .unwrap();
+    println!(
+        "after subscribing BTC_USDT again: {:?}",
+        count(&mut ws, &sink, 5).await
+    );
+}
+
+/// Twelve markets resubscribed back to back, as after a gap on all of
+/// them at once: which get a snapshot again.
+#[tokio::test]
+#[ignore = "network"]
+async fn depth_resubscribe_burst() {
+    use arrakis_exchange::{Heartbeat, WsConnection, WsOptions};
+    use std::collections::BTreeMap;
+
+    let markets = [
+        "BTC_USDT",
+        "ETH_USDT",
+        "XRP_USDT",
+        "SOL_USDT",
+        "USDC_USDT",
+        "XAUT_USDT",
+        "PAXG_USDT",
+        "POL_USDT",
+        "ADA_USDT",
+        "AVAX_USDT",
+        "LINK_USDT",
+        "AAVE_USDT",
+    ];
+    let (tx, _rx) = mpsc::channel(1024);
+    let sink = EventSink::new(SessionId::new("whitebit"), StreamKind::Market, tx);
+    let options = WsOptions::new(Duration::from_secs(30), Heartbeat::Passive);
+    let mut ws = WsConnection::connect("wss://wss.whitebit.com/ws", options)
+        .await
+        .unwrap();
+    let mut id = 0;
+    for m in markets {
+        id += 1;
+        ws.send_json(&serde_json::json!({"id": id, "method": "depth_subscribe", "params": [m, 100, "0", true]}))
+            .await
+            .unwrap();
+    }
+    async fn count(
+        ws: &mut WsConnection,
+        sink: &EventSink,
+        secs: u64,
+    ) -> BTreeMap<String, (usize, usize)> {
+        let mut seen: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while let Ok(Ok(text)) = tokio::time::timeout_at(end, ws.recv(sink)).await {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if v["method"] == "depth_update" {
+                let e = seen
+                    .entry(v["params"][2].as_str().unwrap().to_owned())
+                    .or_default();
+                if v["params"][0] == true {
+                    e.0 += 1
+                } else {
+                    e.1 += 1
+                }
+            } else if v["error"] != serde_json::Value::Null {
+                println!("error: {text}");
+            }
+        }
+        seen
+    }
+    println!("subscribed: {:?}", count(&mut ws, &sink, 5).await);
+    for m in markets {
+        for (method, params) in [
+            ("depth_unsubscribe", serde_json::json!([m])),
+            ("depth_subscribe", serde_json::json!([m, 100, "0", true])),
+        ] {
+            id += 1;
+            ws.send_json(&serde_json::json!({"id": id, "method": method, "params": params}))
+                .await
+                .unwrap();
+        }
+    }
+    println!("after the burst: {:?}", count(&mut ws, &sink, 15).await);
+}
