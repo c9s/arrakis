@@ -106,6 +106,7 @@ dependencies = [
  "arrakis-types",
  "clap",
  "dotenvy",
+ "flate2",
  "reqwest",
  "rust_decimal",
  "serde_json",

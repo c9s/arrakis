@@ -1,6 +1,6 @@
 # Deploying to a host (binaries + systemd)
 
-The market data service, the pricing service and the web dashboards run as
+The market data service, the pricing service, the feature engine and the web dashboards run as
 plain programs under systemd: no containers. Everything listens on loopback; put a reverse proxy
 or a tunnel (e.g. a host-installed `cloudflared`) in front.
 
@@ -8,6 +8,7 @@ or a tunnel (e.g. a host-installed `cloudflared`) in front.
 |---|---|---|
 | `arrakis-marketdata.service` | `arrakis marketdata serve -c marketdata.toml` | `127.0.0.1:50051` (gRPC, `/ws`, `/healthz`, `/stats`) |
 | `arrakis-pricing.service` | `arrakis pricing serve pricing.toml` (same binary, reads market data from `:50051`) | `127.0.0.1:50061` (gRPC `arrakis.pricing.v1`, `/ws`, `/healthz`, `/stats`) |
+| `arrakis-feature.service` | `arrakis feature run features.toml` (same binary, reads market data from `:50051`), recorded to `/var/lib/arrakis-feature/features-<UTC hour>.jsonl.gz` (72 h kept) | nothing |
 | `arrakis-web.service` | Next.js standalone server on Node.js | `127.0.0.1:3000` |
 
 All run as the `arrakis` system user (no shell, no home) with systemd's
@@ -26,6 +27,11 @@ sandboxing on, and read their release through the `deploy` group.
     releases/<version>/
     current -> releases/<version>
     restart
+  feature/                      the same tarball again (features.toml)
+    releases/<version>/
+    current -> releases/<version>
+    restart
+    reload                      written by release.sh when only features.toml changed
   web/
     releases/<version>/         server.js, .next/, node_modules/, REVISION
     current -> releases/<version>
@@ -39,13 +45,19 @@ them, then (if the deploy secrets are set) uploads the tarballs and runs
 `release.sh <name> <version> <tarball>` over SSH as the `deploy` user, for
 each component the push changed: market data for crates other than
 `arrakis-pricing*`, `Cargo.*`, `marketdata.toml`; pricing for crates, `Cargo.*`,
-`pricing.toml`; web for `web/`; all three for `release.sh` or a manual run
-(`workflow_dispatch`). So a web or pricing change never restarts market data.
+`pricing.toml`; feature for crates other than `arrakis-pricing*`, `Cargo.*`,
+`features.toml`; web for `web/`; all of them for `release.sh` or a manual run
+(`workflow_dispatch`). So a web, pricing or feature change never restarts market data.
 
 1. unpack to `releases/<version>` and point `current` at it;
 2. write `restart`: `arrakis-restart@<name>.path` sees it and restarts the
    unit, so the deploy user needs no root rights;
-3. wait for the new process to answer its health check; if it does not,
+   For the feature engine, when the binary is the same as the previous
+   release's (only `features.toml` changed), `reload` is written instead:
+   `arrakis-reload@feature.path` reloads the unit (SIGHUP), so unchanged
+   features keep their state;
+3. wait for the new process to answer its health check (the feature engine,
+   which has none: still the same running process 10 s later); if it does not,
    point `current` back at the previous release and restart that;
 4. keep the newest 5 releases.
 

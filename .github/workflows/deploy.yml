@@ -42,7 +42,7 @@ jobs:
       - name: package
         run: |
           mkdir -p dist/marketdata
-          cp target/release/arrakis deploy/marketdata.toml deploy/pricing.toml dist/marketdata/
+          cp target/release/arrakis deploy/marketdata.toml deploy/pricing.toml deploy/features.toml dist/marketdata/
           echo "${GITHUB_SHA}" > dist/marketdata/REVISION
           dist/marketdata/arrakis --version
           tar -czf dist/marketdata.tar.gz -C dist/marketdata .
@@ -116,16 +116,18 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            printf 'marketdata=true\npricing=true\nweb=true\n' >> "$GITHUB_OUTPUT"
+            printf 'marketdata=true\npricing=true\nfeature=true\nweb=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "$files"
           pick() { printf '%s\n' "$files" | grep -E "$1" | grep -Ev "${2:-^$}" | head -1; }
           # The binary is shared, but pricing-only crates never change how market data runs,
-          # and the feature crate (not deployed yet) changes neither service.
+          # and the feature crate changes neither service; features.toml alone reloads the
+          # feature service (release.sh: same binary -> SIGHUP).
           [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-(pricing(-service)?|feature)/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
           [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)' '^crates/arrakis-feature/')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(features\.toml|release\.sh)$)' '^crates/arrakis-pricing(-service)?/')" ] && echo feature=true >> "$GITHUB_OUTPUT"
           [ -n "$(pick '^(web/|deploy/release\.sh$)')" ] && echo web=true >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - if: steps.enabled.outputs.yes
@@ -161,10 +163,12 @@ jobs:
           if [ -n "$MARKETDATA" ]; then scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/marketdata-$v.tar.gz; fi
           # The pricing service runs the same binary, from its own release directory.
           if [ -n "$PRICING" ]; then scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/pricing-$v.tar.gz; fi
+          if [ -n "$FEATURE" ]; then scp dist/marketdata.tar.gz target:/opt/arrakis/incoming/feature-$v.tar.gz; fi
           if [ -n "$WEB" ]; then scp dist/web.tar.gz target:/opt/arrakis/incoming/web-$v.tar.gz; fi
         env:
           MARKETDATA: ${{ steps.changed.outputs.marketdata }}
           PRICING: ${{ steps.changed.outputs.pricing }}
+          FEATURE: ${{ steps.changed.outputs.feature }}
           WEB: ${{ steps.changed.outputs.web }}
       - name: activate marketdata
         if: steps.enabled.outputs.yes && steps.changed.outputs.marketdata
@@ -174,6 +178,11 @@ jobs:
         # Skipped (with a note) until the host has the pricing unit: deploy/bootstrap.sh.
         run: |
           ssh target "if [ -d /opt/arrakis/pricing/releases ]; then bash /opt/arrakis/incoming/release.sh pricing $VERSION /opt/arrakis/incoming/pricing-$VERSION.tar.gz; else echo 'pricing not set up on this host (run deploy/bootstrap.sh as root); skipped'; rm -f /opt/arrakis/incoming/pricing-$VERSION.tar.gz; fi"
+      - name: activate feature
+        if: steps.enabled.outputs.yes && steps.changed.outputs.feature
+        # Skipped (with a note) until the host has the feature unit: deploy/bootstrap.sh.
+        run: |
+          ssh target "if [ -d /opt/arrakis/feature/releases ]; then bash /opt/arrakis/incoming/release.sh feature $VERSION /opt/arrakis/incoming/feature-$VERSION.tar.gz; else echo 'feature not set up on this host (run deploy/bootstrap.sh as root); skipped'; rm -f /opt/arrakis/incoming/feature-$VERSION.tar.gz; fi"
       - name: activate web
         if: steps.enabled.outputs.yes && steps.changed.outputs.web
         run: ssh target "bash /opt/arrakis/incoming/release.sh web $VERSION /opt/arrakis/incoming/web-$VERSION.tar.gz"

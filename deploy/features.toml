@@ -1,0 +1,76 @@
+# Features computed on the host (arrakis-feature.service) from the market
+# data service, recorded as hourly gzip files of JSON lines under
+# /var/lib/arrakis-feature. A release that changes only this file reloads
+# the service (SIGHUP): unchanged features keep their state.
+#
+# Markets the market data service does not publish are left out (logged).
+
+min_interval_ms = 1000              # a feature computed on input: at most once a second
+
+[[features]]
+name = "spread"
+kind = "spread_bps"
+venues = ["binance:spot", "okx:spot", "bybit:spot", "bitget:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+
+[[features]]
+name = "micro"
+kind = "microprice"
+venues = ["binance:spot", "okx:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+
+[[features]]
+name = "depth"
+kind = "book_depth"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+bands_bps = [10, 50, 100]
+
+[[features]]
+name = "flow"
+kind = "trade_flow"
+venues = ["binance:spot", "okx:spot", "bybit:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+window_ms = 60000
+large_notional = 100000             # USDT
+
+[[features]]
+name = "rv_1m"
+kind = "realized_vol"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 60
+
+[[features]]
+name = "atr_1m"
+kind = "atr"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 14
+
+[[features]]
+name = "premium"
+kind = "venue_premium"
+venues = ["binance:spot", "okx:spot", "bybit:spot", "bitget:spot", "gate:spot", "whitebit:spot", "cryptocom:spot", "max:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+min_venues = 3
+
+[[features]]
+name = "xspread"
+kind = "cross_spread"
+venues = ["binance:spot", "okx:spot", "bybit:spot", "bitget:spot", "gate:spot", "whitebit:spot", "cryptocom:spot", "max:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+
+[[features]]
+name = "imbalance_z"
+kind = "zscore"
+of = "micro.imbalance"
+window = 300                        # samples, one a second
+
+[[features]]
+name = "binance_premium_z"
+kind = "zscore"
+of = "premium.binance:spot"
+window = 300

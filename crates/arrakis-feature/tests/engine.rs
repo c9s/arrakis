@@ -429,3 +429,11 @@ fn the_example_config_plans() {
             .any(|t| t == "feature:imbalance_z:okx:spot:ETHUSDT")
     );
 }
+
+#[test]
+fn the_deployed_config_plans() {
+    // Checked here so a bad deploy/features.toml fails CI, not a reload on
+    // the host (which would keep the previous config).
+    let plan = plan(include_str!("../../../deploy/features.toml"));
+    assert!(plan.topics().any(|t| t == "feature:premium:BTCUSDT"));
+}

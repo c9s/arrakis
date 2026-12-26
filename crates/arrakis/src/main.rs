@@ -91,7 +91,14 @@ enum FeatureCommand {
     Run {
         #[command(flatten)]
         server: ServerArg,
-        /// Feature config (TOML), e.g. deploy/features.example.toml.
+        /// Write hourly gzip files of JSON lines here instead of stdout
+        /// (`features-<UTC hour>.jsonl.gz`).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// With --out-dir: delete files older than this many hours.
+        #[arg(long, default_value_t = 72)]
+        keep_hours: u64,
+        /// Feature config (TOML), e.g. examples/features.toml or deploy/features.toml.
         config: PathBuf,
     },
     /// List the feature kinds this binary was built with.
@@ -212,8 +219,20 @@ fn main() -> anyhow::Result<()> {
             feature::kinds();
             return Ok(());
         }
-        Command::Feature(FeatureCommand::Run { server, config }) => {
-            return rt.block_on(feature::run(&server.url, config));
+        Command::Feature(FeatureCommand::Run {
+            server,
+            out_dir,
+            keep_hours,
+            config,
+        }) => {
+            let output = match out_dir {
+                Some(dir) => feature::Output::Files {
+                    dir: dir.clone(),
+                    keep_hours: *keep_hours,
+                },
+                None => feature::Output::Stdout,
+            };
+            return rt.block_on(feature::run(&server.url, config, output));
         }
         Command::Pricing(PricingCommand::Run { server, config }) => {
             return rt.block_on(pricing::run(&server.url, config));

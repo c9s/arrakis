@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 # Activate a release on the host; runs as the deploy user (no root needed).
 #
-#   release.sh <marketdata|pricing|web> <version> <tarball>
+#   release.sh <marketdata|pricing|feature|web> <version> <tarball>
 #
 # Unpacks the tarball to /opt/arrakis/<name>/releases/<version>, points
 # /opt/arrakis/<name>/current at it and asks systemd for a restart by writing
 # /opt/arrakis/<name>/restart (arrakis-restart@<name>.path). Then waits for a
 # new process to answer its health check; if none does, points current back
 # at the previous release and restarts that. Keeps the newest 5 releases.
+#
+# The feature engine has no health endpoint: it is healthy when it is still
+# the same running process 10 s later. When its binary did not change (a
+# release of features.toml alone), it is reloaded instead of restarted
+# (/opt/arrakis/feature/reload, arrakis-reload@feature.path): SIGHUP, so
+# unchanged features keep their state.
 set -euo pipefail
 
-name=${1:?usage: release.sh <marketdata|pricing|web> <version> <tarball>}
+name=${1:?usage: release.sh <marketdata|pricing|feature|web> <version> <tarball>}
 version=${2:?version}
 tarball=${3:?tarball}
 
 case $name in
   marketdata) health=http://127.0.0.1:50051/healthz ;;
   pricing)    health=http://127.0.0.1:50061/healthz ;;
+  feature)    health= ;;
   web)        health=http://127.0.0.1:3000/ ;;
   *) echo "unknown component: $name" >&2; exit 2 ;;
 esac
@@ -47,6 +54,31 @@ point_at() {
 
 invocation() { systemctl show -p InvocationID --value "$unit"; }
 
+# Without a health endpoint: still the same running process after 10 s.
+stays_up() {
+  local id=$1
+  sleep 10
+  if [[ $(systemctl is-active "$unit") == active && $(invocation) == "$id" ]]; then
+    log "running after 10s"
+    return 0
+  fi
+  log "$unit did not stay up"
+  return 1
+}
+
+# Ask for a reload (same process, config read again) and check it stays up.
+reload_and_check() {
+  local before
+  before=$(invocation)
+  if [[ -z $before || $(systemctl is-active "$unit") != active ]]; then
+    log "$unit is not running; restarting instead"
+    return 2
+  fi
+  date +%s.%N > reload
+  log "reload asked"
+  stays_up "$before"
+}
+
 # Ask for a restart and wait until a new process passes the health check.
 restart_and_check() {
   local before after i
@@ -60,6 +92,10 @@ restart_and_check() {
   if [[ -z $after || $after == "$before" ]]; then
     log "systemd did not restart $unit"
     return 1
+  fi
+  if [[ -z $health ]]; then
+    stays_up "$after"
+    return
   fi
   for i in $(seq 1 90); do
     if curl -fsS -o /dev/null --max-time 2 "$health"; then
@@ -77,7 +113,18 @@ log "unpacking $version (previous: ${previous:-none})"
 unpack
 point_at "$version"
 
-if ! restart_and_check; then
+activate() {
+  if [[ $name == feature && -n $previous && $previous != "$version" ]] &&
+     cmp -s "releases/$previous/arrakis" "releases/$version/arrakis"; then
+    log "same binary as $previous: reloading"
+    local status=0
+    reload_and_check || status=$?
+    [[ $status -ne 2 ]] && return $status
+  fi
+  restart_and_check
+}
+
+if ! activate; then
   journalctl -u "$unit" -n 30 --no-pager 2>/dev/null || true
   if [[ -n $previous && $previous != "$version" && -d releases/$previous ]]; then
     log "rolling back to $previous"
