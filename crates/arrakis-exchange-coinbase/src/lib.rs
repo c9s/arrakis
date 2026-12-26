@@ -21,6 +21,7 @@
 //!   [`CoinbaseConfig::user_symbols`], or every online product when that is
 //!   empty.
 
+mod book;
 mod convert;
 mod kline;
 mod model;
@@ -338,6 +339,12 @@ impl MarketDataApi for Coinbase {
 }
 
 impl MarketStreamApi for Coinbase {
+    /// Every public channel is streamed: books from `level2_batch`, 24h
+    /// tickers from `ticker`.
+    fn check_subscription(&self, _subscription: &Subscription) -> Result<()> {
+        Ok(())
+    }
+
     async fn run_market_stream(&self, subscriptions: Vec<Subscription>, sink: EventSink) {
         stream::run_market_stream(self, subscriptions, sink).await;
     }

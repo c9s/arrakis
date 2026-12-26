@@ -1,21 +1,25 @@
 //! The Coinbase Exchange WebSocket feed (`wss://ws-feed.exchange.coinbase.com`):
 //! public market data and the authenticated `user` / `balance` channels.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::str::FromStr;
 use std::time::Duration;
 
 use arrakis_exchange::ws::connection_error;
 use arrakis_exchange::{
-    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, reconnect_loop,
+    EventSink, Heartbeat, StreamError, WsConnection, WsOptions, depth_symbols, reconnect_books,
+    reconnect_loop,
 };
 use arrakis_types::{
-    BookTicker, ExchangeError, Interval, MarketEvent, Price, PriceLevel, PublicTrade, Quantity,
-    Subscription, Symbol, Timestamp, TradeId,
+    Amount, BookTicker, BookUpdate, ExchangeError, Interval, MarketEvent, Price, PriceLevel,
+    PublicTrade, Quantity, Subscription, Symbol, Ticker, Timestamp, TradeId,
 };
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
+use crate::book::{Book, DEPTH};
 use crate::kline::KLineBuilder;
-use crate::model::{Envelope, WsError, WsMatch, WsTicker};
+use crate::model::{Envelope, WsError, WsL2Snapshot, WsL2Update, WsMatch, WsTicker};
 use crate::orders::{Step, UserOrders};
 use crate::{Coinbase, convert};
 
@@ -31,12 +35,21 @@ fn options() -> WsOptions {
 /// What one market connection subscribes to, by product id.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Plan {
+    /// Best bid and ask, from the `ticker` channel.
     pub ticker: BTreeSet<String>,
+    /// Rolling 24h tickers, from the `ticker` channel too.
+    pub day: BTreeSet<String>,
     pub trades: BTreeSet<String>,
     pub klines: Vec<(String, Symbol, Interval)>,
+    /// Order books, from `level2_batch`.
+    pub depth: BTreeMap<String, Symbol>,
 }
 
 impl Plan {
+    fn tickers(&self) -> BTreeSet<String> {
+        self.ticker.union(&self.day).cloned().collect()
+    }
+
     fn matches(&self) -> BTreeSet<String> {
         let mut products = self.trades.clone();
         products.extend(self.klines.iter().map(|(product, ..)| product.clone()));
@@ -45,15 +58,23 @@ impl Plan {
 
     fn all(&self) -> BTreeSet<String> {
         let mut products = self.matches();
-        products.extend(self.ticker.iter().cloned());
+        products.extend(self.tickers());
+        products.extend(self.depth.keys().cloned());
         products
     }
 }
 
 pub(crate) fn subscribe_message(plan: &Plan) -> Value {
     let mut channels = Vec::new();
-    if !plan.ticker.is_empty() {
-        channels.push(json!({"name": "ticker", "product_ids": plan.ticker}));
+    let tickers = plan.tickers();
+    if !tickers.is_empty() {
+        channels.push(json!({"name": "ticker", "product_ids": tickers}));
+    }
+    // `level2` needs a key; `level2_batch` (answered as `level2_50`) does
+    // not, and batches changes every 50 ms.
+    if !plan.depth.is_empty() {
+        let products: Vec<&String> = plan.depth.keys().collect();
+        channels.push(json!({"name": "level2_batch", "product_ids": products}));
     }
     let matches = plan.matches();
     if !matches.is_empty() {
@@ -71,18 +92,35 @@ pub(crate) enum Parsed {
     Ignored,
 }
 
-/// Per-connection market state: which products' trades to forward, and
-/// the kline builders fed by them.
+/// The shortest time between two 24h tickers of one product: the `ticker`
+/// channel sends one per trade.
+const TICKER_EVERY_MS: i64 = 1000;
+
+/// Per-connection market state: which products' trades and tickers to
+/// forward, the kline builders fed by the trades, and the order books.
 #[derive(Debug)]
 pub(crate) struct MarketState {
     trades: HashSet<String>,
+    book_tickers: HashSet<String>,
+    /// Per product: when its last 24h ticker was sent, and a later one held
+    /// back until [`TICKER_EVERY_MS`] has passed.
+    day: HashMap<String, (Option<Timestamp>, Option<Ticker>)>,
     klines: Vec<(String, KLineBuilder)>,
+    /// Books by product id; `None` until its snapshot comes.
+    books: HashMap<String, (Symbol, Option<Book>)>,
 }
 
 impl MarketState {
     pub(crate) fn new(plan: &Plan, connected_at: Timestamp) -> Self {
         Self {
             trades: plan.trades.iter().cloned().collect(),
+            book_tickers: plan.ticker.iter().cloned().collect(),
+            day: plan.day.iter().map(|p| (p.clone(), (None, None))).collect(),
+            books: plan
+                .depth
+                .iter()
+                .map(|(p, s)| (p.clone(), (s.clone(), None)))
+                .collect(),
             klines: plan
                 .klines
                 .iter()
@@ -112,18 +150,71 @@ impl MarketState {
                     Some(time) => convert::time(time).map_err(|e| e.to_string())?,
                     None => Timestamp::now(),
                 };
-                vec![MarketEvent::BookTicker(BookTicker {
-                    symbol: convert::symbol(&t.product_id),
-                    bid: PriceLevel {
-                        price: Price::new(t.best_bid),
-                        quantity: Quantity::new(t.best_bid_size),
-                    },
-                    ask: PriceLevel {
-                        price: Price::new(t.best_ask),
-                        quantity: Quantity::new(t.best_ask_size),
-                    },
-                    updated_at,
-                })]
+                let mut events = Vec::new();
+                if self.book_tickers.contains(&t.product_id) {
+                    events.push(MarketEvent::BookTicker(BookTicker {
+                        symbol: convert::symbol(&t.product_id),
+                        bid: PriceLevel {
+                            price: Price::new(t.best_bid),
+                            quantity: Quantity::new(t.best_bid_size),
+                        },
+                        ask: PriceLevel {
+                            price: Price::new(t.best_ask),
+                            quantity: Quantity::new(t.best_ask_size),
+                        },
+                        updated_at,
+                    }));
+                }
+                if let Some((last, held)) = self.day.get_mut(&t.product_id)
+                    && let Some(ticker) = day_ticker(&t, updated_at)
+                {
+                    if last
+                        .is_none_or(|l| updated_at.as_millis() - l.as_millis() >= TICKER_EVERY_MS)
+                    {
+                        *last = Some(updated_at);
+                        *held = None;
+                        events.push(MarketEvent::Ticker(ticker));
+                    } else {
+                        *held = Some(ticker);
+                    }
+                }
+                events
+            }
+            "snapshot" => {
+                let m: WsL2Snapshot<'_> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                let Some((symbol, book)) = self.books.get_mut(m.product_id) else {
+                    return Ok(Parsed::Ignored);
+                };
+                let at = match m.time {
+                    Some(time) => convert::time(time).map_err(|e| e.to_string())?,
+                    None => Timestamp::now(),
+                };
+                let book = book.insert(Book::new(symbol.clone(), DEPTH));
+                let levels = book.snapshot(&levels(&m.bids)?, &levels(&m.asks)?, at);
+                vec![MarketEvent::Book(BookUpdate::Snapshot(levels))]
+            }
+            "l2update" => {
+                let m: WsL2Update<'_> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+                let Some((_, Some(book))) = self.books.get_mut(m.product_id) else {
+                    return Ok(Parsed::Ignored);
+                };
+                let at = match m.time {
+                    Some(time) => convert::time(time).map_err(|e| e.to_string())?,
+                    None => Timestamp::now(),
+                };
+                let (mut bids, mut asks) = (Vec::new(), Vec::new());
+                for &(side, price, size) in &m.changes {
+                    let level = (dec(price)?, dec(size)?);
+                    match side {
+                        "buy" => bids.push(level),
+                        "sell" => asks.push(level),
+                        other => return Err(format!("unknown book side {other:?}")),
+                    }
+                }
+                match book.update(&bids, &asks, at) {
+                    Some(levels) => vec![MarketEvent::Book(BookUpdate::Delta(levels))],
+                    None => vec![],
+                }
             }
             // `last_match` is the trade before we subscribed: not new.
             "match" => {
@@ -159,19 +250,61 @@ impl MarketState {
         Ok(Parsed::Events(events))
     }
 
-    /// Klines whose interval ended (plus the grace) without a later trade.
+    /// Klines whose interval ended (plus the grace) without a later trade,
+    /// and 24h tickers held back long enough.
     pub(crate) fn tick(&mut self, now: Timestamp) -> Vec<MarketEvent> {
-        self.klines
+        let mut events: Vec<MarketEvent> = self
+            .klines
             .iter_mut()
             .filter_map(|(_, builder)| builder.on_tick(now))
             .map(MarketEvent::KLine)
-            .collect()
+            .collect();
+        for (last, held) in self.day.values_mut() {
+            if held.is_some()
+                && last.is_none_or(|l| now.as_millis() - l.as_millis() >= TICKER_EVERY_MS)
+                && let Some(ticker) = held.take()
+            {
+                *last = Some(now);
+                events.push(MarketEvent::Ticker(ticker));
+            }
+        }
+        events
     }
 
     #[cfg(test)]
     pub(crate) fn kline_symbols(&self) -> Vec<&Symbol> {
         self.klines.iter().map(|(_, b)| b.symbol()).collect()
     }
+}
+
+fn dec(text: &str) -> Result<Decimal, String> {
+    Decimal::from_str(text)
+        .or_else(|_| Decimal::from_scientific(text))
+        .map_err(|e| format!("bad decimal {text:?}: {e}"))
+}
+
+fn levels(levels: &[(&str, &str)]) -> Result<Vec<(Decimal, Decimal)>, String> {
+    levels
+        .iter()
+        .map(|&(price, size)| Ok((dec(price)?, dec(size)?)))
+        .collect()
+}
+
+/// A rolling 24h ticker, when the message has its figures. Coinbase sends
+/// no quote volume or trade count.
+fn day_ticker(t: &WsTicker, updated_at: Timestamp) -> Option<Ticker> {
+    Some(Ticker {
+        symbol: convert::symbol(&t.product_id),
+        open: Price::new(t.open_24h?),
+        high: Price::new(t.high_24h?),
+        low: Price::new(t.low_24h?),
+        last: Price::new(t.price?),
+        volume: Quantity::new(t.volume_24h?),
+        quote_volume: Amount::new(Decimal::ZERO),
+        trade_count: 0,
+        window_start: Timestamp::from_millis(updated_at.as_millis() - 24 * 60 * 60 * 1000),
+        updated_at,
+    })
 }
 
 /// Resolves symbols to product ids. Unknown symbols are dropped (logged);
@@ -197,11 +330,11 @@ async fn plan(cb: &Coinbase, subs: &[Subscription]) -> Result<Plan, StreamError>
             Subscription::KLine { symbol, interval } => {
                 plan.klines.push((product, symbol.clone(), *interval));
             }
-            Subscription::Depth { .. } => {
-                tracing::error!(%product, "Coinbase order book depth is not supported yet; skipped");
+            Subscription::Depth { symbol } => {
+                plan.depth.insert(product, symbol.clone());
             }
             Subscription::Ticker { .. } => {
-                tracing::error!(%product, "Coinbase 24h tickers are not supported yet; skipped");
+                plan.day.insert(product);
             }
         }
     }
@@ -212,7 +345,8 @@ pub(crate) async fn run_market_stream(cb: &Coinbase, subs: Vec<Subscription>, si
     if subs.is_empty() {
         return;
     }
-    reconnect_loop("coinbase-market", &sink, || {
+    let books = depth_symbols(&subs);
+    reconnect_books("coinbase-market", &sink, &books, || {
         market_connection(cb, &subs, &sink)
     })
     .await;
@@ -382,7 +516,119 @@ mod tests {
             ticker: ["BTC-USD".to_owned()].into(),
             trades: ["ETH-USD".to_owned()].into(),
             klines: vec![("BTC-USD".into(), Symbol::new("BTCUSD"), Interval::M1)],
+            ..Plan::default()
         }
+    }
+
+    fn book_plan() -> Plan {
+        Plan {
+            day: ["BTC-USD".to_owned()].into(),
+            depth: [("BTC-USD".to_owned(), Symbol::new("BTCUSD"))].into(),
+            ..Plan::default()
+        }
+    }
+
+    #[test]
+    fn subscribe_message_asks_for_books_and_tickers() {
+        assert_eq!(
+            subscribe_message(&book_plan()),
+            json!({"type": "subscribe", "channels": [
+                {"name": "ticker", "product_ids": ["BTC-USD"]},
+                {"name": "level2_batch", "product_ids": ["BTC-USD"]},
+                {"name": "heartbeat", "product_ids": ["BTC-USD"]},
+            ]})
+        );
+    }
+
+    /// Frames as Coinbase sent them (2026-12, `level2_50`).
+    #[test]
+    fn level2_snapshot_then_updates() {
+        let mut state = MarketState::new(&book_plan(), Timestamp::now());
+        // Before its snapshot an update has nothing to apply to.
+        let update = r#"{"type":"l2update","product_id":"BTC-USD","changes":[["buy","49251.11","0.00000000"],["sell","49283.00","0.5"]],"time":"2026-12-26T15:05:58.100000Z"}"#;
+        assert_eq!(state.parse(update).unwrap(), Parsed::Ignored);
+
+        let snapshot = r#"{"type":"snapshot","product_id":"BTC-USD","bids":[["49282.96","0.27"],["49251.11","1.5"]],"asks":[["49282.97","0.0004"]],"time":"2026-12-26T15:05:58.058459Z"}"#;
+        let Parsed::Events(events) = state.parse(snapshot).unwrap() else {
+            panic!()
+        };
+        let [MarketEvent::Book(BookUpdate::Snapshot(b))] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(b.symbol.as_str(), "BTCUSD");
+        assert_eq!((b.bids.len(), b.asks.len()), (2, 1));
+        assert_eq!(b.bids[0].price.get(), dec!(49282.96));
+        assert_eq!(b.event_time.as_millis(), 1_798_297_558_058);
+
+        let Parsed::Events(events) = state.parse(update).unwrap() else {
+            panic!()
+        };
+        let [MarketEvent::Book(BookUpdate::Delta(d))] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (d.bids[0].price.get(), d.bids[0].quantity.get()),
+            (dec!(49251.11), dec!(0))
+        );
+        assert_eq!(
+            (d.asks[0].price.get(), d.asks[0].quantity.get()),
+            (dec!(49283.00), dec!(0.5))
+        );
+        assert!(
+            state
+                .parse(r#"{"type":"l2update","product_id":"BTC-USD","changes":[["hold","1","1"]]}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn day_tickers_at_most_once_a_second() {
+        let mut state = MarketState::new(&book_plan(), Timestamp::now());
+        let ticker = |time: &str, price: &str| {
+            format!(
+                r#"{{"type":"ticker","sequence":1,"product_id":"BTC-USD","price":"{price}","open_24h":"49433.13","volume_24h":"6078.07912274","low_24h":"48619.65","high_24h":"50239.86","volume_30d":"580696.2","best_bid":"49282.96","best_bid_size":"0.27","best_ask":"49282.97","best_ask_size":"0.0004","side":"sell","time":"{time}","trade_id":1,"last_size":"0.1"}}"#
+            )
+        };
+        let Parsed::Events(events) = state
+            .parse(&ticker("2026-12-26T15:05:58.000Z", "49282.96"))
+            .unwrap()
+        else {
+            panic!()
+        };
+        // No book ticker asked for this product: only the 24h ticker.
+        let [MarketEvent::Ticker(t)] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (t.open.get(), t.last.get(), t.volume.get(), t.trade_count),
+            (dec!(49433.13), dec!(49282.96), dec!(6078.07912274), 0)
+        );
+        assert_eq!(
+            t.updated_at.as_millis() - t.window_start.as_millis(),
+            86_400_000
+        );
+        // Held back, then sent by the clock.
+        assert_eq!(
+            state
+                .parse(&ticker("2026-12-26T15:05:58.400Z", "49290"))
+                .unwrap(),
+            Parsed::Events(vec![])
+        );
+        assert!(
+            state
+                .tick(convert::time("2026-12-26T15:05:58.900Z").unwrap())
+                .is_empty()
+        );
+        let sent = state.tick(convert::time("2026-12-26T15:05:59.100Z").unwrap());
+        let [MarketEvent::Ticker(t)] = sent.as_slice() else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(t.last.get(), dec!(49290));
+        assert!(
+            state
+                .tick(convert::time("2026-12-26T15:06:01Z").unwrap())
+                .is_empty()
+        );
     }
 
     #[test]

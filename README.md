@@ -83,7 +83,7 @@ shape:
 | [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange spot public market data (API v1): klines, trades, 50-level order books (u/pu), 24h tickers; no trading |
 | [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT spot public market data: klines, trades, 100-level order books (update_id/past_update_id), book tickers, 24h market stats; no trading |
 | [`arrakis-exchange-bullish`](crates/arrakis-exchange-bullish) | Bullish spot public market data: whole 200-level order books checked by sequence range, trades, klines built from trades (REST candles for history), 24h tickers, best bid/ask; no trading |
-| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; klines built from trades |
+| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange spot (sandbox via `testnet = true`): signed REST, WebSocket feed; order books (best 1000 levels) and 24h tickers; klines built from trades |
 | [`arrakis-testkit`](crates/arrakis-testkit) | Test-only: replays recorded HTTP exchanges (bbgo's testdata format) so adapters are tested end to end offline |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | Market data core: venue-keyed topics, kline series kept in order with gap backfill, order books (Binance depth today); shared by the engine and the market data service |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | The market data service's protobuf schema and gRPC stubs (compiled with protox: no `protoc` needed) |

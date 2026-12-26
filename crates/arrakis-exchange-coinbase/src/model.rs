@@ -150,6 +150,41 @@ pub struct WsTicker {
     pub best_ask_size: Decimal,
     #[serde(default)]
     pub time: Option<String>,
+    /// The rolling 24h figures; absent from bbgo's older recordings.
+    #[serde(default, deserialize_with = "opt_decimal")]
+    pub price: Option<Decimal>,
+    #[serde(default, deserialize_with = "opt_decimal")]
+    pub open_24h: Option<Decimal>,
+    #[serde(default, deserialize_with = "opt_decimal")]
+    pub high_24h: Option<Decimal>,
+    #[serde(default, deserialize_with = "opt_decimal")]
+    pub low_24h: Option<Decimal>,
+    #[serde(default, deserialize_with = "opt_decimal")]
+    pub volume_24h: Option<Decimal>,
+}
+
+/// `level2_batch`: the whole book, `[price, size]` per level, best first.
+#[derive(Debug, Deserialize)]
+pub struct WsL2Snapshot<'a> {
+    #[serde(borrow)]
+    pub product_id: &'a str,
+    #[serde(borrow)]
+    pub bids: Vec<(&'a str, &'a str)>,
+    #[serde(borrow)]
+    pub asks: Vec<(&'a str, &'a str)>,
+    #[serde(default, borrow)]
+    pub time: Option<&'a str>,
+}
+
+/// `level2_batch`: changed levels, `[side, price, size]`; size 0 removes.
+#[derive(Debug, Deserialize)]
+pub struct WsL2Update<'a> {
+    #[serde(borrow)]
+    pub product_id: &'a str,
+    #[serde(borrow)]
+    pub changes: Vec<(&'a str, &'a str, &'a str)>,
+    #[serde(default, borrow)]
+    pub time: Option<&'a str>,
 }
 
 /// A trade, on the public `matches` channel and the private `user`

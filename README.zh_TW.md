@@ -74,7 +74,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange 現貨公開行情（API v1）：K 線、成交、50 檔 order book（u/pu）、24h ticker；不支援交易 |
 | [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT 現貨公開行情：K 線、成交、100 檔 order book（update_id/past_update_id）、最佳買賣價、24h 行情；不支援交易 |
 | [`arrakis-exchange-bullish`](crates/arrakis-exchange-bullish) | Bullish 現貨公開行情：以序號區間檢查的 200 檔完整 order book、成交、由成交組成的 K 線（歷史用 REST）、24h ticker、最佳買賣價；不支援交易 |
-| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；K 線由成交彙整 |
+| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現貨（`testnet = true` 為 sandbox）：簽章 REST、WebSocket feed；order book（最佳 1000 檔）與 24h ticker；K 線由成交彙整 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | 僅供測試：回放錄下的 HTTP 請求與回應（bbgo testdata 格式），離線端到端測試 adapter |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | 行情核心：以 venue 為鍵的 topic、依序保存並自動回補缺口的 kline 序列、order book（目前支援 Binance depth）；engine 與行情服務共用 |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | 行情服務的 protobuf schema 與 gRPC stub（用 protox 編譯，不需要 `protoc`） |

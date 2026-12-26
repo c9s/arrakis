@@ -74,7 +74,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-exchange-cryptocom`](crates/arrakis-exchange-cryptocom) | Crypto.com Exchange 現物の公開マーケットデータ（API v1）：ローソク足、約定、50 段の板（u/pu）、24h ティッカー。取引は未対応 |
 | [`arrakis-exchange-whitebit`](crates/arrakis-exchange-whitebit) | WhiteBIT 現物の公開マーケットデータ：ローソク足、約定、100 段の板（update_id/past_update_id）、最良気配、24h 統計。取引は未対応 |
 | [`arrakis-exchange-bullish`](crates/arrakis-exchange-bullish) | Bullish 現物の公開マーケットデータ：シーケンス範囲で検証する 200 段の板全体、約定、約定から組み立てるローソク足（履歴は REST）、24h ティッカー、最良気配。取引は未対応 |
-| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現物（`testnet = true` で sandbox）：署名付き REST、WebSocket feed。ローソク足は約定から集計 |
+| [`arrakis-exchange-coinbase`](crates/arrakis-exchange-coinbase) | Coinbase Exchange 現物（`testnet = true` で sandbox）：署名付き REST、WebSocket feed。板（最良 1000 レベル）と 24h ティッカー。ローソク足は約定から集計 |
 | [`arrakis-testkit`](crates/arrakis-testkit) | テスト専用：記録した HTTP リクエストとレスポンス（bbgo testdata 形式）を再生し、adapter をオフラインでエンドツーエンドにテスト |
 | [`arrakis-marketdata`](crates/arrakis-marketdata) | マーケットデータの中核：venue をキーにした topic、順序どおりに保持し欠損を自動で埋めるローソク足系列、板（現在は Binance の depth に対応）。engine とマーケットデータサービスで共有 |
 | [`arrakis-marketdata-proto`](crates/arrakis-marketdata-proto) | マーケットデータサービスの protobuf スキーマと gRPC スタブ（protox でコンパイルするため `protoc` は不要） |

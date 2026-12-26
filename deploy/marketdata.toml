@@ -48,6 +48,10 @@ market = "spot"
 exchange = "cryptocom"
 market = "spot"
 
+[sessions.coinbase]
+exchange = "coinbase"
+market = "spot"
+
 [sessions.whitebit]
 exchange = "whitebit"
 market = "spot"
@@ -331,3 +335,31 @@ klines = [
 depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "ZECUSDT", "NEARUSDT"]
+
+# Coinbase: public market data only (no keys). Its deep books are in USD
+# (USDC converts 1:1, so there is no USDC book), with USDT/USD and the
+# larger majors against USDT too. Books: the best 1000 levels of each side.
+[marketdata.feeds.coinbase]
+klines = [
+  { symbol = "BTCUSD", interval = "1m" },
+  { symbol = "ETHUSD", interval = "1m" },
+  { symbol = "XRPUSD", interval = "1m" },
+  { symbol = "SOLUSD", interval = "1m" },
+  { symbol = "USDTUSD", interval = "1m" },
+  { symbol = "USDTUSDC", interval = "1m" },
+  { symbol = "BTCUSDT", interval = "1m" },
+  { symbol = "ETHUSDT", interval = "1m" },
+  { symbol = "XRPUSDT", interval = "1m" },
+  { symbol = "SOLUSDT", interval = "1m" },
+  { symbol = "PAXGUSD", interval = "1m" },
+  { symbol = "POLUSD", interval = "1m" },
+  { symbol = "ADAUSD", interval = "1m" },
+  { symbol = "AVAXUSD", interval = "1m" },
+  { symbol = "LINKUSD", interval = "1m" },
+  { symbol = "AAVEUSD", interval = "1m" },
+  { symbol = "ZECUSD", interval = "1m" },
+  { symbol = "NEARUSD", interval = "1m" },
+]
+depth = ["BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "USDTUSDC", "BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "PAXGUSD", "POLUSD", "ADAUSD", "AVAXUSD", "LINKUSD", "AAVEUSD", "ZECUSD", "NEARUSD"]
+trades = ["BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "USDTUSDC", "BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "PAXGUSD", "POLUSD", "ADAUSD", "AVAXUSD", "LINKUSD", "AAVEUSD", "ZECUSD", "NEARUSD"]
+tickers = ["BTCUSD", "ETHUSD", "XRPUSD", "SOLUSD", "USDTUSD", "USDTUSDC", "BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "PAXGUSD", "POLUSD", "ADAUSD", "AVAXUSD", "LINKUSD", "AAVEUSD", "ZECUSD", "NEARUSD"]
