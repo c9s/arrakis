@@ -9,11 +9,12 @@
 # new process to answer its health check; if none does, points current back
 # at the previous release and restarts that. Keeps the newest 5 releases.
 #
-# The feature engine has no health endpoint: it is healthy when it is still
-# the same running process 10 s later. When its binary did not change (a
-# release of features.toml alone), it is reloaded instead of restarted
+# When the feature service's binary did not change (a release of
+# features.toml alone), it is reloaded instead of restarted
 # (/opt/arrakis/feature/reload, arrakis-reload@feature.path): SIGHUP, so
-# unchanged features keep their state.
+# unchanged features keep their state; healthy when it is still the same
+# running process 10 s later. A restart of it restarts its recorder too
+# (arrakis-feature-recorder.service, PartOf).
 set -euo pipefail
 
 name=${1:?usage: release.sh <marketdata|pricing|feature|web> <version> <tarball>}
@@ -23,7 +24,7 @@ tarball=${3:?tarball}
 case $name in
   marketdata) health=http://127.0.0.1:50051/healthz ;;
   pricing)    health=http://127.0.0.1:50061/healthz ;;
-  feature)    health= ;;
+  feature)    health=http://127.0.0.1:50071/healthz ;;
   web)        health=http://127.0.0.1:3000/ ;;
   *) echo "unknown component: $name" >&2; exit 2 ;;
 esac
@@ -54,7 +55,7 @@ point_at() {
 
 invocation() { systemctl show -p InvocationID --value "$unit"; }
 
-# Without a health endpoint: still the same running process after 10 s.
+# After a reload: still the same running process after 10 s.
 stays_up() {
   local id=$1
   sleep 10

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use arrakis_types::Timestamp;
-use serde::Serialize;
 use serde::ser::{SerializeMap, SerializeStruct};
+use serde::{Deserialize, Serialize};
 
 /// The shape of a feature's values, fixed when the feature is built, so the
 /// plan can check what reads it (`of = "microprice.imbalance"`) and a
@@ -84,7 +84,7 @@ impl Value {
 }
 
 /// Whether a value can be used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Not enough input yet (history, a window, a first book).

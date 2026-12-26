@@ -1,0 +1,45 @@
+[Unit]
+Description=arrakis feature recorder (from the feature service on :50071 to /var/lib/arrakis-feature)
+After=arrakis-feature.service
+# Restarted with the feature service, so it runs the same release; a reload
+# (features.toml alone) leaves it alone: it takes new topics as they come.
+PartOf=arrakis-feature.service
+
+[Service]
+User=arrakis
+Group=arrakis
+SupplementaryGroups=deploy
+WorkingDirectory=/opt/arrakis/feature/current
+# Hourly gzip JSON lines, 72 h kept; it reconnects on its own while the feature service restarts.
+ExecStart=/opt/arrakis/feature/current/arrakis feature record --server http://127.0.0.1:50071 --out-dir /var/lib/arrakis-feature --keep-hours 72
+StateDirectory=arrakis-feature
+StateDirectoryMode=0750
+Environment=RUST_LOG=info NO_COLOR=1
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+MemoryMax=128M
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

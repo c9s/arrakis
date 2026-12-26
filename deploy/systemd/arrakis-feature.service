@@ -1,6 +1,6 @@
 [Unit]
-Description=arrakis feature engine (from market data on :50051, recorded to /var/lib/arrakis-feature)
-Wants=network-online.target
+Description=arrakis feature service (gRPC + WebSocket on 127.0.0.1:50071, from market data on :50051)
+Wants=network-online.target arrakis-feature-recorder.service
 After=network-online.target arrakis-marketdata.service
 
 [Service]
@@ -10,10 +10,9 @@ SupplementaryGroups=deploy
 WorkingDirectory=/opt/arrakis/feature/current
 # Same binary as the market data service; it reconnects on its own while that one restarts.
 # Reload (SIGHUP) rereads features.toml through `current`: unchanged features keep their state.
-ExecStart=/opt/arrakis/feature/current/arrakis feature run --server http://127.0.0.1:50051 --out-dir /var/lib/arrakis-feature --keep-hours 72 /opt/arrakis/feature/current/features.toml
+# Restarting it restarts the recorder too (PartOf there), on the same release.
+ExecStart=/opt/arrakis/feature/current/arrakis feature serve --server http://127.0.0.1:50051 --listen 127.0.0.1:50071 /opt/arrakis/feature/current/features.toml
 ExecReload=/bin/kill -HUP $MAINPID
-StateDirectory=arrakis-feature
-StateDirectoryMode=0750
 Environment=RUST_LOG=info NO_COLOR=1
 Restart=always
 RestartSec=5

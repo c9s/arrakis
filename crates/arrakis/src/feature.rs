@@ -1,12 +1,16 @@
 //! `arrakis feature`: the feature engine behind a market data client.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use arrakis_feature::{FeatureConfig, FeatureEngine, FeatureUpdate, Plan, Shape, registered};
+use arrakis_feature_service::client::{ClientEvent, run_subscription};
+use arrakis_feature_service::{FeatureService, ServiceOptions};
 use arrakis_marketdata::Topic;
 use arrakis_marketdata_proto::v1 as pb;
 use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
@@ -67,21 +71,112 @@ fn feed(url: &str, engine: &FeatureEngine, tx: &mpsc::Sender<FeedEvent>) -> Join
     ))
 }
 
-/// Where updates go: stdout, or hourly gzip files in a directory.
-pub enum Output {
-    Stdout,
-    Files { dir: PathBuf, keep_hours: u64 },
+/// SIGHUP, or never where there is none.
+async fn hangup(#[cfg(unix)] hup: &mut tokio::signal::unix::Signal) -> Option<()> {
+    #[cfg(unix)]
+    return hup.recv().await;
+    #[cfg(not(unix))]
+    std::future::pending().await
 }
 
-/// `arrakis feature run`: writes feature updates as JSON lines. SIGHUP
+#[cfg(unix)]
+fn hangups() -> anyhow::Result<tokio::signal::unix::Signal> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+        .context("installing the SIGHUP handler")
+}
+
+/// `arrakis feature serve`: the feature service. SIGHUP reloads the config
+/// as `run` does, for every subscriber.
+pub async fn serve(url: &str, listen: SocketAddr, path: &Path) -> anyhow::Result<()> {
+    let plan = load(path, &available(url).await?)?;
+    let (reload, reloads) = mpsc::channel(1);
+    #[cfg(unix)]
+    let mut hup = hangups()?;
+    let (url_owned, path_owned) = (url.to_owned(), path.to_owned());
+    tokio::spawn(async move {
+        loop {
+            #[cfg(unix)]
+            let signal = hangup(&mut hup).await;
+            #[cfg(not(unix))]
+            let signal = hangup().await;
+            if signal.is_none() {
+                return;
+            }
+            match available(&url_owned)
+                .await
+                .and_then(|a| load(&path_owned, &a))
+            {
+                Ok(plan) => {
+                    if reload.send(plan).await.is_err() {
+                        return;
+                    }
+                }
+                Err(e) => warn!("reload refused, still running the previous config: {e:#}"),
+            }
+        }
+    });
+    FeatureService::new(plan, url, ServiceOptions::default())
+        .serve(listen, reloads, crate::shutdown_signal())
+        .await
+        .context("feature service")
+}
+
+/// `arrakis feature record`: subscribes to a feature service and writes
+/// what it publishes to hourly gzip files of JSON lines. A topic's snapshot
+/// is written unless it repeats the value last written (same time), so a
+/// reconnect adds nothing; one never computed is not written.
+pub async fn record(
+    url: &str,
+    topics: &[String],
+    dir: PathBuf,
+    keep_hours: u64,
+) -> anyhow::Result<()> {
+    let mut out = record::Hourly::new(dir, keep_hours)?;
+    let (tx, mut rx) = mpsc::channel(4096);
+    let task = tokio::spawn(run_subscription(url.to_owned(), topics.to_vec(), tx));
+    info!(%url, topics = if topics.is_empty() { "all".to_owned() } else { topics.len().to_string() }, "recording");
+    let shutdown = crate::shutdown_signal();
+    tokio::pin!(shutdown);
+    let mut flush = tokio::time::interval(Duration::from_secs(1));
+    let mut written: HashMap<Arc<str>, Timestamp> = HashMap::new();
+    let result = loop {
+        tokio::select! {
+            event = rx.recv() => {
+                let Some(event) = event else { break Err(anyhow::anyhow!("the feature stream stopped")) };
+                match event {
+                    ClientEvent::Snapshot(u) => {
+                        if u.at.as_millis() != 0 && written.get(&u.topic) != Some(&u.at) {
+                            written.insert(Arc::clone(&u.topic), u.at);
+                            out.write_update(&u)?;
+                        }
+                    }
+                    ClientEvent::Update(u) => {
+                        written.insert(Arc::clone(&u.topic), u.at);
+                        out.write_update(&u)?;
+                    }
+                    ClientEvent::Removed(topic) => {
+                        info!(%topic, "removed from the feature service");
+                        written.remove(&topic);
+                    }
+                    ClientEvent::Connected => info!(%url, "subscribed"),
+                    ClientEvent::Disconnected => {}
+                }
+            }
+            _ = flush.tick() => out.done(Timestamp::now())?,
+            _ = &mut shutdown => break Ok(()),
+        }
+    };
+    task.abort();
+    out.done(Timestamp::from_millis(i64::MAX))?;
+    result
+}
+
+/// `arrakis feature run`: prints feature updates as JSON lines. SIGHUP
 /// reloads the config: unchanged features keep their state, new ones warm
 /// up from what the engine holds, and the subscription follows when the
 /// inputs change.
-pub async fn run(url: &str, path: &Path, output: Output) -> anyhow::Result<()> {
-    let mut out: Box<dyn Lines> = match output {
-        Output::Stdout => Box::new(std::io::stdout().lock()),
-        Output::Files { dir, keep_hours } => Box::new(record::Hourly::new(dir, keep_hours)?),
-    };
+pub async fn run(url: &str, path: &Path) -> anyhow::Result<()> {
+    let mut out = std::io::stdout().lock();
     let mut engine = FeatureEngine::new(load(path, &available(url).await?)?);
     info!(features = engine.topics().count(), "features");
 
@@ -90,16 +185,15 @@ pub async fn run(url: &str, path: &Path, output: Output) -> anyhow::Result<()> {
     let shutdown = crate::shutdown_signal();
     tokio::pin!(shutdown);
     #[cfg(unix)]
-    let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-        .context("installing the SIGHUP handler")?;
+    let mut hup = hangups()?;
     let result = loop {
         let wait = engine.next_due().map(|due| {
             Duration::from_millis((due.as_millis() - Timestamp::now().as_millis()).max(0) as u64)
         });
         #[cfg(unix)]
-        let reload = hup.recv();
+        let reload = hangup(&mut hup);
         #[cfg(not(unix))]
-        let reload = std::future::pending::<Option<()>>();
+        let reload = hangup();
         tokio::select! {
             event = rx.recv() => {
                 let Some(event) = event else { break Err(anyhow::anyhow!("the market data feed stopped")) };

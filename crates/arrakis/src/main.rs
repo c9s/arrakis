@@ -91,15 +91,39 @@ enum FeatureCommand {
     Run {
         #[command(flatten)]
         server: ServerArg,
-        /// Write hourly gzip files of JSON lines here instead of stdout
-        /// (`features-<UTC hour>.jsonl.gz`).
-        #[arg(long)]
-        out_dir: Option<PathBuf>,
-        /// With --out-dir: delete files older than this many hours.
-        #[arg(long, default_value_t = 72)]
-        keep_hours: u64,
         /// Feature config (TOML), e.g. examples/features.toml or deploy/features.toml.
         config: PathBuf,
+    },
+    /// Publish features per topic over gRPC (arrakis.feature.v1) and WebSocket (/ws),
+    /// from a market data server, until Ctrl-C or SIGTERM. SIGHUP reloads the config
+    /// without stopping.
+    Serve {
+        #[command(flatten)]
+        server: ServerArg,
+        /// Listen address.
+        #[arg(long, default_value = "127.0.0.1:50071")]
+        listen: SocketAddr,
+        /// Feature config (TOML), e.g. examples/features.toml or deploy/features.toml.
+        config: PathBuf,
+    },
+    /// Subscribe to a feature server and record its updates to hourly gzip files of
+    /// JSON lines (`features-<UTC hour>.jsonl.gz`) until Ctrl-C or SIGTERM.
+    Record {
+        /// Feature server URL.
+        #[arg(
+            long,
+            env = "ARRAKIS_FEATURE_URL",
+            default_value = "http://127.0.0.1:50071"
+        )]
+        server: String,
+        /// Directory of the files.
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Delete files older than this many hours.
+        #[arg(long, default_value_t = 72)]
+        keep_hours: u64,
+        /// Topics to record (`feature:<name>:<key>`); none: every topic, and topics added later.
+        topics: Vec<String>,
     },
     /// List the feature kinds this binary was built with.
     Kinds,
@@ -219,20 +243,28 @@ fn main() -> anyhow::Result<()> {
             feature::kinds();
             return Ok(());
         }
-        Command::Feature(FeatureCommand::Run {
+        Command::Feature(FeatureCommand::Run { server, config }) => {
+            return rt.block_on(feature::run(&server.url, config));
+        }
+        Command::Feature(FeatureCommand::Serve {
+            server,
+            listen,
+            config,
+        }) => {
+            return rt.block_on(feature::serve(&server.url, *listen, config));
+        }
+        Command::Feature(FeatureCommand::Record {
             server,
             out_dir,
             keep_hours,
-            config,
+            topics,
         }) => {
-            let output = match out_dir {
-                Some(dir) => feature::Output::Files {
-                    dir: dir.clone(),
-                    keep_hours: *keep_hours,
-                },
-                None => feature::Output::Stdout,
-            };
-            return rt.block_on(feature::run(&server.url, config, output));
+            return rt.block_on(feature::record(
+                server,
+                topics,
+                out_dir.clone(),
+                *keep_hours,
+            ));
         }
         Command::Pricing(PricingCommand::Run { server, config }) => {
             return rt.block_on(pricing::run(&server.url, config));

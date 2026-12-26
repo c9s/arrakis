@@ -25,12 +25,13 @@ done
 install -m 755 release.sh /opt/arrakis/release.sh
 
 install -m 644 systemd/arrakis-marketdata.service systemd/arrakis-pricing.service \
-  systemd/arrakis-feature.service systemd/arrakis-web.service \
+  systemd/arrakis-feature.service systemd/arrakis-feature-recorder.service systemd/arrakis-web.service \
   systemd/arrakis-restart@.path systemd/arrakis-restart@.service \
   systemd/arrakis-reload@.path systemd/arrakis-reload@.service /etc/systemd/system/
 systemctl daemon-reload
 # Services start at boot; the first release starts them (via the path units).
-systemctl enable arrakis-marketdata.service arrakis-pricing.service arrakis-feature.service arrakis-web.service
+systemctl enable arrakis-marketdata.service arrakis-pricing.service arrakis-feature.service \
+  arrakis-feature-recorder.service arrakis-web.service
 systemctl enable --now arrakis-restart@marketdata.path arrakis-restart@pricing.path \
   arrakis-restart@feature.path arrakis-restart@web.path arrakis-reload@feature.path
 

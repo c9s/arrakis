@@ -1,6 +1,6 @@
 # Deploying to a host (binaries + systemd)
 
-The market data service, the pricing service, the feature engine and the web dashboards run as
+The market data service, the pricing service, the feature service and its recorder, and the web dashboards run as
 plain programs under systemd: no containers. Everything listens on loopback; put a reverse proxy
 or a tunnel (e.g. a host-installed `cloudflared`) in front.
 
@@ -8,7 +8,8 @@ or a tunnel (e.g. a host-installed `cloudflared`) in front.
 |---|---|---|
 | `arrakis-marketdata.service` | `arrakis marketdata serve -c marketdata.toml` | `127.0.0.1:50051` (gRPC, `/ws`, `/healthz`, `/stats`) |
 | `arrakis-pricing.service` | `arrakis pricing serve pricing.toml` (same binary, reads market data from `:50051`) | `127.0.0.1:50061` (gRPC `arrakis.pricing.v1`, `/ws`, `/healthz`, `/stats`) |
-| `arrakis-feature.service` | `arrakis feature run features.toml` (same binary, reads market data from `:50051`), recorded to `/var/lib/arrakis-feature/features-<UTC hour>.jsonl.gz` (72 h kept) | nothing |
+| `arrakis-feature.service` | `arrakis feature serve features.toml` (same binary, reads market data from `:50051`) | `127.0.0.1:50071` (gRPC `arrakis.feature.v1`, `/ws`, `/healthz`, `/stats`) |
+| `arrakis-feature-recorder.service` | `arrakis feature record` (same release, subscribes to every topic of `:50071`), to `/var/lib/arrakis-feature/features-<UTC hour>.jsonl.gz` (72 h kept); restarted with the feature service (`PartOf`) | nothing |
 | `arrakis-web.service` | Next.js standalone server on Node.js | `127.0.0.1:3000` |
 
 All run as the `arrakis` system user (no shell, no home) with systemd's
@@ -52,12 +53,13 @@ each component the push changed: market data for crates other than
 1. unpack to `releases/<version>` and point `current` at it;
 2. write `restart`: `arrakis-restart@<name>.path` sees it and restarts the
    unit, so the deploy user needs no root rights;
-   For the feature engine, when the binary is the same as the previous
+   For the feature service, when the binary is the same as the previous
    release's (only `features.toml` changed), `reload` is written instead:
    `arrakis-reload@feature.path` reloads the unit (SIGHUP), so unchanged
-   features keep their state;
-3. wait for the new process to answer its health check (the feature engine,
-   which has none: still the same running process 10 s later); if it does not,
+   features keep their state (the recorder takes new topics as they come; a
+   restart of the feature service restarts it too);
+3. wait for the new process to answer its health check (after a reload: still
+   the same running process 10 s later); if it does not,
    point `current` back at the previous release and restart that;
 4. keep the newest 5 releases.
 

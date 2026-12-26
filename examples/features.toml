@@ -1,8 +1,10 @@
 # Features over the deployed market data (deploy/marketdata.toml):
 #
 #   ssh -L 50051:127.0.0.1:50051 <host>   # or a local `arrakis marketdata serve`
-#   arrakis feature run examples/features.toml
-#   kill -HUP <pid>                        # reload after editing, without stopping
+#   arrakis feature run examples/features.toml     # JSON lines on stdout
+#   arrakis feature serve examples/features.toml   # or gRPC + /ws on 127.0.0.1:50071
+#   arrakis feature record --out-dir rec           # ... recorded by a client
+#   kill -HUP <pid>                                # reload after editing, without stopping
 #
 # Each feature is published per key as feature:<name>:<key>. Markets the
 # server does not publish are left out (with a warning).

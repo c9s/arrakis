@@ -1,0 +1,84 @@
+// The arrakis feature service: features computed from the market data
+// service's books, trades and klines, published per topic.
+//
+// Topics: `feature:<name>:<key>`, e.g. feature:micro:binance:spot:BTCUSDT
+// (one market), feature:premium:BTCUSDT (across venues). ListTopics gives
+// them all with their kind and fields.
+//
+// A subscription sends each topic's snapshot (its latest value; none yet if
+// never computed) and then every new value, with `seq` + 1 per topic. Every
+// value is complete: a later one replaces it. A subscriber that reads too
+// slowly gets fresh snapshots (its `seq` jumps) instead of slowing anyone
+// down.
+//
+// The set of topics changes when the server reloads its config: a new topic
+// starts with a snapshot (to a subscriber of every topic), a rebuilt one
+// starts again with a snapshot (its fields may differ), a removed one ends
+// with an update that has `removed` set.
+//
+// Values are doubles (statistics, not money); NaN means "no value" (a venue
+// that does not count in a cross-venue record). Times are milliseconds since
+// the epoch.
+
+syntax = "proto3";
+
+package arrakis.feature.v1;
+
+service Feature {
+  rpc ListTopics(ListTopicsRequest) returns (ListTopicsResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream Update);
+}
+
+message ListTopicsRequest {}
+
+message ListTopicsResponse {
+  repeated TopicInfo topics = 1;
+}
+
+message TopicInfo {
+  // `feature:<name>:<key>`
+  string topic = 1;
+  // The feature kind: spread_bps, microprice, ...
+  string kind = 2;
+  // A record's field names, in value order; empty for a scalar.
+  repeated string fields = 3;
+}
+
+message SubscribeRequest {
+  // Empty: every topic, and topics added later.
+  repeated string topics = 1;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  // Not enough input yet (history, a window, a first book).
+  STATUS_WARMING = 1;
+  STATUS_READY = 2;
+  // Its input was lost (a book out of sync, too few venues, the feed down).
+  STATUS_STALE = 3;
+}
+
+message Update {
+  string topic = 1;
+  uint64 seq = 2;
+  // Starts the topic: the first message, after falling behind, or after the
+  // topic was rebuilt. Carries `fields`.
+  bool snapshot = 3;
+  // The topic was removed: its last message, without a value.
+  bool removed = 4;
+  // When it was computed; 0 if never.
+  int64 at_ms = 5;
+  Status status = 6;
+  // Snapshots only: the record's field names; empty for a scalar.
+  repeated string fields = 7;
+  // None if never computed, removed, or warming or stale without a value.
+  oneof value {
+    double scalar = 10;
+    Record record = 11;
+  }
+}
+
+// In the order of the topic's fields.
+message Record {
+  repeated double values = 1;
+}

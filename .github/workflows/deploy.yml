@@ -125,8 +125,8 @@ jobs:
           # The binary is shared, but pricing-only crates never change how market data runs,
           # and the feature crate changes neither service; features.toml alone reloads the
           # feature service (release.sh: same binary -> SIGHUP).
-          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-(pricing(-service)?|feature)/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
-          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)' '^crates/arrakis-feature/')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(marketdata\.toml|release\.sh)$)' '^crates/arrakis-(pricing|feature)(-service)?/')" ] && echo marketdata=true >> "$GITHUB_OUTPUT"
+          [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(pricing\.toml|release\.sh)$)' '^crates/arrakis-feature(-service)?/')" ] && echo pricing=true >> "$GITHUB_OUTPUT"
           [ -n "$(pick '^(crates/|Cargo\.(toml|lock)$|deploy/(features\.toml|release\.sh)$)' '^crates/arrakis-pricing(-service)?/')" ] && echo feature=true >> "$GITHUB_OUTPUT"
           [ -n "$(pick '^(web/|deploy/release\.sh$)')" ] && echo web=true >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
