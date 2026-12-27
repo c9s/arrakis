@@ -46,6 +46,23 @@ async fn available(url: &str) -> anyhow::Result<HashSet<Topic>> {
     Ok(topics.iter().filter_map(|t| t.key.parse().ok()).collect())
 }
 
+/// `available` at startup: the market data server may not be up yet (started
+/// together, or restarting), so it is asked again, 1 s doubling to 30 s,
+/// rather than the program exiting for its supervisor to start it again.
+async fn available_at_start(url: &str) -> HashSet<Topic> {
+    let mut wait = Duration::from_secs(1);
+    loop {
+        match available(url).await {
+            Ok(topics) => return topics,
+            Err(e) => {
+                warn!(retry_in = ?wait, "market data server not ready: {e:#}");
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(30));
+            }
+        }
+    }
+}
+
 fn load(path: &Path, available: &HashSet<Topic>) -> anyhow::Result<Plan> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -89,7 +106,7 @@ fn hangups() -> anyhow::Result<tokio::signal::unix::Signal> {
 /// `arrakis feature serve`: the feature service. SIGHUP reloads the config
 /// as `run` does, for every subscriber.
 pub async fn serve(url: &str, listen: SocketAddr, path: &Path) -> anyhow::Result<()> {
-    let plan = load(path, &available(url).await?)?;
+    let plan = load(path, &available_at_start(url).await)?;
     let (reload, reloads) = mpsc::channel(1);
     #[cfg(unix)]
     let mut hup = hangups()?;
@@ -178,7 +195,7 @@ pub async fn record(
 /// inputs change.
 pub async fn run(url: &str, path: &Path) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
-    let mut engine = FeatureEngine::new(load(path, &available(url).await?)?);
+    let mut engine = FeatureEngine::new(load(path, &available_at_start(url).await)?);
     info!(features = engine.topics().count(), "features");
 
     let (tx, mut rx) = mpsc::channel(4096);
