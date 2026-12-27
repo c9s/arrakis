@@ -1,0 +1,68 @@
+.controls { display: flex; flex-flow: row wrap; align-items: center; gap: 8px 20px; padding: 10px 12px; }
+.label, .select { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.select { display: flex; align-items: center; gap: 8px; }
+.select select {
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 3px 6px;
+}
+
+.panel { display: flex; flex-direction: column; height: calc(100dvh - var(--tabs-h) - 90px); min-height: 420px; }
+.stats, .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.stats b { color: var(--text); font-weight: 400; }
+.stats i, .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+.gapLeft { margin-left: auto; }
+.note { margin-left: auto; }
+.ask { background: #ff6b6b; }
+.bid { background: #3fd68f; }
+.buy { background: #4c9aff; }
+.sell { background: #ffb454; }
+.unknown { background: #2a3340; }
+
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
+.canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.canvas:active { cursor: grabbing; }
+.labels { position: absolute; inset: 0; pointer-events: none; font-size: 11px; color: var(--muted); }
+.labels > span { position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: 0 0 4px var(--bg), 0 0 4px var(--bg); }
+/* The transform puts the span's corner on its point; these margins center it. */
+.labels > span[data-align="middle"] { width: 60px; margin-left: -30px; text-align: center; }
+.labels > span[data-align="start"] { margin-top: -8px; }
+
+.tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+}
+.tip[hidden] { display: none; }
+.tipHead { color: var(--text); }
+.tipFoot { color: var(--muted); font-size: 11px; }
+.failed { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; text-align: center; padding: 24px; background: var(--bg); }
+
+@media (max-width: 700px) {
+  .panel { height: auto; min-height: 0; }
+  .stage { flex: none; height: 300px; }
+  .gapLeft, .note { margin-left: 0; }
+}

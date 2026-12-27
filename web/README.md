@@ -23,6 +23,27 @@ browser, as on the pricing pages (`src/lib/features/store.ts`).
 FEATURE_URL=wss://feature.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
 ```
 
+## Liquidity
+
+The Liquidity page (`/liquidity`) draws one market's order book over time in
+3D (WebGL 2, three.js, loaded by this page only): time runs right (now) to
+left, price is the distance from the mid at that moment, asks behind, bids in
+front, bar height the amount (price × size) in that price bin. The lane
+between them shows the trades that arrived in the same column, taker buys and
+sells, on a height scale of their own.
+
+- `liquidity.ts` (pure, tested) samples the book every 250 ms into 0.25 bps
+  bins, ±100 bps, for 5 minutes. Range and time buttons regroup that record,
+  so changing them keeps the history. A wider column shows its last sample
+  and the sum of its trades.
+- Nothing is interpolated: a stale book or a lost connection leaves empty
+  columns, and prices past the last published level (OKX sends 400 levels,
+  about ±30 bps of BTC) are marked as no data, not as no orders.
+- `scene.ts` draws every bar in two instanced draw calls; the vertex shader
+  reads heights from a ring texture. Binance futures (~17,000 levels) at
+  1440×900 on Apple Silicon: 60 fps, 5% of the main thread, no long tasks.
+- The service keeps no book history, so a wave starts when it is opened.
+
 ## Pricing
 
 The Pricing pages (`/pricing`) read the pricing service's `/ws`, at

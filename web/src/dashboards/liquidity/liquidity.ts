@@ -1,0 +1,282 @@
+import type { OrderBook } from "@/lib/marketdata/book";
+import type { Trade } from "@/lib/marketdata/protocol";
+
+// What the liquidity page draws, without the drawing: an order book sampled
+// every TICK_MS into price bins measured from the mid, kept for the longest
+// span at the finest bins, and views that regroup it. Changing the range or
+// the span regroups what was recorded instead of starting over.
+
+export const TICK_MS = 250;
+/** Width of a recorded price bin, in bps from the mid. */
+const BIN_BPS = 0.25;
+/** Recorded bins a side: 100 bps. */
+const BINS = 400;
+/** Recorded ticks: 5 minutes. */
+const TICKS = 1200;
+
+/** Ranges offered: bps each side of the mid, and the rows they are drawn as. */
+export const RANGES = [
+  { bps: 10, rows: 40 },
+  { bps: 25, rows: 50 },
+  { bps: 50, rows: 50 },
+  { bps: 100, rows: 50 },
+] as const;
+
+/** Spans offered: columns, and the recorded ticks in each. */
+export const SPANS = [
+  { seconds: 60, columns: 240, ticks: 1, label: "1 min" },
+  { seconds: 120, columns: 240, ticks: 2, label: "2 min" },
+  { seconds: 300, columns: 300, ticks: 4, label: "5 min" },
+] as const;
+
+export type Scale = "linear" | "sqrt" | "log";
+export const SCALES: { scale: Scale; label: string }[] = [
+  { scale: "linear", label: "Linear" },
+  { scale: "sqrt", label: "√" },
+  { scale: "log", label: "Log" },
+];
+
+/** Bar height, 0 to 1, of an amount as a share of the largest one. The shader does the same. */
+export function scaled(share: number, scale: Scale): number {
+  const s = Math.min(1, Math.max(0, share));
+  if (scale === "linear") return s;
+  if (scale === "sqrt") return Math.sqrt(s);
+  return Math.log(1 + 999 * s) / Math.log(1000);
+}
+
+/** The book was not in sync, or reaches less far than this row. */
+export const UNKNOWN = -1;
+/** Before recording began. */
+export const NOTHING = -2;
+
+/** One look at a book. Amounts are price × quantity per bin: asks from the mid up, then bids from the mid down. */
+export interface Sample {
+  mid: number;
+  amounts: Float32Array;
+  /** Bps from the mid to each side's last level; past it nothing is known. */
+  askReach: number;
+  bidReach: number;
+}
+
+/** Samples a book; undefined while it is out of sync or has an empty side. */
+export function sampleBook(book: OrderBook, into: Float32Array = new Float32Array(BINS * 2)): Sample | undefined {
+  if (!book.synced) return undefined;
+  let bid = 0;
+  let ask = Infinity;
+  book.scan("bids", (p) => void (p > bid && (bid = p)));
+  book.scan("asks", (p) => void (p < ask && (ask = p)));
+  if (bid <= 0 || ask === Infinity) return undefined;
+  const mid = (bid + ask) / 2;
+  into.fill(0);
+  const side = (name: "asks" | "bids", sign: number, offset: number) => {
+    let reach = 0;
+    book.scan(name, (p, q) => {
+      // A crossed book has levels past the mid: they count as at it.
+      const bps = Math.max(0, ((sign * (p - mid)) / mid) * 1e4);
+      if (bps > reach) reach = bps;
+      const bin = Math.floor(bps / BIN_BPS);
+      if (bin < BINS) into[offset + bin]! += p * q;
+    });
+    return reach;
+  };
+  return { mid, amounts: into, askReach: side("asks", 1, 0), bidReach: side("bids", -1, BINS) };
+}
+
+const EMPTY = 0;
+const GAP = 1;
+const SAMPLED = 2;
+
+/** The last TICKS samples, a ring addressed by tick (time / TICK_MS). */
+export class LiquidityStore {
+  /** Newest tick recorded; -1 before the first. */
+  last = -1;
+  /** Changes with anything recorded. */
+  version = 0;
+  private readonly state = new Uint8Array(TICKS);
+  private readonly amounts = new Float32Array(TICKS * BINS * 2);
+  private readonly mids = new Float64Array(TICKS);
+  private readonly askReach = new Float32Array(TICKS);
+  private readonly bidReach = new Float32Array(TICKS);
+  private readonly buys = new Float64Array(TICKS);
+  private readonly sells = new Float64Array(TICKS);
+
+  /**
+   * Records the tick `now` is in, once; ticks skipped since the last one are
+   * gaps. `tradesLive`: the trade stream is up, so no trades means none.
+   * True when the tick was new.
+   */
+  record(now: number, take: () => Sample | undefined, tradesLive = true): boolean {
+    const tick = Math.floor(now / TICK_MS);
+    if (tick <= this.last) return false;
+    const from = this.last < 0 ? tick : Math.max(this.last + 1, tick - TICKS + 1);
+    for (let t = from; t <= tick; t++) {
+      const slot = t % TICKS;
+      this.state[slot] = GAP;
+      this.buys[slot] = this.sells[slot] = t === tick && tradesLive ? 0 : UNKNOWN;
+    }
+    this.last = tick;
+    this.version++;
+    const sample = take();
+    if (sample) {
+      const slot = tick % TICKS;
+      this.state[slot] = SAMPLED;
+      this.amounts.set(sample.amounts, slot * BINS * 2);
+      this.mids[slot] = sample.mid;
+      this.askReach[slot] = sample.askReach;
+      this.bidReach[slot] = sample.bidReach;
+    }
+    return true;
+  }
+
+  /** Adds trades that arrived since the last call to the newest tick. */
+  trade(trades: readonly Trade[]): void {
+    if (this.last < 0) return;
+    this.version++;
+    const slot = this.last % TICKS;
+    if (trades.length > 0 && this.buys[slot] === UNKNOWN) this.buys[slot] = this.sells[slot] = 0;
+    for (const t of trades) {
+      const amount = Number(t.price) * Number(t.quantity);
+      if (t.side === "buy") this.buys[slot]! += amount;
+      else this.sells[slot]! += amount;
+    }
+  }
+
+  private stateOf(tick: number): number {
+    return tick < 0 || tick > this.last || tick <= this.last - TICKS ? EMPTY : this.state[tick % TICKS]!;
+  }
+
+  /**
+   * Column `group` of a view, `ticks` recorded ticks wide: the book at its
+   * last sample, the trades of all of them. Writes `rows` asks then `rows`
+   * bids to `out`; returns the mid (0 without a sample) and trade amounts
+   * (UNKNOWN when the trade stream was down throughout).
+   */
+  column(group: number, ticks: number, rows: number, bps: number, out: Float32Array): { mid: number; buy: number; sell: number } {
+    let sampled = -1;
+    let seen = false;
+    let traded = false;
+    let buy = 0;
+    let sell = 0;
+    for (let t = group * ticks; t < (group + 1) * ticks; t++) {
+      const state = this.stateOf(t);
+      if (state === EMPTY) continue;
+      seen = true;
+      if (this.buys[t % TICKS] !== UNKNOWN) {
+        traded = true;
+        buy += this.buys[t % TICKS]!;
+        sell += this.sells[t % TICKS]!;
+      }
+      if (state === SAMPLED) sampled = t;
+    }
+    if (!traded) buy = sell = seen ? UNKNOWN : NOTHING;
+    if (sampled < 0) {
+      out.fill(seen ? UNKNOWN : NOTHING);
+      return { mid: 0, buy, sell };
+    }
+    const slot = sampled % TICKS;
+    const perRow = Math.round(bps / rows / BIN_BPS);
+    for (let side = 0; side < 2; side++) {
+      const reach = side === 0 ? this.askReach[slot]! : this.bidReach[slot]!;
+      const base = (slot * 2 + side) * BINS;
+      for (let row = 0; row < rows; row++) {
+        let sum: number = UNKNOWN;
+        if (row * perRow * BIN_BPS <= reach) {
+          sum = 0;
+          for (let bin = row * perRow; bin < (row + 1) * perRow; bin++) sum += this.amounts[base + bin]!;
+        }
+        out[side * rows + row] = sum;
+      }
+    }
+    return { mid: this.mids[slot]!, buy, sell };
+  }
+}
+
+export interface ViewOptions {
+  columns: number;
+  /** Recorded ticks per column. */
+  ticks: number;
+  /** Rows a side. */
+  rows: number;
+  /** Bps from the mid to the last row's far edge. */
+  bps: number;
+}
+
+/**
+ * The columns on screen, a ring the renderer uploads as textures: column
+ * `group` (time / columnMs) sits at `group % columns`.
+ */
+export class LiquidityView {
+  /** `columns` × (rows asks, rows bids). */
+  readonly book: Float32Array<ArrayBuffer>;
+  /** `columns` × (buy, sell). */
+  readonly trades: Float32Array<ArrayBuffer>;
+  readonly mids: Float64Array;
+  readonly columnMs: number;
+  newest = -1;
+  /** Largest amounts on screen: what full height stands for. */
+  peak = 0;
+  tradePeak = 0;
+  private readonly peaks: Float64Array;
+
+  constructor(readonly options: ViewOptions) {
+    const { columns, rows, ticks } = options;
+    this.book = new Float32Array(columns * rows * 2).fill(NOTHING);
+    this.trades = new Float32Array(columns * 2).fill(NOTHING);
+    this.mids = new Float64Array(columns);
+    this.peaks = new Float64Array(columns);
+    this.columnMs = ticks * TICK_MS;
+  }
+
+  /** Brings the ring up to the store; the newest column is redone as it fills. */
+  update(store: LiquidityStore): void {
+    if (store.last < 0) return;
+    const { columns, rows, ticks, bps } = this.options;
+    const newest = Math.floor(store.last / ticks);
+    const from = this.newest < 0 ? newest - columns + 1 : Math.max(this.newest, newest - columns + 1);
+    for (let group = from; group <= newest; group++) {
+      const slot = this.slot(group);
+      const out = this.book.subarray(slot * rows * 2, (slot + 1) * rows * 2);
+      const { mid, buy, sell } = store.column(group, ticks, rows, bps, out);
+      this.mids[slot] = mid;
+      this.trades[slot * 2] = buy;
+      this.trades[slot * 2 + 1] = sell;
+      this.peaks[slot] = out.reduce((a, b) => Math.max(a, b), 0);
+    }
+    this.newest = newest;
+    this.peak = this.peaks.reduce((a, b) => Math.max(a, b), 0);
+    this.tradePeak = this.trades.reduce((a, b) => Math.max(a, b), 0);
+  }
+
+  slot(group: number): number {
+    const { columns } = this.options;
+    return ((group % columns) + columns) % columns;
+  }
+
+  /** Whether `group` is one of the columns held. */
+  has(group: number): boolean {
+    return this.newest >= 0 && group <= this.newest && group > this.newest - this.options.columns;
+  }
+
+  /** Total amounts in range in the newest column; undefined without a sample. */
+  totals(): { mid: number; ask: number; bid: number } | undefined {
+    if (this.newest < 0) return undefined;
+    const { rows } = this.options;
+    const slot = this.slot(this.newest);
+    const mid = this.mids[slot]!;
+    if (!mid) return undefined;
+    const sum = (offset: number) => {
+      let total = 0;
+      for (let i = 0; i < rows; i++) total += Math.max(0, this.book[slot * rows * 2 + offset + i]!);
+      return total;
+    };
+    return { mid, ask: sum(0), bid: sum(rows) };
+  }
+}
+
+/** The prices a row spans in a column whose mid was `mid`, low first. */
+export function rowPrices(side: "ask" | "bid", row: number, mid: number, options: ViewOptions): [number, number] {
+  const step = options.bps / options.rows / 1e4;
+  return side === "ask"
+    ? [mid * (1 + row * step), mid * (1 + (row + 1) * step)]
+    : [mid * (1 - (row + 1) * step), mid * (1 - row * step)];
+}

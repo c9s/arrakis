@@ -9,6 +9,8 @@ export interface Flow {
 /** The newest trades of one topic, oldest first, up to `capacity`. */
 export class TradeTape {
   private items: Trade[] = [];
+  /** Trades pushed so far (not those a snapshot brought): what is new since a reader last looked. */
+  pushed = 0;
 
   constructor(readonly capacity = 500) {}
 
@@ -26,6 +28,7 @@ export class TradeTape {
 
   push(trade: Trade): void {
     this.items.push(trade);
+    this.pushed++;
     // Trim in batches, so a busy tape does not shift on every trade.
     if (this.items.length > this.capacity * 1.25) this.items = this.items.slice(-this.capacity);
   }

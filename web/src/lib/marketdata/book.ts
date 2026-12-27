@@ -59,6 +59,11 @@ export class OrderBook {
     return { bids: this.bids.size, asks: this.asks.size };
   }
 
+  /** Every level of one side as numbers, in no order: for sums that need no sorting. */
+  scan(side: "bids" | "asks", visit: (price: number, quantity: number) => void): void {
+    for (const [price, quantity] of this[side]) visit(Number(price), Number(quantity));
+  }
+
   /** Both sides, best first, with cumulative quantities. Cached until the next change. */
   sides(): BookSides {
     this.sorted ??= {
