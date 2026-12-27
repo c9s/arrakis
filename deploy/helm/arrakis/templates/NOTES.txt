@@ -1,0 +1,25 @@
+arrakis {{ .Values.image.tag }} is installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
+
+Services (in-cluster):
+{{- if .Values.marketdata.enabled }}
+  market data  {{ include "arrakis.grpcUrl" (dict "root" $ "component" "marketdata" "port" .Values.marketdata.port) }}  (gRPC, /ws, /healthz, /stats)
+{{- end }}
+{{- if .Values.pricing.enabled }}
+  pricing      {{ include "arrakis.grpcUrl" (dict "root" $ "component" "pricing" "port" .Values.pricing.port) }}
+{{- end }}
+{{- if .Values.feature.enabled }}
+  features     {{ include "arrakis.grpcUrl" (dict "root" $ "component" "feature" "port" .Values.feature.port) }}
+{{- end }}
+
+Try it from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "arrakis.component" (dict "root" $ "component" "marketdata") }} {{ .Values.marketdata.port }}
+  arrakis marketdata stats --server http://127.0.0.1:{{ .Values.marketdata.port }}
+{{- if .Values.web.enabled }}
+
+The dashboards ({{ include "arrakis.component" (dict "root" $ "component" "web") }}, port {{ .Values.web.port }}) open the services'
+WebSockets from the browser, so the browser must reach them:
+{{- range $name := list "marketdata" "pricing" "feature" }}
+  {{ $name }}: {{ include "arrakis.browserUrl" (dict "root" $ "component" $name) | default "(not set: web.urls or ingress.hosts)" }}
+{{- end }}
+{{- end }}

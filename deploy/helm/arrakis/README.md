@@ -1,0 +1,63 @@
+# arrakis Helm chart
+
+Runs the arrakis services on Kubernetes, the same programs the systemd deploy
+(`deploy/README.md`) runs on a host:
+
+| component | image | does | port |
+|---|---|---|---|
+| `marketdata` | `ghcr.io/c9s/arrakis` | `arrakis marketdata serve`: exchanges' books, trades, klines, tickers | 50051 (gRPC, `/ws`, `/healthz`, `/stats`) |
+| `pricing` | same | `arrakis pricing serve`, reads market data in-cluster | 50061 |
+| `feature` | same | `arrakis feature serve`, reads market data in-cluster | 50071 |
+| `recorder` | same | `arrakis feature record`: hourly gzip JSON lines of every feature topic, `keepHours` kept | none |
+| `web` | `ghcr.io/c9s/arrakis-web` | the Next.js dashboards | 3000 |
+
+Public market data only: no API keys, no Secrets. Configs default to
+`deploy/marketdata.toml`, `deploy/pricing.toml` and `deploy/features.toml`
+(`files/` links to them); give your own TOML in `marketdata.config`,
+`pricing.config` or `feature.config`. A config change rolls only its pod.
+
+Images: every push to main publishes `main` and `sha-<short sha>` of both
+images (`.github/workflows/docker.yml`), v* tags the release versions. The
+default tag is `main` with `pullPolicy: Always`; pin `image.tag` and
+`webImage.tag` to a `sha-…` for a reproducible install.
+
+```sh
+helm install arrakis deploy/helm/arrakis -n arrakis --create-namespace \
+  --set image.tag=sha-1234567 --set webImage.tag=sha-1234567
+kubectl -n arrakis get pods
+kubectl -n arrakis port-forward svc/arrakis-marketdata 50051
+arrakis marketdata stats --server http://127.0.0.1:50051
+```
+
+## The dashboards need the WebSockets in the browser
+
+The web pages open the services' `/ws` from the browser, so the browser must
+reach marketdata, pricing and feature, not only web. Either give each an
+ingress host (`ingress.hosts.*`; the web pod is then told `wss://<host>/ws`),
+or set the URLs yourself (`web.urls.*`), e.g. over port-forwards:
+
+```sh
+helm upgrade arrakis deploy/helm/arrakis -n arrakis --reuse-values \
+  --set web.urls.marketdata=ws://127.0.0.1:50051/ws \
+  --set web.urls.pricing=ws://127.0.0.1:50061/ws \
+  --set web.urls.feature=ws://127.0.0.1:50071/ws
+for s in marketdata:50051 pricing:50061 feature:50071 web:3000; do
+  kubectl -n arrakis port-forward svc/arrakis-${s%%:*} ${s##*:} & done
+open http://127.0.0.1:3000
+```
+
+## Values worth knowing
+
+| value | default | |
+|---|---|---|
+| `image.tag`, `webImage.tag` | `main` | pin a `sha-…` |
+| `marketdata.config` (and `pricing`, `feature`) | chart file | TOML text; marketdata's listen address is overridden |
+| `recorder.persistence.enabled` | `false` | `true` keeps recordings on a PVC (`size` 10Gi: LKE's smallest volume) |
+| `ingress.enabled`, `ingress.hosts.*`, `ingress.className`, `ingress.tls` | off | one host per service |
+| `*.resources` | requests + memory limits | no CPU limits (throttling hurts stream handling) |
+| `logLevel` | `info` | `RUST_LOG` |
+
+Pods run as uid 65532 with a read-only root filesystem and no capabilities.
+Every component is a single replica: market data owns its exchange
+connections, and two replicas would be two independent copies, not a
+shared state.

@@ -1,0 +1,37 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "arrakis.fullname" . }}
+  labels:
+    {{- include "arrakis.labels" (dict "root" $ "component" "ingress") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $name := list "web" "marketdata" "pricing" "feature" }}
+    {{- $host := index $.Values.ingress.hosts $name }}
+    {{- $values := index $.Values $name }}
+    {{- if and $host $values.enabled }}
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "arrakis.component" (dict "root" $ "component" $name) }}
+                port:
+                  number: {{ $values.port }}
+    {{- end }}
+    {{- end }}
+{{- end }}

@@ -16,6 +16,7 @@ on:
       - "Cargo.lock"
       - "web/**"
       - "deploy/**"
+      - "!deploy/helm/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 

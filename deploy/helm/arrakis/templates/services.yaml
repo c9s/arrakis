@@ -1,0 +1,105 @@
+{{- /*
+The three servers of the CLI image: market data (exchanges -> books, trades,
+klines, tickers), pricing and features (both read market data in-cluster).
+Each serves gRPC (HTTP/2), /ws, /healthz and /stats (HTTP/1.1) on one port.
+*/ -}}
+{{- $config := "/etc/arrakis/config" -}}
+{{- $md := include "arrakis.grpcUrl" (dict "root" $ "component" "marketdata" "port" .Values.marketdata.port) -}}
+{{- $servers := list
+  (dict "name" "marketdata" "values" .Values.marketdata "file" "marketdata.toml"
+        "args" (list "marketdata" "serve" "-c" (printf "%s/marketdata.toml" $config) "--listen" (printf "0.0.0.0:%v" .Values.marketdata.port)))
+  (dict "name" "pricing" "values" .Values.pricing "file" "pricing.toml"
+        "args" (list "pricing" "serve" "--server" $md "--listen" (printf "0.0.0.0:%v" .Values.pricing.port) (printf "%s/pricing.toml" $config)))
+  (dict "name" "feature" "values" .Values.feature "file" "features.toml"
+        "args" (list "feature" "serve" "--server" $md "--listen" (printf "0.0.0.0:%v" .Values.feature.port) (printf "%s/features.toml" $config)))
+-}}
+{{- range $s := $servers }}
+{{- if $s.values.enabled }}
+{{- $ctx := dict "root" $ "component" $s.name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "arrakis.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arrakis.selectorLabels" $ctx | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "arrakis.config" (dict "root" $ "value" $s.values.config "file" $s.file) | sha256sum }}
+        {{- with $.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "arrakis.podCommon" $ | nindent 6 }}
+      # SIGTERM closes streams and subscribers; nothing to flush.
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: {{ $s.name }}
+          image: {{ include "arrakis.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args:
+            {{- toYaml $s.args | nindent 12 }}
+          env:
+            - name: RUST_LOG
+              value: {{ $.Values.logLevel | quote }}
+            - name: NO_COLOR
+              value: "1"
+          ports:
+            - name: grpc
+              containerPort: {{ $s.values.port }}
+          startupProbe:
+            httpGet: { path: /healthz, port: grpc }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /healthz, port: grpc }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: grpc }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $s.values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: {{ $config }}
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "arrakis.fullname" $ }}-config
+            items:
+              - key: {{ $s.file }}
+                path: {{ $s.file }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+  {{- with $s.values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $s.values.service.type }}
+  selector:
+    {{- include "arrakis.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ $s.values.port }}
+      targetPort: grpc
+{{- end }}
+{{- end }}

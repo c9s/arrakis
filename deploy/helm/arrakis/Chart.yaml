@@ -1,0 +1,9 @@
+apiVersion: v2
+name: arrakis
+description: arrakis market data, pricing and feature services, the feature recorder and the web dashboards
+type: application
+version: 0.1.0
+appVersion: main
+home: https://github.com/c9s/arrakis
+sources:
+  - https://github.com/c9s/arrakis

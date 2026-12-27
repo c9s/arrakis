@@ -1,0 +1,120 @@
+# arrakis services on Kubernetes. Every service reads public market data
+# only: no API keys, no secrets.
+
+# The CLI image runs every service but the web dashboards.
+image:
+  repository: ghcr.io/c9s/arrakis
+  # `main` and `sha-<short sha>` are published on every push to main,
+  # release tags (e.g. `0.2.0`) on v* tags. Pin a sha in production.
+  tag: main
+  pullPolicy: Always
+
+webImage:
+  repository: ghcr.io/c9s/arrakis-web
+  tag: main
+  pullPolicy: Always
+
+imagePullSecrets: []
+
+# RUST_LOG for the Rust services.
+logLevel: info
+
+marketdata:
+  enabled: true
+  port: 50051
+  # The service's TOML ([sessions.*] and [marketdata]); empty: the chart's
+  # files/marketdata.toml (deploy/marketdata.toml). Its listen address is
+  # overridden: the pod listens on 0.0.0.0:<port>.
+  config: ""
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 384Mi }
+  service:
+    type: ClusterIP
+    annotations: {}
+
+pricing:
+  enabled: true
+  port: 50061
+  # empty: files/pricing.toml (deploy/pricing.toml)
+  config: ""
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 256Mi }
+  service:
+    type: ClusterIP
+    annotations: {}
+
+feature:
+  enabled: true
+  port: 50071
+  # empty: files/features.toml (deploy/features.toml). A change rolls the
+  # pod (config checksum); the systemd deploy reloads with SIGHUP instead.
+  config: ""
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 256Mi }
+  service:
+    type: ClusterIP
+    annotations: {}
+
+# Writes every feature topic to hourly gzip JSON lines (needs feature).
+recorder:
+  enabled: true
+  keepHours: 72
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 128Mi }
+  persistence:
+    # false: an emptyDir, lost with the pod. true: a PersistentVolumeClaim
+    # (on Linode LKE the smallest block storage volume is 10Gi).
+    enabled: false
+    storageClass: ""
+    size: 10Gi
+    existingClaim: ""
+
+web:
+  enabled: true
+  port: 3000
+  # The services' WebSockets as browsers reach them. Empty: derived from the
+  # ingress hosts below (wss://<host>/ws), else each page's own default.
+  urls:
+    marketdata: ""
+    pricing: ""
+    feature: ""
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 320Mi }
+  service:
+    type: ClusterIP
+    annotations: {}
+
+# One host per service; a host left empty gets no rule. Browsers open the
+# WebSockets themselves, so marketdata, pricing and feature need hosts as
+# well as web for the dashboards to work from outside the cluster.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    web: ""
+    marketdata: ""
+    pricing: ""
+    feature: ""
+  # e.g. [{ secretName: arrakis-tls, hosts: [md.example.com, ...] }]
+  tls: []
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+nodeSelector: {}
+tolerations: []
+affinity: {}

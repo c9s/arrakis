@@ -1,0 +1,78 @@
+{{- if .Values.web.enabled }}
+{{- $ctx := dict "root" $ "component" "web" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "arrakis.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arrakis.selectorLabels" $ctx | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "arrakis.podCommon" $ | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ .Values.webImage.repository }}:{{ .Values.webImage.tag }}
+          imagePullPolicy: {{ .Values.webImage.pullPolicy }}
+          env:
+            - name: PORT
+              value: {{ .Values.web.port | quote }}
+            {{- range $name, $env := dict "marketdata" "MARKETDATA_URL" "pricing" "PRICING_URL" "feature" "FEATURE_URL" }}
+            {{- with include "arrakis.browserUrl" (dict "root" $ "component" $name) }}
+            - name: {{ $env }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.web.port }}
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            # Next.js writes its cache here; the root filesystem is read-only.
+            - name: cache
+              mountPath: /app/.next/cache
+      volumes:
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+  {{- with .Values.web.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "arrakis.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.web.port }}
+      targetPort: http
+{{- end }}

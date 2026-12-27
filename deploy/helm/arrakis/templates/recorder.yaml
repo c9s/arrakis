@@ -1,0 +1,79 @@
+{{- if and .Values.recorder.enabled .Values.feature.enabled }}
+{{- $ctx := dict "root" $ "component" "recorder" }}
+{{- $p := .Values.recorder.persistence }}
+{{- if and $p.enabled (not $p.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $p.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  # One writer per volume: the old pod goes before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "arrakis.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arrakis.selectorLabels" $ctx | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "arrakis.podCommon" $ | nindent 6 }}
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: recorder
+          image: {{ include "arrakis.image" $ }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - feature
+            - record
+            - --server
+            - {{ include "arrakis.grpcUrl" (dict "root" $ "component" "feature" "port" .Values.feature.port) }}
+            - --out-dir
+            - /var/lib/arrakis-feature
+            - --keep-hours
+            - {{ .Values.recorder.keepHours | quote }}
+          env:
+            - name: RUST_LOG
+              value: {{ .Values.logLevel | quote }}
+            - name: NO_COLOR
+              value: "1"
+          resources:
+            {{- toYaml .Values.recorder.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/arrakis-feature
+      volumes:
+        - name: data
+          {{- if $p.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $p.existingClaim | default (include "arrakis.component" $ctx) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}
