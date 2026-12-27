@@ -90,6 +90,10 @@ systemctl edit arrakis-web     # [Service]
                                # Environment=MARKETDATA_URL=wss://md.example.com/ws
 ```
 
+The Features page needs no public hostname: the web server relays the
+feature service to browsers (`/api/features/stream`, Server-Sent Events) from
+`FEATURE_URL`, by default `ws://127.0.0.1:50071/ws` on the same host.
+
 ## GitHub settings
 
 Secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (private key),

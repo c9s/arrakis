@@ -10,6 +10,20 @@ MARKETDATA_URL=ws://127.0.0.1:50051/ws npm run dev
 npm run typecheck && npm test && npm run build
 ```
 
+## Features
+
+The Features page (`/features`) shows every topic of the feature service,
+grouped by feature: a table of each key's fields, status and age, and a chart
+of the value picked (or of that field for every key). The feature service has
+no public hostname, so the page reads `/api/features/stream`, which this
+server relays from `FEATURE_URL` (default `ws://127.0.0.1:50071/ws`) as
+Server-Sent Events, one upstream connection per open page. History is kept in
+the browser, as on the pricing pages (`src/lib/features/store.ts`).
+
+```sh
+FEATURE_URL=ws://127.0.0.1:50071/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
+```
+
 ## Pricing
 
 The Pricing pages (`/pricing`) read the pricing service's `/ws`, at

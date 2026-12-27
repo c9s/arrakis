@@ -1,0 +1,110 @@
+.main { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; }
+.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.top h1 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
+.top p { margin: 0; font-size: 12px; max-width: 760px; }
+.meta { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+
+.badge { padding: 1px 7px; border: 1px solid; border-radius: 3px; font-size: 11px; font-weight: 500; }
+.ready { color: var(--up); border-color: var(--up-line); background: #0f241c; }
+.warming { color: var(--muted); border-color: var(--line); background: var(--raised); }
+.stale { color: var(--down); border-color: #5a2a2e; background: #241214; }
+.readyText { color: var(--up); }
+.staleText { color: var(--down); }
+
+.body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .body { grid-template-columns: 1fr; } }
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px;
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  position: sticky;
+  top: 8px;
+}
+.search {
+  margin-bottom: 4px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.item:hover { background: var(--raised); }
+.itemActive, .itemActive:hover { background: var(--selected); border-left-color: var(--accent); }
+.itemName { font-weight: 500; }
+.itemMeta { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; }
+.placeholder { padding: 12px 8px; color: var(--muted); font-size: 12px; margin: 0; }
+.empty { display: grid; place-items: center; min-height: 40vh; color: var(--muted); }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-width: 0; }
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.title { margin: 0; font-size: 13px; font-weight: 600; }
+.title small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+
+.chart { padding: 8px 12px 4px; border-bottom: 1px solid var(--line); }
+.chartHead { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 4px; }
+.chartEmpty { display: grid; place-items: center; height: 220px; color: var(--muted); font-size: 12px; }
+.toggle { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); cursor: pointer; }
+
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.table th {
+  position: sticky;
+  top: 0;
+  padding: 6px 10px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.table td { padding: 3px 10px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.table tbody tr:hover { background: var(--raised); }
+.num { text-align: right !important; }
+.rowStale td { opacity: 0.55; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; border: 0; }
+.dot.ready { background: var(--up); }
+.dot.warming { background: var(--muted); }
+.dot.stale { background: var(--down); }
+
+.cell {
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  padding: 1px 4px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.cell:hover { border-color: var(--line); }
+.cellActive, .cellActive:hover { border-color: var(--accent); background: var(--selected); }
