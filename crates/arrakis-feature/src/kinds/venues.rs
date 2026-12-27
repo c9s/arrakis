@@ -197,7 +197,9 @@ mod tests {
                 "okx:spot".into(),
                 "bybit:spot".into(),
             ],
+            names: Vec::new(),
             interval: None,
+            every_ms: None,
         }
     }
 

@@ -85,7 +85,7 @@ bbgo の中核は callback と mutex で、この設計は数えきれない相�
 | [`arrakis-strategy`](crates/arrakis-strategy) | コンパイル時の戦略レジストリと組み込み戦略（`emacross`） |
 | [`arrakis-pricing`](crates/arrakis-pricing) | 板からの価格計算（I/O なし）：取引所横断の中央値と指数価格、マーク価格、TWD 換算、両側で一定額（1 万ドルなど）を約定させた平均価格、mid から 1% 以内の流動性総額、テイカー手数料込みの気配 |
 | [`arrakis-pricing-service`](crates/arrakis-pricing-service) | 価格計算のサービス化（独立プロセス）：マーケットデータを受け、価格を topic ごとに gRPC（`arrakis.pricing.v1`）と WebSocket で配信（まず snapshot、続いて連番付きの更新） |
-| [`arrakis-feature`](crates/arrakis-feature) | 特徴量エンジン（I/O なし）：板・約定・ローソク足、同一銘柄の取引所横断、特徴量の特徴量を扱うインクリメンタルな計算グラフ（スプレッド、マイクロプライス、板の厚み、約定フロー、実現ボラティリティ、EMA、ATR、取引所間プレミアム、取引所横断スプレッド、z スコア）；値は数値または名前付きフィールドのレコードとステータス；停止せずに設定を再読み込み（`arrakis feature run`、SIGHUP） |
+| [`arrakis-feature`](crates/arrakis-feature) | 特徴量エンジン（I/O なし）：板・約定・ローソク足、同一銘柄の取引所横断、特徴量の特徴量を扱うインクリメンタルな計算グラフ（31 種：板の形状・厚み・インパクトコスト・オーダーフロー・インバランス（OFI）・マイクロプライス；約定フロー・VPIN・Kyle の λ；RSI・MACD・ボリンジャーバンド・ストキャスティクス・リターン・レンジ／実現ボラティリティ・VWAP；取引所間プレミアム・横断スプレッド・リードラグ；ローリング統計・EWM・変化量・しきい値シグナル；複数特徴量の式と相関（銘柄・取引所で結合、例：無期限先物のベーシス））；値は数値または名前付きフィールドのレコードとステータス；停止せずに設定を再読み込み（`arrakis feature run`、SIGHUP） |
 | [`arrakis-feature-service`](crates/arrakis-feature-service) | 特徴量計算のサービス化（独立プロセス）：マーケットデータを受け、特徴量を topic ごとに gRPC（`arrakis.feature.v1`）と WebSocket で配信（まず snapshot、続いて連番付きの更新；設定の再読み込みで topic も増減）；記録はクライアント（`arrakis feature record`） |
 | [`arrakis`](crates/arrakis) | コマンドラインツール：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats`、`pricing run`/`serve` |
 

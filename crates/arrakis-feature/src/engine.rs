@@ -18,6 +18,8 @@ struct Slot {
     fingerprint: u64,
     inputs: Vec<Source>,
     every_ms: Option<i64>,
+    /// Its own `min_interval_ms`, else the plan's.
+    min_interval_ms: Option<i64>,
     schema: Schema,
     node: Box<dyn Node>,
     /// An input asked for a compute that has not happened yet.
@@ -91,6 +93,7 @@ impl FeatureEngine {
             topic,
             inputs,
             every_ms,
+            min_interval_ms,
             schema,
             fingerprint,
             node,
@@ -98,11 +101,13 @@ impl FeatureEngine {
         } in plan.nodes
         {
             let every_ms = every_ms.map(|e| e as i64);
+            let min_interval_ms = min_interval_ms.map(|m| m as i64);
             match old.remove(&topic) {
                 Some(mut slot) if slot.fingerprint == fingerprint => {
                     // Same node: its inputs are the same topics, but feature
                     // inputs may have moved in the new order.
                     slot.inputs = inputs;
+                    slot.min_interval_ms = min_interval_ms;
                     changes.kept += 1;
                     self.slots.push(slot);
                     continue;
@@ -116,6 +121,7 @@ impl FeatureEngine {
                 fingerprint,
                 inputs,
                 every_ms,
+                min_interval_ms,
                 schema,
                 node,
                 dirty: true,
@@ -320,7 +326,11 @@ impl FeatureEngine {
                 Some(_) => Some(s.next_tick.unwrap_or(Timestamp::from_millis(0))),
                 None if s.dirty => Some(
                     s.computed_at
-                        .map(|t| Timestamp::from_millis(t.as_millis() + self.min_interval_ms))
+                        .map(|t| {
+                            Timestamp::from_millis(
+                                t.as_millis() + s.min_interval_ms.unwrap_or(self.min_interval_ms),
+                            )
+                        })
                         .unwrap_or(Timestamp::from_millis(0)),
                 ),
                 None => None,
@@ -342,10 +352,8 @@ impl FeatureEngine {
                     next.as_millis() <= t
                 }
                 None => {
-                    slot.dirty
-                        && slot
-                            .computed_at
-                            .is_none_or(|at| t - at.as_millis() >= self.min_interval_ms)
+                    let min = slot.min_interval_ms.unwrap_or(self.min_interval_ms);
+                    slot.dirty && slot.computed_at.is_none_or(|at| t - at.as_millis() >= min)
                 }
             };
             if !due {

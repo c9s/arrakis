@@ -307,7 +307,9 @@ mod tests {
         Instance {
             key: "binance:spot:BTCUSDT".into(),
             venues: Vec::new(),
+            names: Vec::new(),
             interval: None,
+            every_ms: None,
         }
     }
 }

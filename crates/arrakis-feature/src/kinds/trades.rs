@@ -236,7 +236,9 @@ mod tests {
         let instance = Instance {
             key: "k".into(),
             venues: Vec::new(),
+            names: Vec::new(),
             interval: None,
+            every_ms: None,
         };
         let mut node = TradeFlow::build(&params, &instance).unwrap();
         assert_eq!(compute(&mut *node, 0).status, Status::Warming);

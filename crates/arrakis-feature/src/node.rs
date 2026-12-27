@@ -100,6 +100,11 @@ pub enum Shape {
     /// Another feature's number (`of = "name"` or `"name.field"`): a node
     /// per key of that feature, one input.
     Feature,
+    /// Several features by name (`of = { a = "x.mid", b = "y" }`): a node
+    /// per key they meet on (equal keys, or a symbol and a market key of
+    /// that symbol; `@venue` reads one venue's keys as symbols), an input
+    /// per name, sorted ([`Instance::names`]).
+    Features,
 }
 
 /// Who a node is built for.
@@ -110,9 +115,14 @@ pub struct Instance {
     /// For [`Shape::AcrossVenues`]: the venue of each input slot
     /// (`binance:spot`); empty otherwise.
     pub venues: Vec<String>,
+    /// For [`Shape::Features`]: the name of each input slot, as the config
+    /// gives them (`of = { a = "...", b = "..." }`, sorted); empty otherwise.
+    pub names: Vec<String>,
     /// For [`Shape::Market`] and [`Shape::AcrossVenues`] with
     /// [`Channel::KLine`]: the kline interval.
     pub interval: Option<arrakis_types::Interval>,
+    /// Its timer, if it has one (the config's `every_ms`, or the kind's).
+    pub every_ms: Option<u64>,
 }
 
 /// A kind of feature that the config can name (`kind = "..."`).

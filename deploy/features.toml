@@ -16,7 +16,7 @@ symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
 [[features]]
 name = "micro"
 kind = "microprice"
-venues = ["binance:spot", "okx:spot"]
+venues = ["binance:spot", "okx:spot", "binance:usdt_futures"]
 symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
 
 [[features]]
@@ -74,3 +74,159 @@ name = "binance_premium_z"
 kind = "zscore"
 of = "premium.binance:spot"
 window = 300
+
+# ---- Smoothing and signals on the features above -------------------------
+
+[[features]]
+name = "spread_ewm"
+kind = "ewm"
+of = "spread"
+half_life_ms = 60000
+
+[[features]]
+name = "premium_signal"             # 1 / -1 while Binance is 2 sd rich / cheap
+kind = "threshold"
+of = "binance_premium_z"
+high = 2.0
+low = -2.0
+exit_high = 0.5
+exit_low = -0.5
+
+# ---- Microstructure --------------------------------------------------------
+
+[[features]]
+name = "ofi"
+kind = "ofi"
+venues = ["binance:spot", "binance:usdt_futures", "okx:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+window_ms = 10000
+
+[[features]]
+name = "ofi_stats"
+kind = "rolling"
+of = "ofi.normalized"
+window = 900                        # 15 minutes of seconds
+
+[[features]]
+name = "impact"
+kind = "impact_bps"
+venues = ["binance:spot", "binance:usdt_futures", "okx:spot", "bybit:spot", "coinbase:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+notionals = [10000, 100000, 1000000]
+
+[[features]]
+name = "shape"
+kind = "book_shape"
+venues = ["binance:spot", "binance:usdt_futures"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+levels = 20
+
+[[features]]
+name = "vpin"
+kind = "vpin"
+venues = ["binance:spot", "binance:usdt_futures"]
+symbols = ["BTCUSDT", "ETHUSDT"]
+bucket_notional = 250000            # USDT
+buckets = 50
+
+[[features]]
+name = "vpin_alt"
+kind = "vpin"
+venues = ["binance:spot", "binance:usdt_futures"]
+symbols = ["SOLUSDT", "XRPUSDT"]
+bucket_notional = 50000
+buckets = 50
+
+[[features]]
+name = "kyle"
+kind = "kyle_lambda"
+venues = ["binance:spot", "binance:usdt_futures"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+bins = 120                          # 10 minutes of 5 s bins
+
+# ---- Across venues and instruments ---------------------------------------
+
+[[features]]
+name = "basis"                      # Binance perpetual over spot, bps
+kind = "expr"
+of = { perp = "micro.mid@binance:usdt_futures", spot = "micro.mid@binance:spot" }
+expr = "(perp - spot) / spot * 1e4"
+
+[[features]]
+name = "basis_stats"
+kind = "rolling"
+of = "basis"
+window = 900
+
+[[features]]
+name = "leadlag"                    # who moves first, against Binance spot
+kind = "lead_lag"
+venues = ["binance:spot", "binance:usdt_futures", "okx:spot", "bybit:spot", "bitget:spot", "coinbase:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+every_ms = 250                      # 1 s sampling sees every venue move in the same second
+window = 1200                       # 5 minutes
+max_lag = 8                         # up to 2 s either way
+
+[[features]]
+name = "beta_btc"                   # each major's moves against BTC's
+kind = "correlation"
+of = { x = "micro.mid@binance:spot:BTCUSDT", y = "micro.mid@binance:spot" }
+changes = true
+window = 900
+
+# ---- Klines: Binance spot, 1 minute ----------------------------------------
+
+[[features]]
+name = "rsi_1m"
+kind = "rsi"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 14
+
+[[features]]
+name = "macd_1m"
+kind = "macd"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+
+[[features]]
+name = "bb_1m"
+kind = "bollinger"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 20
+k = 2.0
+
+[[features]]
+name = "ret_1m"
+kind = "returns"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+windows = [1, 5, 15, 60]
+
+[[features]]
+name = "rangevol_1m"
+kind = "range_vol"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 60
+
+[[features]]
+name = "vwap_1m"
+kind = "kline_vwap"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"
+window = 60
+
+[[features]]
+name = "stoch_1m"
+kind = "stochastic"
+venues = ["binance:spot"]
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]
+interval = "1m"

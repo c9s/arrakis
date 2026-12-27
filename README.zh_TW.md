@@ -85,7 +85,7 @@ bbgo 的核心是 callback 加 mutex，這套設計撐過了無數行情。但�
 | [`arrakis-strategy`](crates/arrakis-strategy) | 編譯期策略註冊表與內建策略（`emacross`） |
 | [`arrakis-pricing`](crates/arrakis-pricing) | 由 order book 計算價格，不含 I/O：跨交易所中位數價與指數價、mark price、TWD 換算、兩側吃下固定金額（如一萬美元）的成交均價、mid 上下 1% 內的流動性總值、扣除 taker fee 後的報價 |
 | [`arrakis-pricing-service`](crates/arrakis-pricing-service) | 定價即服務，獨立 process：行情進，價格以 topic 經 gRPC（`arrakis.pricing.v1`）與 WebSocket 出（先送 snapshot，再送有序號的更新） |
-| [`arrakis-feature`](crates/arrakis-feature) | Feature engine，不含 I/O：在 order book、成交、K 線、同一幣對跨交易所，以及 feature 之上再算 feature 的增量計算圖（價差、microprice、盤口深度、成交流向、已實現波動率、EMA、ATR、跨所溢價、跨所價差、z-score）；值為數字或具名欄位的 record，帶狀態；不停機重新載入設定（`arrakis feature run`，SIGHUP） |
+| [`arrakis-feature`](crates/arrakis-feature) | Feature engine，不含 I/O：在 order book、成交、K 線、同一幣對跨交易所，以及 feature 之上再算 feature 的增量計算圖（31 種：盤口形狀、深度、衝擊成本、訂單流失衡（OFI）、microprice；成交流向、VPIN、Kyle's lambda；RSI、MACD、布林通道、KD、報酬率、區間與已實現波動率、VWAP；跨所溢價、跨所價差、領先落後；滾動統計、EWM、變化量、門檻訊號；多個 feature 的公式與相關係數，依幣對或交易所對齊，例如永續基差）；值為數字或具名欄位的 record，帶狀態；不停機重新載入設定（`arrakis feature run`，SIGHUP） |
 | [`arrakis-feature-service`](crates/arrakis-feature-service) | Feature 即服務，獨立 process：行情進，feature 以 topic 經 gRPC（`arrakis.feature.v1`）與 WebSocket 出（先送 snapshot，再送有序號的更新；重新載入設定時 topic 跟著增減）；錄製由 client 負責（`arrakis feature record`） |
 | [`arrakis`](crates/arrakis) | 命令列工具：`run`、`check`、`strategies`、`marketdata serve`/`tail`/`topics`/`stats`、`pricing run`/`serve` |
 

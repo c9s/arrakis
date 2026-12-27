@@ -93,14 +93,34 @@ fn every_built_in_kind_is_registered_once() {
     let names: Vec<&str> = registered().iter().map(|k| k.name).collect();
     for kind in [
         "atr",
+        "bollinger",
         "book_depth",
+        "book_shape",
+        "change",
+        "correlation",
         "cross_spread",
         "ema",
+        "ewm",
+        "expr",
+        "impact_bps",
+        "kline_vwap",
+        "kyle_lambda",
+        "lead_lag",
+        "macd",
         "microprice",
+        "ofi",
+        "range_vol",
         "realized_vol",
+        "returns",
+        "rolling",
+        "rsi",
+        "sma",
         "spread_bps",
+        "stochastic",
+        "threshold",
         "trade_flow",
         "venue_premium",
+        "vpin",
         "zscore",
     ] {
         assert!(names.contains(&kind), "{kind} missing from {names:?}");
@@ -435,5 +455,242 @@ fn the_deployed_config_plans() {
     // Checked here so a bad deploy/features.toml fails CI, not a reload on
     // the host (which would keep the previous config).
     let plan = plan(include_str!("../../../deploy/features.toml"));
-    assert!(plan.topics().any(|t| t == "feature:premium:BTCUSDT"));
+    for topic in [
+        "feature:premium:BTCUSDT",
+        "feature:basis:BTCUSDT",
+        "feature:beta_btc:ETHUSDT",
+        "feature:leadlag:SOLUSDT",
+        "feature:impact:coinbase:spot:BTCUSDT",
+        "feature:premium_signal:BTCUSDT",
+    ] {
+        assert!(plan.topics().any(|t| t == topic), "{topic} not planned");
+    }
+}
+
+#[test]
+fn several_features_meet_on_their_keys() {
+    let plan = plan(
+        r#"
+        [[features]]
+        name = "micro"
+        kind = "microprice"
+        venues = ["binance:spot", "binance:usdt_futures", "okx:spot"]
+        symbols = ["BTCUSDT", "ETHUSDT"]
+
+        [[features]]
+        name = "premium"
+        kind = "venue_premium"
+        venues = ["binance:spot", "okx:spot"]
+        symbols = ["BTCUSDT"]
+
+        # Venue keys as symbols: one node per symbol.
+        [[features]]
+        name = "basis"
+        kind = "expr"
+        of = { perp = "micro.mid@binance:usdt_futures", spot = "micro.mid@binance:spot" }
+        expr = "(perp - spot) / spot * 1e4"
+
+        # A market key meets a symbol key: one node per market of BTCUSDT.
+        [[features]]
+        name = "lean"
+        kind = "expr"
+        of = { m = "micro.imbalance", p = "premium.median" }
+        expr = "m * p"
+        "#,
+    );
+    let topics: Vec<&str> = plan.topics().collect();
+    assert!(topics.contains(&"feature:basis:BTCUSDT"));
+    assert!(topics.contains(&"feature:basis:ETHUSDT"));
+    assert!(topics.contains(&"feature:lean:binance:spot:BTCUSDT"));
+    assert!(topics.contains(&"feature:lean:okx:spot:BTCUSDT"));
+    assert!(topics.contains(&"feature:lean:binance:usdt_futures:BTCUSDT"));
+    assert!(
+        !topics
+            .iter()
+            .any(|t| t.starts_with("feature:lean:") && t.ends_with("ETHUSDT"))
+    );
+}
+
+#[test]
+fn an_expression_computes_from_both_books() {
+    let mut engine = FeatureEngine::new(plan(
+        r#"
+        min_interval_ms = 0
+        [[features]]
+        name = "micro"
+        kind = "microprice"
+        venues = ["binance:spot", "binance:usdt_futures"]
+        symbols = ["BTCUSDT"]
+
+        [[features]]
+        name = "basis"
+        kind = "expr"
+        of = { perp = "micro.mid@binance:usdt_futures", spot = "micro.mid@binance:spot" }
+        expr = "(perp - spot) / spot * 1e4"
+        "#,
+    ));
+    let basis = "feature:basis:BTCUSDT";
+    engine.apply_book(&topic("binance:spot:depth:BTCUSDT"), &snapshot(99.0, 101.0));
+    let updates = engine.take_updates(at(0));
+    assert_eq!(find(&updates, basis).unwrap().status, Status::Warming);
+    engine.apply_book(
+        &topic("binance:usdt_futures:depth:BTCUSDT"),
+        &snapshot(100.0, 102.0),
+    );
+    let updates = engine.take_updates(at(1));
+    let x = find(&updates, basis).unwrap().number(None).unwrap();
+    assert!((x - 100.0).abs() < 1e-9, "{x}");
+}
+
+#[test]
+fn several_feature_mistakes_are_refused() {
+    let base = r#"
+        [[features]]
+        name = "micro"
+        kind = "microprice"
+        venues = ["binance:spot"]
+        symbols = ["BTCUSDT"]
+    "#;
+    let err = |extra: &str| plan_err(&format!("{base}{extra}"));
+    assert!(
+        err(r#"
+        [[features]]
+        name = "e"
+        kind = "expr"
+        of = "micro.mid"
+        expr = "a"
+    "#)
+        .contains("several features")
+    );
+    assert!(
+        err(r#"
+        [[features]]
+        name = "z"
+        kind = "zscore"
+        of = { a = "micro.mid" }
+    "#)
+        .contains("one feature")
+    );
+    assert!(
+        err(r#"
+        [[features]]
+        name = "e"
+        kind = "expr"
+        of = { a = "micro.mid", b = "micro.nope" }
+        expr = "a + b"
+    "#)
+        .contains("no field")
+    );
+    assert!(
+        err(r#"
+        [[features]]
+        name = "e"
+        kind = "expr"
+        of = { a = "micro.mid@okx:spot" }
+        expr = "a"
+    "#)
+        .contains("has no venue")
+    );
+    assert!(
+        err(r#"
+        [[features]]
+        name = "e"
+        kind = "expr"
+        of = { a = "micro.mid", b = "f" }
+        expr = "a + b"
+
+        [[features]]
+        name = "f"
+        kind = "expr"
+        of = { a = "e" }
+        expr = "a"
+    "#)
+        .contains("cycle")
+    );
+}
+
+#[test]
+fn a_feature_may_have_its_own_min_interval() {
+    let mut engine = FeatureEngine::new(plan(
+        r#"
+        min_interval_ms = 1000
+        [[features]]
+        name = "spread"
+        kind = "spread_bps"
+        venues = ["binance:spot"]
+        symbols = ["BTCUSDT"]
+
+        [[features]]
+        name = "fast"
+        kind = "spread_bps"
+        venues = ["binance:spot"]
+        symbols = ["BTCUSDT"]
+        min_interval_ms = 0
+        "#,
+    ));
+    let book = topic("binance:spot:depth:BTCUSDT");
+    let fast = "feature:fast:binance:spot:BTCUSDT";
+    engine.apply_book(&book, &snapshot(99.0, 101.0));
+    assert_eq!(engine.take_updates(at(0)).len(), 2);
+    engine.apply_book(&book, &snapshot(99.5, 100.5));
+    let updates = engine.take_updates(at(10));
+    assert!(find(&updates, fast).is_some());
+    assert!(find(&updates, SPREAD).is_none());
+    assert_eq!(engine.next_due(), Some(at(1000)));
+}
+
+#[test]
+fn one_exact_key_meets_every_key() {
+    let plan = plan(
+        r#"
+        [[features]]
+        name = "micro"
+        kind = "microprice"
+        venues = ["binance:spot", "okx:spot"]
+        symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+
+        [[features]]
+        name = "beta"
+        kind = "correlation"
+        of = { x = "micro.mid@binance:spot:BTCUSDT", y = "micro.mid@binance:spot" }
+        changes = true
+        "#,
+    );
+    let beta: Vec<&str> = plan
+        .topics()
+        .filter(|t| t.starts_with("feature:beta:"))
+        .collect();
+    assert_eq!(
+        beta,
+        [
+            "feature:beta:BTCUSDT",
+            "feature:beta:ETHUSDT",
+            "feature:beta:SOLUSDT"
+        ]
+    );
+}
+
+#[test]
+fn a_venue_the_server_lacks_leaves_its_joins_out() {
+    let text = r#"
+        [[features]]
+        name = "micro"
+        kind = "microprice"
+        venues = ["binance:spot", "binance:usdt_futures"]
+        symbols = ["BTCUSDT"]
+
+        [[features]]
+        name = "basis"
+        kind = "expr"
+        of = { perp = "micro.mid@binance:usdt_futures", spot = "micro.mid@binance:spot" }
+        expr = "perp - spot"
+    "#;
+    let plan = config(text)
+        .plan_with(|t| !t.to_string().starts_with("binance:usdt_futures"))
+        .expect("plans without futures");
+    assert!(!plan.topics().any(|t| t.starts_with("feature:basis:")));
+    assert!(
+        plan.topics()
+            .any(|t| t == "feature:micro:binance:spot:BTCUSDT")
+    );
 }

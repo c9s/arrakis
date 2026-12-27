@@ -33,7 +33,7 @@
 //! Features may read features defined anywhere in the file; the plan
 //! orders nodes so each comes after what it reads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -73,15 +73,59 @@ pub struct FeatureSpec {
     /// For kinds on klines.
     #[serde(default)]
     pub interval: Option<Interval>,
-    /// For kinds on another feature: `name`, or `name.field` of a record.
+    /// For kinds on another feature: `name`, or `name.field` of a record,
+    /// either followed by `@venue` to read only that venue's keys (as
+    /// symbols), or by `@<key>` to read that one key, which then meets every
+    /// key of the other inputs. For
+    /// kinds on several features: a table of them by name
+    /// (`of = { spot = "micro.mid@binance:spot", perp = "micro.mid@binance:usdt_futures" }`).
     #[serde(default)]
-    pub of: Option<String>,
+    pub of: Option<Of>,
     /// Compute on this timer (aligned to the epoch) instead of on input;
     /// kinds may have their own default.
     #[serde(default)]
     pub every_ms: Option<u64>,
+    /// For this feature, in place of the file's `min_interval_ms`.
+    #[serde(default)]
+    pub min_interval_ms: Option<u64>,
     #[serde(flatten)]
     pub params: toml::Table,
+}
+
+/// What a feature on features reads: `of = "name.field"`, or
+/// `of = { a = "...", b = "..." }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Of {
+    One(String),
+    /// By the name the kind (an expression) calls each, sorted.
+    Named(BTreeMap<String, String>),
+}
+
+impl Of {
+    /// Every reference, sorted by name (one: named "").
+    fn refs(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::One(r) => vec![("", r.as_str())],
+            Self::Named(m) => m.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
+        }
+    }
+}
+
+/// One reference: `name[.field][@venue]`.
+struct Ref<'a> {
+    name: &'a str,
+    field: Option<&'a str>,
+    venue: Option<&'a str>,
+}
+
+fn parse_ref(text: &str) -> Ref<'_> {
+    let (rest, venue) = match text.split_once('@') {
+        Some((r, v)) => (r, Some(v)),
+        None => (text, None),
+    };
+    let (name, field) = split_of(rest);
+    Ref { name, field, venue }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -116,6 +160,8 @@ pub struct NodePlan {
     pub inputs: Vec<Source>,
     /// Its timer, if it has one.
     pub every_ms: Option<u64>,
+    /// Its own limit on computes from input, if the config gives one.
+    pub min_interval_ms: Option<u64>,
     pub schema: Schema,
     /// Same kind, settings and inputs (all the way up): same fingerprint.
     /// A reconfigured engine keeps a node, and its state, only if this
@@ -215,6 +261,7 @@ impl FeatureConfig {
                     kind,
                     inputs,
                     every_ms,
+                    min_interval_ms: spec.min_interval_ms,
                     schema: node.schema(),
                     fingerprint: hasher.finish(),
                     node,
@@ -271,7 +318,9 @@ impl FeatureConfig {
                                 let instance = Instance {
                                     key: format!("{venue}:{symbol}"),
                                     venues: Vec::new(),
+                                    names: Vec::new(),
                                     interval,
+                                    every_ms,
                                 };
                                 let key = instance.key.clone();
                                 mine.push(make(
@@ -286,13 +335,15 @@ impl FeatureConfig {
                             let instance = Instance {
                                 key: symbol.clone(),
                                 venues,
+                                names: Vec::new(),
                                 interval,
+                                every_ms,
                             };
                             mine.push(make(symbol.clone(), instance, inputs, &mut nodes)?);
                         }
                     }
                 }
-                Shape::Feature => {
+                Shape::Feature | Shape::Features => {
                     if !spec.venues.is_empty()
                         || !spec.symbols.is_empty()
                         || spec.interval.is_some()
@@ -302,46 +353,50 @@ impl FeatureConfig {
                             spec.name, kind.name
                         )));
                     }
-                    let of = spec.of.as_deref().expect("checked by order");
-                    let (name, field) = split_of(of);
-                    for &up in built.get(name).map(Vec::as_slice).unwrap_or_default() {
-                        let schema = &nodes[up].schema;
-                        let field = match (schema, field) {
-                            (Schema::Scalar, None) => None,
-                            (Schema::Scalar, Some(f)) => {
-                                return Err(invalid(format!(
-                                    "feature {:?}: {name:?} is a number, it has no field {f:?}",
-                                    spec.name
-                                )));
-                            }
-                            (Schema::Record(fields), None) => {
-                                return Err(invalid(format!(
-                                    "feature {:?}: {name:?} is a record: read one field ({})",
-                                    spec.name,
-                                    fields.iter().map(|f| format!("{name}.{f}")).collect::<Vec<_>>().join(", ")
-                                )));
-                            }
-                            (Schema::Record(fields), Some(f)) => Some(schema.field(f).ok_or_else(|| {
-                                invalid(format!(
-                                    "feature {:?}: {name:?} ({}) has no field {f:?} (fields: {})",
-                                    spec.name,
-                                    nodes[up].key,
-                                    fields.join(", ")
-                                ))
-                            })?),
-                        };
+                    let of = spec.of.as_ref().expect("checked by order");
+                    let refs = match (kind.shape, of) {
+                        (Shape::Feature, Of::One(_)) | (Shape::Features, Of::Named(_)) => of.refs(),
+                        (Shape::Feature, Of::Named(_)) => {
+                            return Err(invalid(format!(
+                                "feature {:?}: kind {} reads one feature: give `of = \"name.field\"`",
+                                spec.name, kind.name
+                            )));
+                        }
+                        _ => {
+                            return Err(invalid(format!(
+                                "feature {:?}: kind {} reads several features: give `of = {{ a = \"name.field\", ... }}`",
+                                spec.name, kind.name
+                            )));
+                        }
+                    };
+                    // Per input: (join key, node, field) of each node it reads.
+                    let mut sides = Vec::with_capacity(refs.len());
+                    for &(label, text) in &refs {
+                        if kind.shape == Shape::Features
+                            && (label.is_empty()
+                                || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                                || label.starts_with(|c: char| c.is_ascii_digit()))
+                        {
+                            return Err(invalid(format!(
+                                "feature {:?}: input name {label:?}: use letters, digits and _",
+                                spec.name
+                            )));
+                        }
+                        sides.push(resolve(&spec.name, text, &self.features, &built, &nodes)?);
+                    }
+                    let names: Vec<String> = match kind.shape {
+                        Shape::Features => refs.iter().map(|(l, _)| l.to_string()).collect(),
+                        _ => Vec::new(),
+                    };
+                    for (key, inputs) in join(&sides) {
                         let instance = Instance {
-                            key: nodes[up].key.clone(),
+                            key: key.clone(),
                             venues: Vec::new(),
+                            names: names.clone(),
                             interval: None,
+                            every_ms,
                         };
-                        let key = instance.key.clone();
-                        mine.push(make(
-                            key,
-                            instance,
-                            vec![Source::Feature { node: up, field }],
-                            &mut nodes,
-                        )?);
+                        mine.push(make(key, instance, inputs, &mut nodes)?);
                     }
                 }
             }
@@ -382,7 +437,7 @@ impl FeatureConfig {
                         .join(", ")
                 )));
             };
-            if kind.shape == Shape::Feature && spec.of.is_none() {
+            if matches!(kind.shape, Shape::Feature | Shape::Features) && spec.of.is_none() {
                 return Err(invalid(format!(
                     "feature {:?}: kind {} reads another feature: give `of`",
                     spec.name, kind.name
@@ -390,24 +445,29 @@ impl FeatureConfig {
             }
         }
         // Kahn's algorithm, taking the first ready feature in config order.
-        let reads = |i: usize| -> Result<Option<usize>, ConfigError> {
+        let reads = |i: usize| -> Result<Vec<usize>, ConfigError> {
             let Some(of) = &self.features[i].of else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
-            let (name, _) = split_of(of);
-            index.get(name).copied().map(Some).ok_or_else(|| {
-                invalid(format!(
-                    "feature {:?} reads {name:?}, which is not defined",
-                    self.features[i].name
-                ))
-            })
+            of.refs()
+                .into_iter()
+                .map(|(_, text)| {
+                    let name = parse_ref(text).name;
+                    index.get(name).copied().ok_or_else(|| {
+                        invalid(format!(
+                            "feature {:?} reads {name:?}, which is not defined",
+                            self.features[i].name
+                        ))
+                    })
+                })
+                .collect()
         };
         let mut done = vec![false; self.features.len()];
         let mut order = Vec::with_capacity(self.features.len());
         while order.len() < self.features.len() {
             let mut next = None;
             for i in 0..self.features.len() {
-                if !done[i] && reads(i)?.is_none_or(|up| done[up]) {
+                if !done[i] && reads(i)?.iter().all(|&up| done[up]) {
                     next = Some(i);
                     break;
                 }
@@ -427,6 +487,138 @@ impl FeatureConfig {
         }
         Ok(order)
     }
+}
+
+/// The nodes one reference reads, each with the key it joins on (its own
+/// key, or with `@venue` the symbol after that venue) and the field.
+fn resolve(
+    feature: &str,
+    text: &str,
+    specs: &[FeatureSpec],
+    built: &HashMap<&str, Vec<usize>>,
+    nodes: &[NodePlan],
+) -> Result<Vec<(String, Source)>, ConfigError> {
+    let Ref { name, field, venue } = parse_ref(text);
+    let mut out = Vec::new();
+    for &up in built.get(name).map(Vec::as_slice).unwrap_or_default() {
+        let node = &nodes[up];
+        let key = match venue {
+            None => node.key.clone(),
+            // One exact key: meets every key of the other inputs.
+            Some(v) if node.key == v => String::new(),
+            Some(v) => match node.key.strip_prefix(v).and_then(|k| k.strip_prefix(':')) {
+                Some(symbol) if !symbol.contains(':') => symbol.to_owned(),
+                _ => continue,
+            },
+        };
+        let schema = &node.schema;
+        let field = match (schema, field) {
+            (Schema::Scalar, None) => None,
+            (Schema::Scalar, Some(f)) => {
+                return Err(invalid(format!(
+                    "feature {feature:?}: {name:?} is a number, it has no field {f:?}"
+                )));
+            }
+            (Schema::Record(fields), None) => {
+                return Err(invalid(format!(
+                    "feature {feature:?}: {name:?} is a record: read one field ({})",
+                    fields
+                        .iter()
+                        .map(|f| format!("{name}.{f}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            (Schema::Record(fields), Some(f)) => Some(schema.field(f).ok_or_else(|| {
+                invalid(format!(
+                    "feature {feature:?}: {name:?} ({}) has no field {f:?} (fields: {})",
+                    node.key,
+                    fields.join(", ")
+                ))
+            })?),
+        };
+        out.push((key, Source::Feature { node: up, field }));
+    }
+    // A venue the feature read does not list is a mistake; one it lists
+    // whose markets the server lacks (`plan_with`) just has no keys here.
+    if out.is_empty()
+        && let Some(v) = venue
+        && let Some(up) = specs.iter().find(|s| s.name == name)
+        && !up.venues.is_empty()
+        && !up.venues.iter().any(|u| {
+            v == u
+                || v.strip_prefix(u.as_str())
+                    .is_some_and(|k| k.starts_with(':'))
+        })
+    {
+        return Err(invalid(format!(
+            "feature {feature:?}: {name:?} has no venue {v:?} (venues: {})",
+            up.venues.join(", ")
+        )));
+    }
+    Ok(out)
+}
+
+/// The keys several inputs meet on, each with one node per input in order.
+/// A key `BTCUSDT` meets itself and any market key of that symbol
+/// (`binance:spot:BTCUSDT`); the result takes the market key when an input
+/// has one. An empty key (a reference to one exact key) meets every key.
+/// Keys some input cannot meet are left out.
+fn join(sides: &[Vec<(String, Source)>]) -> Vec<(String, Vec<Source>)> {
+    let Some(first) = sides.first() else {
+        return Vec::new();
+    };
+    if sides.len() == 1 {
+        return first
+            .iter()
+            .map(|(k, s)| (k.clone(), vec![s.clone()]))
+            .collect();
+    }
+    let symbol_of = |k: &str| k.rsplit(':').next().unwrap_or(k).to_owned();
+    // Candidate keys, in the order the inputs give them: the most specific
+    // form of each.
+    let mut candidates: Vec<String> = Vec::new();
+    for side in sides {
+        for (k, _) in side {
+            if !k.is_empty() && !candidates.contains(k) {
+                candidates.push(k.clone());
+            }
+        }
+    }
+    let market: Vec<&String> = candidates.iter().filter(|k| k.contains(':')).collect();
+    let keys: Vec<String> = if market.is_empty() {
+        candidates.clone()
+    } else {
+        // Symbols with no market key of their own still stand alone.
+        let mut keys: Vec<String> = market.iter().map(|k| (*k).clone()).collect();
+        for k in &candidates {
+            if !k.contains(':') && !market.iter().any(|m| symbol_of(m) == *k) {
+                keys.push(k.clone());
+            }
+        }
+        keys
+    };
+    let mut out = Vec::new();
+    'keys: for key in keys {
+        let symbol = symbol_of(&key);
+        let mut inputs = Vec::with_capacity(sides.len());
+        for side in sides {
+            let found = side
+                .iter()
+                .find(|(k, _)| *k == key)
+                .or_else(|| {
+                    side.iter()
+                        .find(|(k, _)| !k.is_empty() && !k.contains(':') && *k == symbol)
+                })
+                .or_else(|| side.iter().find(|(k, _)| k.is_empty()));
+            match found {
+                Some((_, s)) => inputs.push(s.clone()),
+                None => continue 'keys,
+            }
+        }
+        out.push((key, inputs));
+    }
+    out
 }
 
 fn split_of(of: &str) -> (&str, Option<&str>) {

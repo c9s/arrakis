@@ -27,6 +27,7 @@ pub fn kinds() {
             Shape::Market(_) => "market",
             Shape::AcrossVenues(_) => "across venues",
             Shape::Feature => "of a feature",
+            Shape::Features => "of features",
         };
         println!("{:<14} {:<14} {}", k.name, shape, k.description);
     }

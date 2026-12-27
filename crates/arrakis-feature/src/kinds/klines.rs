@@ -246,7 +246,9 @@ mod tests {
         let instance = Instance {
             key: "k".into(),
             venues: Vec::new(),
+            names: Vec::new(),
             interval: Some(Interval::M1),
+            every_ms: None,
         };
         let mut node = RealizedVol::build(&WindowParams { window: 2 }, &instance).unwrap();
         assert_eq!(node.warmup(), 3);
@@ -268,7 +270,9 @@ mod tests {
         let instance = Instance {
             key: "k".into(),
             venues: Vec::new(),
+            names: Vec::new(),
             interval: Some(Interval::M1),
+            every_ms: None,
         };
         let mut node = Ema::build(&WindowParams { window: 2 }, &instance).unwrap();
         node.on_input(0, Input::KLine(&kline(0, 10.0)));
