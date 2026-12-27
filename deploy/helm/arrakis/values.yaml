@@ -78,7 +78,8 @@ web:
   enabled: true
   port: 3000
   # The services' WebSockets as browsers reach them. Empty: derived from the
-  # ingress hosts below (wss://<host>/ws), else each page's own default.
+  # cloudflared or ingress hosts below (wss://<host>/ws) when enabled, else
+  # the service's port on the page's own host (what port-forwards give).
   urls:
     marketdata: ""
     pricing: ""
@@ -104,6 +105,33 @@ ingress:
     feature: ""
   # e.g. [{ secretName: arrakis-tls, hosts: [md.example.com, ...] }]
   tls: []
+
+# Cloudflare Tunnel: cloudflared connects out to Cloudflare and forwards each
+# public hostname to a ClusterIP Service, so no Ingress, LoadBalancer or open
+# port is needed. The tunnel is remotely managed: its routes are set in the
+# Cloudflare dashboard, not here (`helm status` prints them). Give each
+# cluster its own tunnel; connectors sharing a token share its traffic.
+cloudflared:
+  enabled: false
+  image:
+    repository: cloudflare/cloudflared
+    tag: "2026.12.2"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  # A Secret you create with the tunnel token; the chart never holds it.
+  existingSecret: arrakis-cloudflared
+  secretKey: token
+  # The hostnames routed to each service in the dashboard. They do not make
+  # the routes; they tell the web pod wss://<host>/ws and fill in the notes.
+  hosts:
+    web: ""
+    marketdata: ""
+    pricing: ""
+    feature: ""
+  logLevel: info
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
 
 podAnnotations: {}
 podSecurityContext:

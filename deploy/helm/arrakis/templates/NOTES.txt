@@ -20,6 +20,16 @@ Try it from your machine:
 The dashboards ({{ include "arrakis.component" (dict "root" $ "component" "web") }}, port {{ .Values.web.port }}) open the services'
 WebSockets from the browser, so the browser must reach them:
 {{- range $name := list "marketdata" "pricing" "feature" }}
-  {{ $name }}: {{ include "arrakis.browserUrl" (dict "root" $ "component" $name) | default "(not set: web.urls or ingress.hosts)" }}
+  {{ $name }}: {{ include "arrakis.browserUrl" (dict "root" $ "component" $name) | default (printf "not set: port %v on the page's own host" (index $.Values $name).port) }}
+{{- end }}
+{{- end }}
+{{- if .Values.cloudflared.enabled }}
+
+Cloudflare Tunnel: set these public hostnames on the tunnel in the dashboard:
+{{- range $name := list "web" "marketdata" "pricing" "feature" }}
+{{- $values := index $.Values $name }}
+{{- if $values.enabled }}
+  {{ index $.Values.cloudflared.hosts $name | default (printf "<%s host>" $name) }}  ->  http://{{ include "arrakis.component" (dict "root" $ "component" $name) }}.{{ $.Release.Namespace }}:{{ $values.port }}
+{{- end }}
 {{- end }}
 {{- end }}

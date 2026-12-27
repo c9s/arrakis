@@ -67,9 +67,13 @@ affinity:
 {{- end }}
 {{- end -}}
 
-{{/* The browser URL of a service's /ws: the value, else wss://<ingress host>/ws. */}}
+{{/* The browser URL of a service's /ws: the value, else wss://<host>/ws of the enabled tunnel or ingress. */}}
 {{- define "arrakis.browserUrl" -}}
 {{- $url := index .root.Values.web.urls .component -}}
+{{- $tunnel := index .root.Values.cloudflared.hosts .component -}}
 {{- $host := index .root.Values.ingress.hosts .component -}}
-{{- if $url -}}{{ $url }}{{- else if and .root.Values.ingress.enabled $host -}}wss://{{ $host }}/ws{{- end -}}
+{{- if $url -}}{{ $url }}
+{{- else if and .root.Values.cloudflared.enabled $tunnel -}}wss://{{ $tunnel }}/ws
+{{- else if and .root.Values.ingress.enabled $host -}}wss://{{ $host }}/ws
+{{- end -}}
 {{- end -}}

@@ -1,0 +1,73 @@
+{{- if .Values.cloudflared.enabled }}
+{{- $cf := .Values.cloudflared }}
+{{- $ctx := dict "root" $ "component" "cloudflared" }}
+{{- $secret := required "cloudflared.existingSecret: the Secret holding the tunnel token" $cf.existingSecret }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arrakis.component" $ctx }}
+  labels:
+    {{- include "arrakis.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $cf.replicas }}
+  selector:
+    matchLabels:
+      {{- include "arrakis.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "arrakis.selectorLabels" $ctx | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "arrakis.podCommon" $ | nindent 6 }}
+      # It needs nothing from the Kubernetes API.
+      automountServiceAccountToken: false
+      # On SIGTERM cloudflared waits up to 30 s for open requests.
+      terminationGracePeriodSeconds: 40
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "arrakis.selectorLabels" $ctx | nindent 14 }}
+      containers:
+        - name: cloudflared
+          image: {{ $cf.image.repository }}:{{ $cf.image.tag }}
+          imagePullPolicy: {{ $cf.image.pullPolicy }}
+          args:
+            - tunnel
+            - --no-autoupdate
+            - --loglevel
+            - {{ $cf.logLevel }}
+            - --metrics
+            - 0.0.0.0:2000
+            - run
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $cf.secretKey }}
+          ports:
+            - name: metrics
+              containerPort: 2000
+          # /ready answers 200 while the tunnel has a connection to Cloudflare.
+          readinessProbe:
+            httpGet: { path: /ready, port: metrics }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /ready, port: metrics }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $cf.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+{{- end }}

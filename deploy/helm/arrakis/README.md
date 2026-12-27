@@ -32,12 +32,12 @@ arrakis marketdata stats --server http://127.0.0.1:50051
 ## The dashboards need the WebSockets in the browser
 
 The web pages open the services' `/ws` from the browser, so the browser must
-reach marketdata, pricing and feature, not only web. Either give each an
-ingress host (`ingress.hosts.*`; the web pod is then told `wss://<host>/ws`),
-or set the URLs yourself (`web.urls.*`), e.g. over port-forwards:
+reach marketdata, pricing and feature, not only web. Either give each a
+tunnel or ingress host (`cloudflared.hosts.*`, `ingress.hosts.*`; the web pod
+is then told `wss://<host>/ws`), or set the URLs yourself (`web.urls.*`), e.g. over port-forwards:
 
 ```sh
-helm upgrade arrakis deploy/helm/arrakis -n arrakis --reuse-values \
+helm upgrade arrakis deploy/helm/arrakis -n arrakis --reset-then-reuse-values \
   --set web.urls.marketdata=ws://127.0.0.1:50051/ws \
   --set web.urls.pricing=ws://127.0.0.1:50061/ws \
   --set web.urls.feature=ws://127.0.0.1:50071/ws
@@ -45,6 +45,48 @@ for s in marketdata:50051 pricing:50061 feature:50071 web:3000; do
   kubectl -n arrakis port-forward svc/arrakis-${s%%:*} ${s##*:} & done
 open http://127.0.0.1:3000
 ```
+
+## Cloudflare Tunnel
+
+`cloudflared` (off by default) publishes the services through a Cloudflare
+Tunnel: it connects out, so the cluster needs no Ingress, LoadBalancer or
+open port. Use a tunnel of its own for each cluster: connectors sharing a
+token share its traffic, and another deployment's routes do not resolve here.
+
+1. In the Cloudflare dashboard create a tunnel and copy its token.
+2. Put the token in a Secret (the file keeps it out of the shell history):
+
+   ```sh
+   kubectl -n arrakis create secret generic arrakis-cloudflared --from-file=token=./tunnel-token.txt
+   ```
+
+   The file must have no trailing newline.
+3. Give the hostnames in a local values file (`values-*.yaml` is ignored by
+   git), then switch it on:
+
+   ```yaml
+   # deploy/helm/arrakis/values-mycluster.yaml
+   cloudflared:
+     enabled: true
+     hosts:
+       web: arrakis.example.com
+       marketdata: md.example.com
+       pricing: pricing.example.com
+       feature: feature.example.com
+   ```
+
+   ```sh
+   helm upgrade arrakis deploy/helm/arrakis -n arrakis --reset-then-reuse-values \
+     -f deploy/helm/arrakis/values-mycluster.yaml
+   ```
+4. Add the public hostnames to the tunnel, each to the Service URL
+   `helm status arrakis -n arrakis` prints (type HTTP). One subdomain level
+   only (`md-k8s.example.com`, not `md.k8s.example.com`), unless the zone has
+   a certificate for more.
+
+A hostname publishes the service's whole port, `/stats` included; set the
+route's path to `^/ws$` to publish the WebSocket only. The Pricing Health
+page reads `/stats` through those public URLs, so it needs them open.
 
 ## Values worth knowing
 
@@ -54,6 +96,7 @@ open http://127.0.0.1:3000
 | `marketdata.config` (and `pricing`, `feature`) | chart file | TOML text; marketdata's listen address is overridden |
 | `recorder.persistence.enabled` | `false` | `true` keeps recordings on a PVC (`size` 10Gi: LKE's smallest volume) |
 | `ingress.enabled`, `ingress.hosts.*`, `ingress.className`, `ingress.tls` | off | one host per service |
+| `cloudflared.enabled`, `cloudflared.hosts.*`, `cloudflared.existingSecret` | off | Cloudflare Tunnel, see above |
 | `*.resources` | requests + memory limits | no CPU limits (throttling hurts stream handling) |
 | `logLevel` | `info` | `RUST_LOG` |
 
