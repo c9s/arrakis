@@ -1,0 +1,62 @@
+# Deploys main to the Kubernetes test cluster, next to the systemd host
+# deploy.yml ships to: once the Docker workflow has published a push's images,
+# upgrade the Helm release, check that it works, roll back if it does not
+# (deploy/kubernetes/deploy.sh).
+#
+# The `singapore` environment (main only) holds KUBE_SERVER, KUBE_CA (PEM) and
+# KUBE_TOKEN of the account in deploy/kubernetes/deployer.yaml.
+name: Deploy to Kubernetes
+
+on:
+  workflow_run:
+    workflows: [Docker]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, never cut short: a killed `helm upgrade` leaves the release locked.
+concurrency:
+  group: deploy-k8s
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy to singapore
+    # Pushes to main only: a fork's pull request also runs Docker.
+    if: >-
+      github.repository == 'c9s/arrakis' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: singapore
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0 # deploy.sh compares with the running image's commit
+          persist-credentials: false
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+      - name: cluster access
+        env:
+          KUBE_SERVER: ${{ secrets.KUBE_SERVER }}
+          KUBE_CA: ${{ secrets.KUBE_CA }}
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+        run: |
+          umask 077
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          printf '%s\n' "$KUBE_CA" > "$RUNNER_TEMP/ca.crt"
+          kubectl config set-cluster cluster --server="$KUBE_SERVER" \
+            --certificate-authority="$RUNNER_TEMP/ca.crt" --embed-certs > /dev/null
+          kubectl config set-credentials deployer --token="$KUBE_TOKEN" > /dev/null
+          kubectl config set-context deploy --cluster=cluster --user=deployer --namespace=arrakis > /dev/null
+          kubectl config use-context deploy > /dev/null
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+      - run: deploy/kubernetes/deploy.sh "$COMMIT"

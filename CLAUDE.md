@@ -113,7 +113,7 @@ RUSTDOCFLAGS=-D\ warnings cargo doc --workspace --no-deps
 cargo deny check                # advisories, licenses, sources (deny.toml)
 docker build -t arrakis .        # CLI image (distroless); CI builds amd64+arm64, tags publish to GHCR
 # deploy: binaries + systemd, no containers (deploy/README.md): marketdata, pricing, feature + its recorder (same binary), web; .github/workflows/deploy.yml ships main
-# kubernetes: helm chart deploy/helm/arrakis (README there), images ghcr.io/c9s/arrakis and ghcr.io/c9s/arrakis-web (web/Dockerfile), tagged main and sha-<short> on every push to main (docker.yml)
+# kubernetes: helm chart deploy/helm/arrakis (README there), images ghcr.io/c9s/arrakis and ghcr.io/c9s/arrakis-web (web/Dockerfile), tagged main and sha-<short> on every push to main (docker.yml); then .github/workflows/deploy-k8s.yml upgrades the test cluster (Singapore, next to the Tokyo host) as the namespace-limited account of deploy/kubernetes/deployer.yaml: deploy.sh, verify.py (books, pricing, features, web), rollback when it fails
 ```
 
 ## Integration tests

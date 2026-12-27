@@ -17,6 +17,7 @@ on:
       - "web/**"
       - "deploy/**"
       - "!deploy/helm/**"
+      - "!deploy/kubernetes/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 

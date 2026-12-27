@@ -88,6 +88,19 @@ A hostname publishes the service's whole port, `/stats` included; set the
 route's path to `^/ws$` to publish the WebSocket only. The Pricing Health
 page reads `/stats` through those public URLs, so it needs them open.
 
+## Deployed by CI
+
+`.github/workflows/deploy-k8s.yml` upgrades the release named `arrakis` after
+every push to main whose images were published. `deploy/kubernetes/deploy.sh`
+moves only the image tags whose sources changed and keeps the values set in
+the cluster, so set hostnames and sizes once by hand with
+`--reset-then-reuse-values -f values-….yaml`. `deploy/kubernetes/verify.py`
+then checks books, pricing, features and the dashboards, and a failure goes
+back to the previous revision. The account is limited to the namespace
+(`deploy/kubernetes/deployer.yaml`); its server, CA and token are the
+`KUBE_SERVER`, `KUBE_CA` and `KUBE_TOKEN` secrets of the `singapore`
+environment.
+
 ## Values worth knowing
 
 | value | default | |

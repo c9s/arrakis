@@ -1,0 +1,72 @@
+# The account CI deploys the Helm chart with (.github/workflows/deploy-k8s.yml).
+#
+#   kubectl apply -f deploy/kubernetes/deployer.yaml
+#
+# It can manage the chart's objects in the `arrakis` namespace and nothing
+# outside it; it cannot change roles. It does read that namespace's Secrets
+# (Helm keeps its releases there), so keep nothing unrelated in them.
+# Delete the arrakis-deployer-token Secret to revoke the token.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arrakis
+  labels:
+    # No privileged pods or host mounts: whoever can create pods here must
+    # not be able to take over the node.
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: arrakis-deployer
+  namespace: arrakis
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: arrakis-deployer-token
+  namespace: arrakis
+  annotations:
+    kubernetes.io/service-account.name: arrakis-deployer
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: arrakis-deployer
+  namespace: arrakis
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Waiting for a rollout, and checking it afterwards (verify.py).
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: arrakis-deployer
+  namespace: arrakis
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: arrakis-deployer
+subjects:
+  - kind: ServiceAccount
+    name: arrakis-deployer
+    namespace: arrakis
