@@ -1,2 +1,11 @@
+# Kept out of `helm package`.
 .DS_Store
 *.tgz
+*.local.yaml
+values-*.yaml
+.env
+.env.*
+kubeconfig*
+*.pem
+*.key
+*.gpg

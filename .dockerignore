@@ -1,9 +1,28 @@
-# Build context: sources only. Never send credentials or build output.
+# Build context of the CLI image: Rust sources only. Never send credentials,
+# deployment settings or build output.
 target
 .git
 .github
 .claude
+ops
+deploy
+web
+**/node_modules
 .env
 .env.*
 *.local.toml
+*.local.yaml
 **/*.rs.bk
+# Credentials, wherever they sit.
+**/kubeconfig*
+**/*kubeconfig*
+**/.kube
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.gpg
+**/*.asc
+**/id_rsa*
+**/id_ed25519*
+**/known_hosts

@@ -1,6 +1,13 @@
+# Build context of the web image: sources only. Never send credentials or
+# build output.
 node_modules
 .next
+out
 *.tsbuildinfo
 .env
 .env.*
 AGENTS.md
+**/kubeconfig*
+**/*.pem
+**/*.key
+**/*.gpg

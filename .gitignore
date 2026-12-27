@@ -5,3 +5,35 @@
 
 # private deployment notes (never commit)
 /ops/
+
+# Deployment credentials and host-specific settings: keep them out of git.
+# Cluster access (kubeconfig, also its GPG-encrypted copies).
+kubeconfig*
+*.kubeconfig
+*kubeconfig*.yaml
+*kubeconfig*.yml
+.kube/
+# Keys, certificates, tokens.
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.gpg
+*.asc
+id_rsa*
+id_ed25519*
+*_deploy_ed25519*
+known_hosts
+*token*.txt
+# Local Helm values and packages (secrets, hostnames, image pins).
+*.local.yaml
+*.local.yml
+values-*.yaml
+!deploy/helm/arrakis/values.yaml
+deploy/helm/**/*.tgz
+/arrakis-*.tgz
+# Infrastructure state.
+*.tfstate
+*.tfstate.*
+.terraform/
