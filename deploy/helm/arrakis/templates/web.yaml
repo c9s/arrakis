@@ -40,6 +40,7 @@ spec:
           readinessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 20

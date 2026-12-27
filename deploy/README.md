@@ -1,5 +1,9 @@
 # Deploying to a host (binaries + systemd)
 
+(For Kubernetes, see the Helm chart in [`helm/arrakis`](helm/arrakis/README.md):
+the same services from the `ghcr.io/c9s/arrakis` and `ghcr.io/c9s/arrakis-web`
+images.)
+
 The market data service, the pricing service, the feature service and its recorder, and the web dashboards run as
 plain programs under systemd: no containers. Everything listens on loopback; put a reverse proxy
 or a tunnel (e.g. a host-installed `cloudflared`) in front.

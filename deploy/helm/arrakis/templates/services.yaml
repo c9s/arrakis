@@ -55,13 +55,18 @@ spec:
           ports:
             - name: grpc
               containerPort: {{ $s.values.port }}
+          # Generous timeouts: on a small node the warm-up (REST klines,
+          # snapshots) keeps the CPU busy and the default 1 s is missed.
           startupProbe:
             httpGet: { path: /healthz, port: grpc }
             periodSeconds: 2
+            timeoutSeconds: 5
             failureThreshold: 60
           readinessProbe:
             httpGet: { path: /healthz, port: grpc }
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
             httpGet: { path: /healthz, port: grpc }
             periodSeconds: 20

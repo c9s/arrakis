@@ -27,7 +27,8 @@ marketdata:
   # overridden: the pod listens on 0.0.0.0:<port>.
   config: ""
   resources:
-    requests: { cpu: 100m, memory: 128Mi }
+    # It is the busy one (~15-30% of a core): ask for enough to be placed well.
+    requests: { cpu: 250m, memory: 128Mi }
     limits: { memory: 384Mi }
   service:
     type: ClusterIP
