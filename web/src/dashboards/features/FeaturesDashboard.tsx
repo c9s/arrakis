@@ -11,9 +11,10 @@ import { formatValue, statusCounts, type FeatureGroup, type FeatureStatus, type 
 
 import styles from "./features.module.css";
 
-export function FeaturesDashboard() {
+/** `url`: the feature service's WebSocket, from `FEATURE_URL` on the server. */
+export function FeaturesDashboard({ url }: { url?: string }) {
   return (
-    <FeatureProvider>
+    <FeatureProvider url={url}>
       <Features />
     </FeatureProvider>
   );
@@ -48,8 +49,8 @@ function Features() {
           </p>
         </div>
         <div className={styles.meta}>
-          <span className={`${styles.badge} ${store.relay === "open" ? styles.ready : store.relay === "connecting" ? styles.warming : styles.stale}`}>
-            {store.relay === "open" ? "live" : store.relay === "connecting" ? "connecting" : (store.relayMessage ?? "disconnected")}
+          <span className={`${styles.badge} ${store.connection === "open" ? styles.ready : store.connection === "connecting" ? styles.warming : styles.stale}`}>
+            {store.connection === "open" ? "live" : store.connection === "connecting" ? "connecting" : (store.connectionMessage ?? "disconnected")}
           </span>
           <span className="mono muted">
             {all.length} topics · <span className={styles.readyText}>{counts.ready} ready</span> · {counts.warming} warming ·{" "}

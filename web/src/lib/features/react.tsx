@@ -8,42 +8,91 @@ import { Throttle } from "../marketdata/throttle";
 import { FeatureStore, type FeatureFrame } from "./store";
 
 /**
- * The feature topics from `/api/features/stream`, held in one store for the
- * page. Frames arrive as they come; listeners are told at most once per
- * animation frame.
+ * The feature WebSocket URL when the server passes none (`FEATURE_URL` at run
+ * time, see `app/features/layout.tsx`): `NEXT_PUBLIC_FEATURE_URL` when set at
+ * build time, else the service's default port on the host that served the page.
+ */
+export function defaultFeatureUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_FEATURE_URL;
+  if (configured) return configured;
+  const { protocol, hostname } = window.location;
+  return `${protocol === "https:" ? "wss" : "ws"}://${hostname}:50071/ws`;
+}
+
+const TOPICS_EVERY_MS = 60_000;
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
+
+/**
+ * Every feature topic from the feature service's `/ws`, held in one store for
+ * the page: subscribes to everything (later topics included), asks for the
+ * topic list again every minute so topics a reload adds get their kind, and
+ * reconnects with backoff (the service sends fresh snapshots). Frames arrive
+ * as they come; listeners are told at most once per animation frame.
  */
 export class FeatureClient {
   readonly store = new FeatureStore();
-  private source: EventSource | null = null;
+  private ws: WebSocket | null = null;
+  private stopped = true;
+  private retryMs = RETRY_MIN_MS;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private topicsTimer: ReturnType<typeof setInterval> | undefined;
   private readonly listeners = new Set<() => void>();
   private scheduled = false;
 
-  constructor(private readonly url = "/api/features/stream") {}
+  constructor(private readonly url: string | (() => string) = defaultFeatureUrl) {}
 
   start(): void {
-    if (this.source) return;
-    const source = new EventSource(this.url);
-    source.onmessage = (e) => {
-      try {
-        this.store.apply(JSON.parse(e.data as string) as FeatureFrame);
-      } catch {
-        return;
-      }
-      this.notify();
-    };
-    source.onerror = () => {
-      // EventSource reconnects by itself; say so meanwhile.
-      if (this.store.relay !== "connecting") {
-        this.store.apply({ type: "relay", status: "closed", message: "reconnecting" });
-        this.notify();
-      }
-    };
-    this.source = source;
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.connect();
   }
 
   stop(): void {
-    this.source?.close();
-    this.source = null;
+    this.stopped = true;
+    clearTimeout(this.retryTimer);
+    clearInterval(this.topicsTimer);
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+  }
+
+  private connect(): void {
+    const ws = new WebSocket(typeof this.url === "function" ? this.url() : this.url);
+    this.ws = ws;
+    const send = (op: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(op));
+    ws.onopen = () => {
+      this.retryMs = RETRY_MIN_MS;
+      this.apply({ type: "connection", status: "open" });
+      send({ op: "topics", id: 1 });
+      send({ op: "subscribe", id: 2 });
+      clearInterval(this.topicsTimer);
+      this.topicsTimer = setInterval(() => send({ op: "topics" }), TOPICS_EVERY_MS);
+    };
+    ws.onmessage = (e) => {
+      if (typeof e.data !== "string") return;
+      let frame: FeatureFrame;
+      try {
+        frame = JSON.parse(e.data) as FeatureFrame;
+      } catch {
+        return;
+      }
+      this.apply(frame);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      clearInterval(this.topicsTimer);
+      if (this.stopped) return;
+      this.apply({ type: "connection", status: "closed", message: "reconnecting" });
+      this.retryTimer = setTimeout(() => this.connect(), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
+    };
+  }
+
+  private apply(frame: FeatureFrame): void {
+    this.store.apply(frame);
+    this.notify();
   }
 
   listen = (listener: () => void): (() => void) => {
@@ -63,8 +112,9 @@ export class FeatureClient {
 
 const ClientContext = createContext<FeatureClient | null>(null);
 
-export function FeatureProvider({ children }: { children: ReactNode }) {
-  const [client] = useState(() => new FeatureClient());
+/** `url` comes from the server (`FEATURE_URL` at run time); see `defaultFeatureUrl`. */
+export function FeatureProvider({ url, children }: { url?: string; children: ReactNode }) {
+  const [client] = useState(() => new FeatureClient(url ?? defaultFeatureUrl));
   useEffect(() => {
     client.start();
     return () => client.stop();

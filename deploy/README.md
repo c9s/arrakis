@@ -90,9 +90,10 @@ systemctl edit arrakis-web     # [Service]
                                # Environment=MARKETDATA_URL=wss://md.example.com/ws
 ```
 
-The Features page needs no public hostname: the web server relays the
-feature service to browsers (`/api/features/stream`, Server-Sent Events) from
-`FEATURE_URL`, by default `ws://127.0.0.1:50071/ws` on the same host.
+Likewise `PRICING_URL` (pricing pages) and `FEATURE_URL` (Features page):
+browsers connect to them directly, so each service needs a tunnel hostname
+(deployed: `md.`, `pricing.` and `feature.spicetick.trade`, to ports 50051,
+50061 and 50071).
 
 ## GitHub settings
 

@@ -14,14 +14,13 @@ npm run typecheck && npm test && npm run build
 
 The Features page (`/features`) shows every topic of the feature service,
 grouped by feature: a table of each key's fields, status and age, and a chart
-of the value picked (or of that field for every key). The feature service has
-no public hostname, so the page reads `/api/features/stream`, which this
-server relays from `FEATURE_URL` (default `ws://127.0.0.1:50071/ws`) as
-Server-Sent Events, one upstream connection per open page. History is kept in
-the browser, as on the pricing pages (`src/lib/features/store.ts`).
+of the value picked (or of that field for every key). The browser reads the
+feature service's `/ws` at `FEATURE_URL` (read per request; default: port
+50071 on the page's host), subscribed to every topic. History is kept in the
+browser, as on the pricing pages (`src/lib/features/store.ts`).
 
 ```sh
-FEATURE_URL=ws://127.0.0.1:50071/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
+FEATURE_URL=wss://feature.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
 ```
 
 ## Pricing

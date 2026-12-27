@@ -2,7 +2,7 @@ import { History } from "../pricing/history";
 
 /**
  * The feature service's frames (`crates/arrakis-feature-service/src/ws.rs`),
- * relayed by `/api/features/stream`: `topics` lists every topic with its kind
+ * read by `FeatureClient` from its `/ws`: `topics` lists every topic with its kind
  * and fields; `snapshot` / `update` carry a topic's value (`seq` + 1 each);
  * `removed` ends one after a reload.
  */
@@ -19,7 +19,8 @@ export type FeatureFrame =
   | { type: "topics"; topics: TopicInfo[] }
   | { type: "snapshot" | "update"; seq: number; topic: string; at: number | null; status: FeatureStatus; value: FeatureValue }
   | { type: "removed"; seq: number; topic: string }
-  | { type: "relay"; status: "open" | "closed"; message?: string };
+  /** Not from the service: the client's own connection opened or closed. */
+  | { type: "connection"; status: "open" | "closed"; message?: string };
 
 /** One feature topic as the page holds it; mutated in place, `version` changes with it. */
 export class FeatureTopic {
@@ -68,8 +69,8 @@ export class FeatureStore {
   listVersion = 0;
   /** Changes with any frame applied. */
   version = 0;
-  relay: "connecting" | "open" | "closed" = "connecting";
-  relayMessage?: string;
+  connection: "connecting" | "open" | "closed" = "connecting";
+  connectionMessage?: string;
 
   constructor(readonly historyPoints = 3600) {}
 
@@ -87,9 +88,9 @@ export class FeatureStore {
   apply(frame: FeatureFrame): void {
     this.version++;
     switch (frame.type) {
-      case "relay":
-        this.relay = frame.status;
-        this.relayMessage = frame.message;
+      case "connection":
+        this.connection = frame.status;
+        this.connectionMessage = frame.message;
         this.listVersion++;
         return;
       case "topics":
