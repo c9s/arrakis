@@ -56,7 +56,9 @@ the time, Live to follow the market again.
 left, price is the distance from the mid at that moment, asks behind, bids in
 front, bar height the amount (price × size) in that price bin. The lane
 between them shows the trades that arrived in the same column, taker buys and
-sells, on a height scale of their own.
+sells, on a height scale of their own. "Bars: Cumulative"
+(`?bars=cumulative`) makes a bar the total of all orders from the mid out to
+its price instead: what a market order would take to move the price that far.
 
 - `liquidity.ts` (pure, tested) samples the book every 250 ms into 0.25 bps
   bins, ±100 bps, for 5 minutes. Range and time buttons regroup that record,

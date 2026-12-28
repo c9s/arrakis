@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { decimalsForMagnitude, fmt, utcTime } from "@/lib/format";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import { type LiquidityStore, LiquidityView, type RANGES, rowPrices, type SPANS, TICK_MS, UNKNOWN, type Scale } from "./liquidity";
+import { type BarMode, type LiquidityStore, LiquidityView, type RANGES, rowPrices, type SPANS, TICK_MS, UNKNOWN, type Scale } from "./liquidity";
 import styles from "./liquidity.module.css";
 import { clock, DELAY_MS } from "./recorder";
 import { LiquidityScene, type Hit } from "./scene";
@@ -17,6 +17,7 @@ export interface WaveProps {
   range: (typeof RANGES)[number];
   span: (typeof SPANS)[number];
   scale: Scale;
+  bars: BarMode;
   paused: boolean;
   /** Changes to put the camera back. */
   cameraReset: number;
@@ -24,7 +25,7 @@ export interface WaveProps {
 
 /** One market's wave. It draws what `useRecording` records. */
 export default function LiquidityWave(props: WaveProps) {
-  const { symbol, store, hasTrades, range, span, scale, paused, cameraReset } = props;
+  const { symbol, store, hasTrades, range, span, scale, bars, paused, cameraReset } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -72,6 +73,12 @@ export default function LiquidityWave(props: WaveProps) {
     scene.current?.setView(v, span.seconds);
   }, [range, span, store]);
 
+  // After the view above is made: a new one starts per price.
+  useEffect(() => {
+    view.current?.setMode(bars);
+    scene.current?.refit();
+  }, [bars, range, span, store]);
+
   useEffect(() => scene.current?.setScale(scale), [scale]);
   useEffect(() => scene.current?.resetCamera(), [cameraReset]);
   useEffect(() => {
@@ -107,6 +114,16 @@ export default function LiquidityWave(props: WaveProps) {
       if (hit.amount === UNKNOWN) return [hit.side === "ask" ? "Ask" : "Bid", mid ? "Beyond the published book" : "Book out of sync", `${time}, ${distance}`];
       const [low, high] = rowPrices(hit.side, hit.row, mid, v.options);
       const d = decimalsForMagnitude(mid);
+      if (bars === "cumulative") {
+        const { rows } = v.options;
+        const own = v.amounts[slot * rows * 2 + (hit.side === "ask" ? 0 : rows) + hit.row]!;
+        const ask = hit.side === "ask";
+        return [
+          `${ask ? "Asks up to" : "Bids down to"} ${fmt(ask ? high : low, d)}`,
+          amount(hit.amount),
+          `${time}, within ${(hit.row + 1) * step} bps; last step ${amount(own)}`,
+        ];
+      }
       return [`${hit.side === "ask" ? "Ask" : "Bid"} ${fmt(low, d)} – ${fmt(high, d)}`, amount(hit.amount), `${time}, ${distance}`];
     };
 
@@ -159,7 +176,7 @@ export default function LiquidityWave(props: WaveProps) {
       element.removeEventListener("pointerdown", move);
       element.removeEventListener("pointerleave", leave);
     };
-  }, [quote, store]);
+  }, [bars, quote, store]);
 
   return (
     <>
@@ -197,7 +214,7 @@ export default function LiquidityWave(props: WaveProps) {
           <li>No trades published for this market</li>
         )}
         <li><i className={styles.unknown} />No data</li>
-        <li className={styles.note}>Orders and trades have separate height scales. History starts when the market is opened.</li>
+        <li className={styles.note}>{bars === "cumulative" && "Each bar adds up the orders from the mid out to its price. "}Orders and trades have separate height scales. History starts when the market is opened.</li>
       </ul>
     </>
   );

@@ -12,7 +12,7 @@ import { useConnection } from "@/lib/marketdata/react";
 import { symbolLabel } from "@/lib/symbols";
 
 import { HEAT_RANGES, HEAT_SPANS, MIN_TRADES } from "./heatmap";
-import { RANGES, SCALES, SPANS } from "./liquidity";
+import { BAR_MODES, RANGES, SCALES, SPANS } from "./liquidity";
 import styles from "./liquidity.module.css";
 import type { HeatmapProps } from "./LiquidityHeatmap";
 import type { WaveProps } from "./LiquidityWave";
@@ -93,6 +93,7 @@ export function LiquidityDashboard() {
   const [rangeParam, setRange] = useQueryParam("range", "25");
   const [spanParam, setSpan] = useQueryParam("span", "60");
   const [scaleParam, setScale] = useQueryParam("scale", "sqrt");
+  const [barsParam, setBars] = useQueryParam("bars", "step");
   const [viewParam, setView] = useQueryParam("view", "3d");
   // The heatmap's own: it covers other ranges and times than the wave.
   const [priceParam, setPrice] = useQueryParam("price", "25");
@@ -124,6 +125,7 @@ export function LiquidityDashboard() {
   const range = RANGES.find((r) => String(r.bps) === rangeParam) ?? RANGES[1];
   const span = SPANS.find((s) => String(s.seconds) === spanParam) ?? SPANS[0];
   const scale = SCALES.find((s) => s.scale === scaleParam)?.scale ?? "sqrt";
+  const bars = BAR_MODES.find((m) => m.value === barsParam)?.value ?? "step";
   const heat = viewParam === "heatmap";
   const price = HEAT_RANGES.find((r) => String(r) === priceParam) ?? 25;
   const time = HEAT_SPANS.find((t) => String(t.seconds) === timeParam) ?? HEAT_SPANS[0];
@@ -196,6 +198,7 @@ export function LiquidityDashboard() {
           <>
             <Options label="Range" options={RANGES.map((r) => ({ value: String(r.bps), label: `±${r.bps} bps` }))} value={String(range.bps)} onPick={setRange} />
             <Options label="Time" options={SPANS.map((s) => ({ value: String(s.seconds), label: s.label }))} value={String(span.seconds)} onPick={setSpan} />
+            <Options label="Bars" options={BAR_MODES} value={bars} onPick={setBars} />
             <Options label="Height" options={SCALES.map((s) => ({ value: s.scale, label: s.label }))} value={scale} onPick={setScale} />
           </>
         )}
@@ -233,7 +236,7 @@ export function LiquidityDashboard() {
                 }
               : undefined
           }
-          wave={{ symbol: market.symbol, range, span, scale, paused, cameraReset: viewReset }}
+          wave={{ symbol: market.symbol, range, span, scale, bars, paused, cameraReset: viewReset }}
         />
       </section>
     </main>

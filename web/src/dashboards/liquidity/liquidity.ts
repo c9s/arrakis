@@ -44,6 +44,13 @@ export function scaled(share: number, scale: Scale): number {
   return Math.log(1 + 999 * s) / Math.log(1000);
 }
 
+/** What a bar's height stands for: the orders in its own price step, or all of them from the mid out to it. */
+export type BarMode = "step" | "cumulative";
+export const BAR_MODES: { value: BarMode; label: string }[] = [
+  { value: "step", label: "Per price" },
+  { value: "cumulative", label: "Cumulative" },
+];
+
 /** The book was not in sync, or reaches less far than this row. */
 export const UNKNOWN = -1;
 /** Before recording began. */
@@ -253,7 +260,9 @@ export interface ViewOptions {
  * `group` (time / columnMs) sits at `group % columns`.
  */
 export class LiquidityView {
-  /** `columns` × (rows asks, rows bids). */
+  /** `columns` × (rows asks, rows bids): the amount in each price step. */
+  readonly amounts: Float32Array<ArrayBuffer>;
+  /** The same shape, as drawn: `amounts`, or their running total from the mid. */
   readonly book: Float32Array<ArrayBuffer>;
   /** `columns` × (buy, sell). */
   readonly trades: Float32Array<ArrayBuffer>;
@@ -264,10 +273,12 @@ export class LiquidityView {
   peak = 0;
   tradePeak = 0;
   private readonly peaks: Float64Array;
+  private mode: BarMode = "step";
 
   constructor(readonly options: ViewOptions) {
     const { columns, rows, ticks } = options;
-    this.book = new Float32Array(columns * rows * 2).fill(NOTHING);
+    this.amounts = new Float32Array(columns * rows * 2).fill(NOTHING);
+    this.book = this.amounts.slice();
     this.trades = new Float32Array(columns * 2).fill(NOTHING);
     this.mids = new Float64Array(columns);
     this.peaks = new Float64Array(columns);
@@ -282,16 +293,42 @@ export class LiquidityView {
     const from = this.newest < 0 ? newest - columns + 1 : Math.max(this.newest, newest - columns + 1);
     for (let group = from; group <= newest; group++) {
       const slot = this.slot(group);
-      const out = this.book.subarray(slot * rows * 2, (slot + 1) * rows * 2);
+      const out = this.amounts.subarray(slot * rows * 2, (slot + 1) * rows * 2);
       const { mid, buy, sell } = store.column(group, ticks, rows, bps, out);
       this.mids[slot] = mid;
       this.trades[slot * 2] = buy;
       this.trades[slot * 2 + 1] = sell;
-      this.peaks[slot] = out.reduce((a, b) => Math.max(a, b), 0);
+      this.stack(slot);
     }
     this.newest = newest;
     this.peak = this.peaks.reduce((a, b) => Math.max(a, b), 0);
     this.tradePeak = this.trades.reduce((a, b) => Math.max(a, b), 0);
+  }
+
+  /** Redoes the columns held in another mode, without the store: a paused view stays at its moment. */
+  setMode(mode: BarMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    for (let slot = 0; slot < this.options.columns; slot++) this.stack(slot);
+    this.peak = this.peaks.reduce((a, b) => Math.max(a, b), 0);
+  }
+
+  /** Fills a column of `book` from `amounts`. Steps past the published book stay unknown. */
+  private stack(slot: number): void {
+    const { rows } = this.options;
+    let peak = 0;
+    for (let side = 0; side < 2; side++) {
+      const base = (slot * 2 + side) * rows;
+      let total = 0;
+      for (let i = base; i < base + rows; i++) {
+        const amount = this.amounts[i]!;
+        total += Math.max(0, amount);
+        const value = amount < 0 || this.mode === "step" ? amount : total;
+        this.book[i] = value;
+        peak = Math.max(peak, value);
+      }
+    }
+    this.peaks[slot] = peak;
   }
 
   slot(group: number): number {
@@ -313,7 +350,7 @@ export class LiquidityView {
     if (!mid) return undefined;
     const sum = (offset: number) => {
       let total = 0;
-      for (let i = 0; i < rows; i++) total += Math.max(0, this.book[slot * rows * 2 + offset + i]!);
+      for (let i = 0; i < rows; i++) total += Math.max(0, this.amounts[slot * rows * 2 + offset + i]!);
       return total;
     };
     return { mid, ask: sum(0), bid: sum(rows) };

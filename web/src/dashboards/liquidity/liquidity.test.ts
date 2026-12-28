@@ -124,6 +124,37 @@ describe("views", () => {
     }
   });
 
+  it("adds amounts up from the mid, each side its own, unknown staying unknown", () => {
+    const store = new LiquidityStore();
+    store.record(T0, () => sampleBook(simple()));
+    store.record(T0 + TICK_MS, () => undefined);
+    const v = new LiquidityView(options);
+    v.update(store);
+    const step = v.book.slice();
+    const { peak } = v;
+    const totals = v.totals();
+    v.setMode("cumulative");
+    const g = v.newest - 1;
+    expect(row(v, g, 0)).toBeCloseTo(30000.3, 0);
+    expect(row(v, g, 1)).toBeCloseTo(40001.4, 0);
+    expect(row(v, g, 10)).toBeCloseTo(40001.4, 0); // no orders there: the total so far
+    expect(row(v, g, 40)).toBeCloseTo(50041.4, 0);
+    expect(row(v, g, 45)).toBe(UNKNOWN);
+    expect(row(v, g, 50)).toBeCloseTo(9999.9, 0); // bids start over
+    expect(row(v, g, 50 + 1)).toBeCloseTo(29997.7, 0);
+    expect(row(v, v.newest, 0)).toBe(UNKNOWN);
+    expect(row(v, g - 1, 0)).toBe(NOTHING);
+    expect(v.peak).toBeCloseTo(50041.4, 0);
+    expect(v.totals()).toEqual(totals);
+    // Columns that come later follow the mode, and going back restores what was drawn.
+    store.record(T0 + 2 * TICK_MS, () => sampleBook(simple()));
+    v.update(store);
+    expect(row(v, v.newest, 1)).toBeCloseTo(40001.4, 0);
+    v.setMode("step");
+    expect(row(v, g, 1)).toBe(step[v.slot(g) * 100 + 1]);
+    expect(v.peak).toBe(peak);
+  });
+
   it("forgets what has left the ring", () => {
     const store = new LiquidityStore();
     store.record(T0, () => sampleBook(simple()));

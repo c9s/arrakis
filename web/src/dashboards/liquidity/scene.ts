@@ -307,6 +307,12 @@ export class LiquidityScene {
     if (this.trades) this.trades.texture.needsUpdate = true;
   }
 
+  /** The view was redone in place: its heights fit at once, as easing stands still while paused. */
+  refit(): void {
+    this.peak = this.view?.peak ?? 0;
+    this.upload();
+  }
+
   /** The starting camera: the whole wave in frame, from the bids' side, a little to the right. */
   resetCamera(): void {
     this.touched = false;
