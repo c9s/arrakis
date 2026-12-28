@@ -11,6 +11,8 @@ export class TradeTape {
   private items: Trade[] = [];
   /** Trades pushed so far (not those a snapshot brought): what is new since a reader last looked. */
   pushed = 0;
+  /** Snapshots taken: each replaces the tape, on (re)connecting or after falling behind. */
+  snapshots = 0;
 
   constructor(readonly capacity = 500) {}
 
@@ -24,6 +26,7 @@ export class TradeTape {
 
   snapshot(trades: readonly Trade[]): void {
     this.items = trades.slice(-this.capacity);
+    this.snapshots++;
   }
 
   push(trade: Trade): void {

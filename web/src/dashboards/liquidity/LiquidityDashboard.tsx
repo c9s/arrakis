@@ -25,7 +25,7 @@ const LiquidityWave = dynamic(() => import("./LiquidityWave"), { ssr: false, loa
 
 const DEFAULT_VENUE = "binance:spot";
 
-function Options<T extends { value: string; label: string }>({
+export function Options<T extends { value: string; label: string }>({
   label,
   options,
   value,

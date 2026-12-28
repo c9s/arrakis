@@ -22,7 +22,7 @@ export interface Recording {
  * Calls `run` every `ms`, in background tabs too: the browser slows a page's
  * own timers to one a second there, but not a worker's. Returns its end.
  */
-function steadyTimer(ms: number, run: () => void): () => void {
+export function steadyTimer(ms: number, run: () => void): () => void {
   try {
     const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: "text/javascript" }));
     const worker = new Worker(url);

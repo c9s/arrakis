@@ -184,7 +184,9 @@ export default function LiquidityHeatmap(props: HeatmapProps) {
     element.addEventListener("dblclick", reset);
 
     const measure = () => {
-      const { clientWidth: width, clientHeight: height } = stage.current!;
+      // Gone for the last frame before the effect ends, when the page is left.
+      if (!stage.current) return;
+      const { clientWidth: width, clientHeight: height } = stage.current;
       if (width === size.width && height === size.height) return;
       const small = width < 700;
       const axis = small ? 62 : 76;

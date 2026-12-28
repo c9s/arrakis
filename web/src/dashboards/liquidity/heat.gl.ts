@@ -15,7 +15,7 @@ export const RAMP_CSS = `linear-gradient(90deg, ${RAMP.map((c, i) => `${c} ${Mat
 export const HEAT_COLORS = { buy: "#3fd68f", sell: "#ff6b6b", unknown: "#2a3340" } as const;
 
 const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
-const vec3 = (hex: string) => `vec3(${rgb(hex).map((c) => c.toFixed(4)).join(", ")})`;
+export const vec3 = (hex: string) => `vec3(${rgb(hex).map((c) => c.toFixed(4)).join(", ")})`;
 
 /** Where the plot is in the record. */
 export interface Window {
@@ -125,7 +125,7 @@ void main() {
 }
 `;
 
-function program(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
+export function program(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
   const p = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
     const s = gl.createShader(type)!;
@@ -135,7 +135,7 @@ function program(gl: WebGL2RenderingContext, vertex: string, fragment: string): 
     gl.deleteShader(s);
   }
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`heatmap shader: ${gl.getProgramInfoLog(p) || "did not compile"}`);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`shader: ${gl.getProgramInfoLog(p) || "did not compile"}`);
   return p;
 }
 

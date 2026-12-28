@@ -176,7 +176,7 @@ export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefi
 export const LARGE_TRADE_MIN_USD = 10_000;
 
 /** Quotes counted 1:1 as USD for the large-trade floor. */
-const USD_QUOTES = new Set(["USDT", "USDC", "FDUSD", "USD"]);
+export const USD_QUOTES = new Set(["USDT", "USDC", "FDUSD", "USD"]);
 
 /**
  * The minimum notional (price × size, in `quote`) of a large trade: 10,000

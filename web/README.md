@@ -66,6 +66,38 @@ sells, on a height scale of their own.
   reads heights from a ring texture. Binance futures (~17,000 levels) at
   1440×900 on Apple Silicon: 60 fps, 5% of the main thread, no long tasks.
 
+## Trade flow
+
+The Trade flow page (`/flow`) shows one coin's trades on every exchange at
+once: a lane per venue and product (its USDT, USDC, USD and FDUSD markets
+together, counted as dollars without conversion), ordered by 24h volume when
+the page opens. A trade enters at the right edge, taker buys above the lane's
+middle and sells below; area and distance from the middle are its dollars.
+Above the lanes, on the same time axis: the coin's index price (from the
+pricing service) and what all lanes bought less what they sold each second,
+dimmed where some lane's trades are not known.
+
+- `flow.ts` (pure, tested) joins a market's fills of one millisecond and side
+  into one dot, since an order that takes several resting orders is reported
+  as as many trades. Dots sit at the exchange's own trade time, not at
+  arrival: from Europe and the US trades reach the Tokyo host ~0.1 s later
+  than the others. "Now" is 350 ms behind the median venue's delay, which also
+  corrects a wrong clock on the viewer's computer. Exchange clocks differ, so
+  leads under 0.1 s mean nothing.
+- The snapshot's 200 trades start each lane with some history (seconds on
+  Binance, the full five minutes on quiet venues) and close the hole of a
+  short disconnect; what they do not reach is hatched, not left blank. A
+  venue's own drop between it and the service is not visible here.
+- Large (labelled, ringed) is the top 1% on screen, never under $10k.
+- `flow.gl.ts` keeps up to 131,072 dots in a ring buffer; the vertex shader
+  places them, so moving changes one uniform and only new trades are sent.
+  BTC with five minutes on screen, 1440×900 at 2× on Apple Silicon: 60 fps, 9%
+  of the main thread, no long tasks.
+
+```sh
+PRICING_URL=wss://pricing.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
+```
+
 ## Pricing
 
 The Pricing pages (`/pricing`) read the pricing service's `/ws`, at
