@@ -423,7 +423,7 @@ export class SkylineScene {
       let before: { x: number; y: number } | undefined;
       for (const label of labels) {
         const at = put(label, 0);
-        if (at && before && Math.abs(at.x - before.x) < wide && Math.abs(at.y - before.y) < 12) label.element.style.visibility = "hidden";
+        if (at && before && Math.abs(at.x - before.x) < wide && Math.abs(at.y - before.y) < 10) label.element.style.visibility = "hidden";
         else before = at ?? before;
       }
     }

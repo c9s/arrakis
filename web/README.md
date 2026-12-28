@@ -33,7 +33,7 @@ Nothing is interpolated: a stale book or a lost connection leaves empty
 columns, and prices past the last published level (OKX sends 400 levels,
 about ±30 bps of BTC) are marked as no data, not as no orders.
 
-**Heatmap** (default): time by absolute price, so an order that stays put is
+**Heatmap** (`?view=heatmap`): time by absolute price, so an order that stays put is
 a level line; brightness is the amount resting there. Trades are circles
 (area: amount; those that would overlap are joined), and beside it the
 amounts traded at each price over the time on screen, the largest marked POC
@@ -52,7 +52,7 @@ the time, Live to follow the market again.
   its prices. Binance futures with a full hour on screen, 1440×900 at 2× on
   Apple Silicon: 60 fps, 7% of the main thread, no long tasks.
 
-**3D** (three.js, loaded when this view is opened): time runs right (now) to
+**3D** (default; three.js, not loaded for the heatmap): time runs right (now) to
 left, price is the distance from the mid at that moment, asks behind, bids in
 front, bar height the amount (price × size) in that price bin. The lane
 between them shows the trades that arrived in the same column, taker buys and
@@ -94,7 +94,7 @@ dimmed where some lane's trades are not known.
   BTC with five minutes on screen, 1440×900 at 2× on Apple Silicon: 60 fps, 9%
   of the main thread, no long tasks.
 
-The 3D view (`?view=3d`; three.js, loaded when it is opened) draws the same
+The page opens in 3D; `?view=2d` is the view above, without three.js. 3D draws the same
 record as a skyline, for seeing how much hit at once and how far it spread,
 where the dots of 2D overlap: a lane per venue, the largest at the back, bars
 as tall as the dollars bought and sold in each 1/120 of the time shown, and

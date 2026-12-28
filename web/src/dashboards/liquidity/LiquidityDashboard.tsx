@@ -20,7 +20,7 @@ import { useRecording } from "./recorder";
 
 const loading = () => <div className={styles.stage} />;
 const LiquidityHeatmap = dynamic(() => import("./LiquidityHeatmap"), { ssr: false, loading });
-// three.js comes with it: loaded once the 3D view is opened, and only in the browser.
+// three.js comes with it: not loaded for the heatmap, and only in the browser.
 const LiquidityWave = dynamic(() => import("./LiquidityWave"), { ssr: false, loading });
 
 const DEFAULT_VENUE = "binance:spot";
@@ -93,7 +93,7 @@ export function LiquidityDashboard() {
   const [rangeParam, setRange] = useQueryParam("range", "25");
   const [spanParam, setSpan] = useQueryParam("span", "60");
   const [scaleParam, setScale] = useQueryParam("scale", "sqrt");
-  const [viewParam, setView] = useQueryParam("view", "heatmap");
+  const [viewParam, setView] = useQueryParam("view", "3d");
   // The heatmap's own: it covers other ranges and times than the wave.
   const [priceParam, setPrice] = useQueryParam("price", "25");
   const [timeParam, setTime] = useQueryParam("time", "300");
@@ -124,7 +124,7 @@ export function LiquidityDashboard() {
   const range = RANGES.find((r) => String(r.bps) === rangeParam) ?? RANGES[1];
   const span = SPANS.find((s) => String(s.seconds) === spanParam) ?? SPANS[0];
   const scale = SCALES.find((s) => s.scale === scaleParam)?.scale ?? "sqrt";
-  const heat = viewParam !== "3d";
+  const heat = viewParam === "heatmap";
   const price = HEAT_RANGES.find((r) => String(r) === priceParam) ?? 25;
   const time = HEAT_SPANS.find((t) => String(t.seconds) === timeParam) ?? HEAT_SPANS[0];
   const least = MIN_TRADES.find((m) => String(m.value) === minParam) ?? MIN_TRADES[0];

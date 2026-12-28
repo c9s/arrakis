@@ -18,7 +18,7 @@ import type { SkylineProps } from "./FlowSkyline";
 import { useFlowRecording, useLaneOrder } from "./recorder";
 
 const FlowStage = dynamic(() => import("./FlowStage"), { ssr: false });
-// three.js comes with it: loaded once the 3D view is opened.
+// three.js comes with it: not loaded for the 2D view.
 const FlowSkyline = dynamic(() => import("./FlowSkyline"), { ssr: false });
 
 const VIEWS = [
@@ -55,7 +55,7 @@ export function FlowDashboard() {
   const [assetParam, setAsset] = useQueryParam("asset", "BTC");
   const [timeParam, setTime] = useQueryParam("time", "60");
   const [minParam, setMin] = useQueryParam("min", "0");
-  const [viewParam, setView] = useQueryParam("view", "2d");
+  const [viewParam, setView] = useQueryParam("view", "3d");
   const [scaleParam, setScale] = useQueryParam("scale", "sqrt");
   const [cameraReset, setCameraReset] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -79,7 +79,7 @@ export function FlowDashboard() {
   const span = FLOW_SPANS.find((s) => String(s.seconds) === timeParam) ?? FLOW_SPANS[1];
   const least = FLOW_MINIMUMS.find((m) => String(m.value) === minParam) ?? FLOW_MINIMUMS[0];
 
-  const view = viewParam === "3d" ? "3d" : "2d";
+  const view = viewParam === "2d" ? "2d" : "3d";
   const scale = scaleParam === "linear" ? "linear" : "sqrt";
 
   return (
