@@ -21,4 +21,4 @@ url = "http://127.0.0.1:50052"
 # kline_capacity = 1000       # closed klines kept per topic
 # trade_history = 200         # trades in a snapshot
 # broadcast_capacity = 1024   # updates a slow client may fall behind
-# startup_wait_secs = 30      # longest wait for every upstream's topic list
+# startup_wait_secs = 30      # longest wait at start for every upstream

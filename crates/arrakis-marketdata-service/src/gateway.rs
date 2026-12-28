@@ -25,6 +25,7 @@ use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
 use arrakis_marketdata_proto::v1::{self as pb, update::Payload};
 use arrakis_marketdata_proto::{ConvertError, book_levels_from_proto, kline_from_proto};
 use arrakis_types::{BookUpdate, KLine, Subscription};
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -53,8 +54,8 @@ pub struct GatewayConfig {
     /// Updates buffered per topic for subscribers.
     #[serde(default = "default_broadcast_capacity")]
     pub broadcast_capacity: usize,
-    /// Longest wait at start for every upstream to say what it publishes.
-    /// Clients that look at the topic list once would otherwise miss some.
+    /// Longest wait at start for every upstream's topics and kline history.
+    /// Clients that look at them once would otherwise miss some.
     #[serde(default = "default_startup_wait_secs")]
     pub startup_wait_secs: u64,
 }
@@ -143,7 +144,7 @@ impl Gateway {
     }
 
     /// Like [`Self::serve`] on a listener the caller bound. Requests are
-    /// answered once every upstream has listed its topics, or after
+    /// answered once every upstream's topics and kline history are loaded, or after
     /// `startup_wait_secs` without those still missing (their topics join
     /// when they appear).
     pub async fn serve_with_listener(
@@ -169,6 +170,7 @@ impl Gateway {
             upstreams.push(Upstream {
                 stats: SessionStats::new(upstream.name.clone()),
                 offered: None,
+                loaded: false,
                 assign,
             });
             let feed = Feed {
@@ -218,6 +220,14 @@ impl Gateway {
     }
 }
 
+/// Klines asked for with the subscription: what a short outage misses. The
+/// rest of the history is fetched a few topics at a time ([`fill_history`]);
+/// every topic's whole history at once is a burst of 100 MB on both sides.
+const CATCH_UP_KLINES: u32 = 60;
+
+/// Topics whose history is fetched at the same time.
+const HISTORY_CONCURRENCY: usize = 4;
+
 /// What an upstream's task tells the hub, in order.
 #[allow(clippy::large_enum_variant)] // nearly all are the largest: updates
 enum FromUpstream {
@@ -233,6 +243,8 @@ enum FromUpstream {
         payload: Payload,
         typed: Typed,
     },
+    /// It has been asked for all the kline history it has.
+    Loaded,
     /// Which of its kline topics hold less history than they could.
     ShortHistory(oneshot::Sender<Vec<Topic>>),
     History {
@@ -367,6 +379,7 @@ impl Feed {
         let wanted = Arc::clone(&self.assigned.borrow_and_update());
         if wanted.is_empty() {
             // Everything it has comes from others. Look again now and then.
+            self.tell(FromUpstream::Loaded).await?;
             let _ = tokio::time::timeout(Duration::from_secs(60), self.assigned.changed()).await;
             return Ok(());
         }
@@ -377,7 +390,7 @@ impl Feed {
         let mut stream = client
             .subscribe(pb::SubscribeRequest {
                 topics: wire,
-                kline_history: self.kline_history,
+                kline_history: self.kline_history.min(CATCH_UP_KLINES),
             })
             .await?
             .into_inner();
@@ -428,18 +441,16 @@ impl Feed {
     }
 }
 
-/// An upstream whose warm-up failed gets its kline history later, without
-/// publishing it: ask again for what is short, soon after connecting and
-/// then hourly (many markets have less than asked for good).
+/// Fetches the kline history a topic is short of: at once after connecting,
+/// again soon after, and then hourly, because an upstream whose own warm-up
+/// failed gets its history later without publishing it.
 async fn fill_history(
-    mut client: MarketDataClient<Channel>,
+    client: MarketDataClient<Channel>,
     index: usize,
     limit: u32,
     events: mpsc::Sender<(usize, FromUpstream)>,
 ) {
-    let mut waits = [1, 4, 10].into_iter();
-    loop {
-        let minutes = waits.next().unwrap_or(60);
+    for minutes in [0, 1, 4, 10].into_iter().chain(std::iter::repeat(60)) {
         tokio::time::sleep(Duration::from_secs(minutes * 60)).await;
         let (reply, short) = oneshot::channel();
         if events
@@ -449,36 +460,46 @@ async fn fill_history(
         {
             return;
         }
-        for topic in short.await.unwrap_or_default() {
-            let request = pb::GetKLinesRequest {
-                topic: pb::Topic::try_from(&topic).ok(),
-                limit,
-            };
-            match client.get_k_lines(request).await {
-                Ok(answer) => {
-                    let Ok(klines) = klines(&topic, &answer.into_inner().klines) else {
-                        continue;
-                    };
-                    if events
-                        .send((index, FromUpstream::History { topic, klines }))
-                        .await
-                        .is_err()
-                    {
-                        return;
+        futures_util::stream::iter(short.await.unwrap_or_default())
+            .for_each_concurrent(HISTORY_CONCURRENCY, |topic| {
+                let (client, events) = (client.clone(), events.clone());
+                async move {
+                    match history(client, &topic, limit).await {
+                        Ok(klines) => {
+                            let _ = events
+                                .send((index, FromUpstream::History { topic, klines }))
+                                .await;
+                        }
+                        Err(error) => tracing::debug!(%topic, %error, "kline history not fetched"),
                     }
                 }
-                Err(error) => {
-                    tracing::debug!(%topic, %error, "kline history not fetched");
-                }
-            }
+            })
+            .await;
+        if minutes == 0 {
+            let _ = events.send((index, FromUpstream::Loaded)).await;
         }
     }
+}
+
+async fn history(
+    mut client: MarketDataClient<Channel>,
+    topic: &Topic,
+    limit: u32,
+) -> Result<Vec<KLine>, FeedError> {
+    let request = pb::GetKLinesRequest {
+        topic: Some(pb::Topic::try_from(topic)?),
+        limit,
+    };
+    let answer = client.get_k_lines(request).await?.into_inner();
+    Ok(klines(topic, &answer.klines)?)
 }
 
 struct Upstream {
     stats: SessionStats,
     /// What it last said it publishes, kept while it is away.
     offered: Option<BTreeSet<Topic>>,
+    /// Its topics have had their first history: clients can start on them.
+    loaded: bool,
     assign: watch::Sender<Arc<BTreeSet<Topic>>>,
 }
 
@@ -525,12 +546,14 @@ impl Entry {
     fn publish(&mut self, payload: Payload) {
         self.seq += 1;
         self.stats.updated(now());
+        if self.tx.receiver_count() == 0 {
+            return;
+        }
         let update = pb::Update {
             topic: Some(self.wire.clone()),
             seq: self.seq,
             payload: Some(payload),
         };
-        // An error only means nobody is subscribed right now.
         let _ = self
             .tx
             .send(Arc::new(Published::new(update, Arc::clone(&self.key))));
@@ -825,7 +848,7 @@ struct GatewayHub {
     topics: HashMap<Topic, Entry>,
     options: ServiceOptions,
     started_at: i64,
-    /// Fires once every upstream has offered its topics.
+    /// Fires once every upstream is loaded.
     ready: Option<oneshot::Sender<()>>,
 }
 
@@ -855,7 +878,10 @@ impl GatewayHub {
                 self.upstreams[index].offered = Some(topics);
                 self.assign();
                 let _ = done.send(());
-                if self.upstreams.iter().all(|u| u.offered.is_some())
+            }
+            FromUpstream::Loaded => {
+                self.upstreams[index].loaded = true;
+                if self.upstreams.iter().all(|u| u.loaded)
                     && let Some(ready) = self.ready.take()
                 {
                     let _ = ready.send(());
