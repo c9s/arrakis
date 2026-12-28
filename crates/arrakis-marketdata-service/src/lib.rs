@@ -20,6 +20,7 @@
 //! subscribers.
 
 pub mod client;
+pub mod gateway;
 mod grpc;
 mod hub;
 mod source;
@@ -59,6 +60,69 @@ async fn stats(
             .into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
+}
+
+/// Serves a hub's topics over gRPC and WebSocket on one port until
+/// `shutdown`; then stops the hub, and waits for it and for clients to close.
+async fn serve_hub(
+    listener: TcpListener,
+    options: &ServiceOptions,
+    hub: HubHandle,
+    hub_task: tokio::task::JoinHandle<()>,
+    stop_tx: oneshot::Sender<()>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let grpc = Grpc {
+        hub: hub.clone(),
+        subscriber_buffer: options.subscriber_buffer,
+    };
+    let reflection = tonic_reflection::server::Builder::configure()
+        .register_encoded_file_descriptor_set(pb::FILE_DESCRIPTOR_SET)
+        .build_v1()
+        .expect("the built-in schema is valid");
+    let (ws_shutdown, ws_shutdown_rx) = watch::channel(());
+    let (alive, mut alive_rx) = mpsc::channel::<()>(1);
+    let web = axum::Router::new()
+        .route("/ws", axum::routing::get(ws::upgrade))
+        .route("/healthz", axum::routing::get(|| async { "ok" }))
+        .route("/stats", axum::routing::get(stats))
+        .with_state(WsState {
+            hub,
+            max_topics: options.ws_max_topics.max(1),
+            send_timeout: options.ws_send_timeout,
+            shutdown: ws_shutdown_rx,
+            alive,
+        });
+    let app = tonic::service::Routes::new(pb::market_data_server::MarketDataServer::new(grpc))
+        .add_service(reflection)
+        .into_axum_router()
+        .merge(web);
+
+    tracing::info!(
+        addr = %listener.local_addr()?,
+        "market data service listening (gRPC, WebSocket at /ws)"
+    );
+    // Stopping the hub first ends the gRPC subscription streams, which
+    // graceful shutdown would otherwise wait on forever. WebSocket
+    // connections are told to close.
+    let shutdown = async move {
+        shutdown.await;
+        let _ = stop_tx.send(());
+        drop(ws_shutdown);
+    };
+    let served = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await;
+
+    let _ = hub_task.await;
+    // Every connection holds an `alive` sender; all dropped: all closed.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), alive_rx.recv())
+        .await
+        .is_err()
+    {
+        tracing::warn!("websocket connections did not close in time");
+    }
+    served
 }
 
 #[derive(Debug, Clone)]
@@ -120,8 +184,6 @@ pub enum ServiceError {
     Bind(#[from] std::io::Error),
     #[error("server: {0}")]
     Serve(std::io::Error),
-    #[error("gRPC reflection: {0}")]
-    Reflection(String),
 }
 
 /// Publishes market data from exchanges over gRPC and WebSocket.
@@ -220,58 +282,16 @@ impl MarketDataService {
         let (stop_tx, stop_rx) = oneshot::channel();
         let hub_task = tokio::spawn(hub.run(event_rx, request_rx, stop_rx));
 
-        let hub_handle = HubHandle::new(request_tx);
-        let grpc = Grpc {
-            hub: hub_handle.clone(),
-            subscriber_buffer: options.subscriber_buffer,
-        };
-        let reflection = tonic_reflection::server::Builder::configure()
-            .register_encoded_file_descriptor_set(pb::FILE_DESCRIPTOR_SET)
-            .build_v1()
-            .map_err(|e| ServiceError::Reflection(e.to_string()))?;
-        let (ws_shutdown, ws_shutdown_rx) = watch::channel(());
-        let (alive, mut alive_rx) = mpsc::channel::<()>(1);
-        let web = axum::Router::new()
-            .route("/ws", axum::routing::get(ws::upgrade))
-            .route("/healthz", axum::routing::get(|| async { "ok" }))
-            .route("/stats", axum::routing::get(stats))
-            .with_state(WsState {
-                hub: hub_handle,
-                max_topics: options.ws_max_topics.max(1),
-                send_timeout: options.ws_send_timeout,
-                shutdown: ws_shutdown_rx,
-                alive,
-            });
-        let app = tonic::service::Routes::new(pb::market_data_server::MarketDataServer::new(grpc))
-            .add_service(reflection)
-            .into_axum_router()
-            .merge(web);
-
-        tracing::info!(
-            addr = %listener.local_addr()?,
-            topics = topic_count,
-            "market data service listening (gRPC, WebSocket at /ws)"
-        );
-        // Stopping the hub first ends the gRPC subscription streams, which
-        // graceful shutdown would otherwise wait on forever. WebSocket
-        // connections are told to close.
-        let shutdown = async move {
-            shutdown.await;
-            let _ = stop_tx.send(());
-            drop(ws_shutdown);
-        };
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await;
-
-        let _ = hub_task.await;
-        // Every connection holds an `alive` sender; all dropped: all closed.
-        if tokio::time::timeout(std::time::Duration::from_secs(5), alive_rx.recv())
-            .await
-            .is_err()
-        {
-            tracing::warn!("websocket connections did not close in time");
-        }
+        tracing::info!(topics = topic_count, "market data ready");
+        let served = serve_hub(
+            listener,
+            &options,
+            HubHandle::new(request_tx),
+            hub_task,
+            stop_tx,
+            shutdown,
+        )
+        .await;
         for stream in streams {
             if tokio::time::timeout(std::time::Duration::from_secs(5), stream)
                 .await

@@ -2,6 +2,10 @@
 The three servers of the CLI image: market data (exchanges -> books, trades,
 klines, tickers), pricing and features (both read market data in-cluster).
 Each serves gRPC (HTTP/2), /ws, /healthz and /stats (HTTP/1.1) on one port.
+
+With marketdata.shards, one market data server per shard (marketdata-<name>)
+runs that shard's feeds, and a gateway serves them all under the market data
+service's name and port, so nothing else changes.
 */ -}}
 {{- $config := "/etc/arrakis/config" -}}
 {{- $md := include "arrakis.grpcUrl" (dict "root" $ "component" "marketdata" "port" .Values.marketdata.port) -}}
@@ -13,6 +17,17 @@ Each serves gRPC (HTTP/2), /ws, /healthz and /stats (HTTP/1.1) on one port.
   (dict "name" "feature" "values" .Values.feature "file" "features.toml"
         "args" (list "feature" "serve" "--server" $md "--listen" (printf "0.0.0.0:%v" .Values.feature.port) (printf "%s/features.toml" $config)))
 -}}
+{{- with .Values.marketdata.shards }}
+{{- $sharded := list }}
+{{- range $name, $feeds := . }}
+{{- $sharded = append $sharded (dict "name" (printf "marketdata-%s" $name) "values" $.Values.marketdata "file" "marketdata.toml"
+      "args" (list "marketdata" "serve" "-c" (printf "%s/marketdata.toml" $config) "--listen" (printf "0.0.0.0:%v" $.Values.marketdata.port) "--feeds" (join "," $feeds))) }}
+{{- end }}
+{{- $gateway := dict "enabled" $.Values.marketdata.enabled "port" $.Values.marketdata.port "service" $.Values.marketdata.service "resources" $.Values.marketdata.gatewayResources "config" (include "arrakis.gatewayConfig" $) }}
+{{- $sharded = append $sharded (dict "name" "gateway" "service" "marketdata" "values" $gateway "file" "gateway.toml"
+      "args" (list "gateway" "serve" "--listen" (printf "0.0.0.0:%v" $.Values.marketdata.port) (printf "%s/gateway.toml" $config))) }}
+{{- $servers = concat $sharded (rest $servers) }}
+{{- end }}
 {{- range $s := $servers }}
 {{- if $s.values.enabled }}
 {{- $ctx := dict "root" $ "component" $s.name }}
@@ -91,7 +106,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "arrakis.component" $ctx }}
+  name: {{ include "arrakis.component" (dict "root" $ "component" ($s.service | default $s.name)) }}
   labels:
     {{- include "arrakis.labels" $ctx | nindent 4 }}
   {{- with $s.values.service.annotations }}

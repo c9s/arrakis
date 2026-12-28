@@ -37,6 +37,16 @@ pub(crate) struct Published {
     pub(crate) json: std::sync::OnceLock<crate::ws::Frame>,
 }
 
+impl Published {
+    pub fn new(update: pb::Update, key: Arc<str>) -> Self {
+        Self {
+            update,
+            key,
+            json: std::sync::OnceLock::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum HubError {
     #[error("{0} is not published by this server")]
@@ -424,15 +434,12 @@ impl Hub {
             .expect("published topics exist");
         ch.seq += 1;
         ch.stats.updated(now());
-        let update = Arc::new(Published {
-            update: pb::Update {
-                topic: Some(ch.wire.clone()),
-                seq: ch.seq,
-                payload: Some(payload),
-            },
-            key: Arc::clone(&ch.key),
-            json: std::sync::OnceLock::new(),
-        });
+        let update = pb::Update {
+            topic: Some(ch.wire.clone()),
+            seq: ch.seq,
+            payload: Some(payload),
+        };
+        let update = Arc::new(Published::new(update, Arc::clone(&ch.key)));
         // An error only means nobody is subscribed right now.
         let _ = ch.tx.send(update);
     }
@@ -672,12 +679,12 @@ impl Hub {
 }
 
 /// Wall-clock milliseconds, for the stats.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     Timestamp::now().as_millis()
 }
 
 /// `0` asks for everything.
-fn nonzero(n: usize) -> usize {
+pub(crate) fn nonzero(n: usize) -> usize {
     if n == 0 { usize::MAX } else { n }
 }
 
@@ -688,7 +695,7 @@ fn kline_snapshot<'a>(klines: impl Iterator<Item = &'a KLine>, seq: u64) -> pb::
     }
 }
 
-fn book_levels(book: &OrderBook, depth: usize) -> pb::BookLevels {
+pub(crate) fn book_levels(book: &OrderBook, depth: usize) -> pb::BookLevels {
     pb::BookLevels {
         bids: book.bids().take(depth).map(Into::into).collect(),
         asks: book.asks().take(depth).map(Into::into).collect(),

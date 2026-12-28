@@ -88,6 +88,25 @@ A hostname publishes the service's whole port, `/stats` included; set the
 route's path to `^/ws$` to publish the WebSocket only. The Pricing Health
 page reads `/stats` through those public URLs, so it needs them open.
 
+## Several market data servers behind a gateway
+
+`marketdata.shards` splits the feeds over servers of their own, one pod each,
+and puts a gateway (`arrakis gateway serve`) in front. The gateway takes the
+`arrakis-marketdata` service's name and port, so pricing, features, the web
+app and tunnel routes stay as they are; a shard restarting makes only its own
+books stale.
+
+```yaml
+marketdata:
+  shards:
+    a: [binance, binance-futures, max]
+    b: [kraken, okx, bybit]
+  upstreams: []   # servers elsewhere: [{ name: tokyo, url: "http://10.0.0.2:50051" }]
+```
+
+A feed in no shard is not served. A topic several servers publish comes from
+the first: shards by name, then `upstreams` in order.
+
 ## Deployed by CI
 
 `.github/workflows/deploy-k8s.yml` upgrades the release named `arrakis` after
@@ -107,6 +126,7 @@ environment.
 |---|---|---|
 | `image.tag`, `webImage.tag` | `main` | pin a `sha-…` |
 | `marketdata.config` (and `pricing`, `feature`) | chart file | TOML text; marketdata's listen address is overridden |
+| `marketdata.shards`, `marketdata.upstreams` | `{}`, `[]` | several market data servers behind a gateway, see above |
 | `recorder.persistence.enabled` | `false` | `true` keeps recordings on a PVC (`size` 10Gi: LKE's smallest volume) |
 | `ingress.enabled`, `ingress.hosts.*`, `ingress.className`, `ingress.tls` | off | one host per service |
 | `cloudflared.enabled`, `cloudflared.hosts.*`, `cloudflared.existingSecret` | off | Cloudflare Tunnel, see above |
