@@ -94,6 +94,21 @@ dimmed where some lane's trades are not known.
   BTC with five minutes on screen, 1440×900 at 2× on Apple Silicon: 60 fps, 9%
   of the main thread, no long tasks.
 
+The 3D view (`?view=3d`; three.js, loaded when it is opened) draws the same
+record as a skyline, for seeing how much hit at once and how far it spread,
+where the dots of 2D overlap: a lane per venue, the largest at the back, bars
+as tall as the dollars bought and sold in each 1/120 of the time shown, and
+the index price on the wall behind. Exact figures and who was first are read
+better in 2D. Both views share the record and the moment on screen
+(`Playhead`), so changing views, paused or not, keeps both.
+
+- `skyline.ts` (pure, tested) adds the store's dots up into a ring of columns,
+  afresh ten times a second, since dots grow and arrive late.
+- `skyline.scene.ts` draws the bars in one instanced call whose shader reads
+  heights from a ring texture, as the Liquidity wave does. Heights are square
+  roots by default; Linear is in proportion. The camera cannot go behind the
+  wall. BTC, five minutes, as above: 60 fps, 6% of the main thread.
+
 ```sh
 PRICING_URL=wss://pricing.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
 ```

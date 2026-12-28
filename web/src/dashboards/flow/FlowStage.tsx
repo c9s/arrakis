@@ -10,9 +10,10 @@ import { symbolLabel } from "@/lib/symbols";
 import { CAPACITY, dollars, type Lane, largeFrom, largest, nearest, place, roundDown, type View } from "./flow";
 import { FlowRenderer } from "./flow.gl";
 import styles from "./flow.module.css";
-import { type Recording, useFlowRecording } from "./recorder";
+import type { Recording } from "./recorder";
 
 export interface FlowStageProps {
+  recording: Recording;
   base: string;
   /** Top to bottom; must not change while mounted. */
   lanes: readonly Lane[];
@@ -30,7 +31,7 @@ const TEXT = "#e7ecf2";
 const LINE = "#1e2631";
 const HATCH = "#2a3340";
 
-interface Totals {
+export interface Totals {
   lanes: { rate?: number; buyShare?: number }[];
   net?: number;
   price?: number;
@@ -41,7 +42,7 @@ interface Totals {
 }
 
 /** What the side columns say, over the whole seconds on screen. */
-function totals({ store, index }: Recording, from: number, to: number, large: number, peak: number): Totals {
+export function totals({ store, index }: Recording, from: number, to: number, large: number, peak: number): Totals {
   const [first, last] = [Math.ceil(from / 1000), Math.floor(to / 1000)];
   const lanes = [];
   for (let lane = 0; lane < store.lanes; lane++) {
@@ -64,8 +65,7 @@ function totals({ store, index }: Recording, from: number, to: number, large: nu
 }
 
 /** The lanes: every venue's trades moving left from now, over the index price and the net of them all. */
-export default function FlowStage({ base, lanes, seconds, least, paused }: FlowStageProps) {
-  const recording = useFlowRecording(lanes, `index:${base}USDT`);
+export default function FlowStage({ recording, base, lanes, seconds, least, paused }: FlowStageProps) {
   const stage = useRef<HTMLDivElement>(null);
   const plot = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
@@ -104,7 +104,6 @@ export default function FlowStage({ base, lanes, seconds, least, paused }: FlowS
 
     let size = { width: 0, height: 0, price: 0, net: 0, lane: 1 };
     let pointer: { x: number; y: number } | undefined;
-    let edge = 0;
     let large = 10_000;
     let peak = 40_000;
     let netScale = 0;
@@ -143,13 +142,7 @@ export default function FlowStage({ base, lanes, seconds, least, paused }: FlowS
       const elapsed = Math.min(0.1, (time - last) / 1000);
       last = time;
       const { seconds: span, least: smallest, paused: held } = settings.current;
-      if (!held || !edge) {
-        const now = recording.now();
-        // Moves with the clock; a better idea of the delay is eased into, never jumped to, nor backwards.
-        const next = edge + elapsed * 1000;
-        const off = now - next;
-        edge = !edge || Math.abs(off) > 3000 ? now : Math.max(edge, next + off * (1 - Math.exp(-elapsed * 2)));
-      }
+      const edge = recording.playhead.advance(elapsed, held);
       const at = still ? Math.floor(edge / 1000) * 1000 : edge;
       const right = size.width - MARGIN;
       const pxPerMs = right / (span * 1000);

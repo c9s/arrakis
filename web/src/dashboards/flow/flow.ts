@@ -287,6 +287,25 @@ export class Lag {
   }
 }
 
+/** The moment on screen: runs with `now`, easing into corrections of it, never jumping or going back. */
+export class Playhead {
+  /** Trade time, ms; 0 before the first frame. */
+  at = 0;
+
+  constructor(private readonly now: () => number) {}
+
+  /** Moves on by a frame, unless `held` (paused). */
+  advance(seconds: number, held: boolean): number {
+    if (held && this.at) return this.at;
+    const now = this.now();
+    const next = this.at + seconds * 1000;
+    const off = now - next;
+    // Far off: the first frame, or back from a pause or a hidden tab.
+    this.at = !this.at || Math.abs(off) > 3000 ? now : Math.max(this.at, next + off * (1 - Math.exp(-seconds * 2)));
+    return this.at;
+  }
+}
+
 /** A price as it was published over time; NaN where it was not known. */
 export class PriceLine {
   readonly at: number[] = [];

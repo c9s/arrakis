@@ -5,7 +5,7 @@ import { useClient, useRetain } from "@/lib/marketdata/react";
 import { num } from "@/lib/pricing/protocol";
 import { usePricingClient } from "@/lib/pricing/react";
 
-import { FlowStore, Lag, type Lane, PriceLine, TopicFeed } from "./flow";
+import { FlowStore, Lag, type Lane, Playhead, PriceLine, TopicFeed } from "./flow";
 
 /** Behind the trades by this much more than their way here, so venues farther away are on time too. */
 const DELAY_MS = 350;
@@ -14,8 +14,8 @@ export interface Recording {
   store: FlowStore;
   /** The coin's index price; empty for a coin without one. */
   index: PriceLine;
-  /** Trade time at "now" on screen, ms. */
-  now: () => number;
+  /** Trade time at "now" on screen; one for both views, so changing them keeps a paused moment. */
+  playhead: Playhead;
 }
 
 /** Records every lane while mounted, in background tabs too. Use under a `key` per coin; `lanes` must not change. */
@@ -29,7 +29,7 @@ export function useFlowRecording(lanes: readonly Lane[], indexTopic: string): Re
     const index = new PriceLine();
     const lag = new Lag();
     // One object for good: the stage is rebuilt, WebGL and all, when it changes.
-    const recording: Recording = { store, index, now: () => clock() - lag.value - DELAY_MS };
+    const recording: Recording = { store, index, playhead: new Playhead(() => clock() - lag.value - DELAY_MS) };
     return { feeds, index, lag, recording };
   });
   useRetain(held.feeds.map((f) => f.topic));

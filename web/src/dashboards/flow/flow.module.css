@@ -77,3 +77,8 @@
   .names, .figures { font-size: 11px; }
   .note { margin-left: 0; }
 }
+
+.skyline { position: relative; flex: 1; min-height: 520px; overflow: hidden; background: var(--bg); }
+@media (max-width: 700px) {
+  .skyline { flex: none; height: 420px; min-height: 0; }
+}

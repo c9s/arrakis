@@ -98,7 +98,7 @@ void main() {
 }
 `;
 
-const FRAGMENT = /* glsl */ `
+export const FRAGMENT = /* glsl */ `
 precision highp float;
 in vec3 vColor;
 out vec4 color;
@@ -106,7 +106,7 @@ void main() { color = vec4(vColor, 1.0); }
 `;
 
 /** A unit box without its bottom, a shade per face. */
-function box(instances: number): InstancedBufferGeometry {
+export function box(instances: number): InstancedBufferGeometry {
   const faces: { shade: number; corners: [number, number, number][] }[] = [
     { shade: 1, corners: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]] },
     { shade: 0.78, corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
