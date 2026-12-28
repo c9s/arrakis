@@ -921,7 +921,7 @@ impl GatewayHub {
                 {
                     let added = candles.fill(&klines);
                     if added > 0 {
-                        tracing::info!(%topic, klines = added, "kline history filled in");
+                        tracing::debug!(%topic, klines = added, "kline history filled in");
                     }
                 }
             }
