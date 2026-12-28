@@ -21,10 +21,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arrakis_marketdata::{BookApplied, OrderBook, Topic};
-use arrakis_marketdata_proto::book_levels_from_proto;
 use arrakis_marketdata_proto::v1::market_data_client::MarketDataClient;
 use arrakis_marketdata_proto::v1::{self as pb, update::Payload};
-use arrakis_types::{BookUpdate, Subscription};
+use arrakis_marketdata_proto::{ConvertError, book_levels_from_proto, kline_from_proto};
+use arrakis_types::{BookUpdate, KLine, Subscription};
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -231,16 +231,49 @@ enum FromUpstream {
     Update {
         topic: Topic,
         payload: Payload,
-        /// A book payload in arrakis types.
-        book: Option<BookUpdate>,
+        typed: Typed,
     },
     /// Which of its kline topics hold less history than they could.
     ShortHistory(oneshot::Sender<Vec<Topic>>),
     History {
         topic: Topic,
-        klines: Vec<pb::KLine>,
+        klines: Vec<KLine>,
     },
     Disconnected,
+}
+
+/// What of a payload the hub keeps in arrakis types: books, and klines (a
+/// wire kline, all strings, takes several times the memory).
+enum Typed {
+    Book(BookUpdate),
+    /// Of a snapshot, or the one of an update.
+    KLines(Vec<KLine>),
+    /// Trades and tickers are kept as they came.
+    Wire,
+}
+
+impl Typed {
+    fn of(topic: &Topic, payload: &Payload) -> Result<Self, ConvertError> {
+        let symbol = topic.symbol().clone();
+        Ok(match payload {
+            Payload::BookSnapshot(b) => {
+                Self::Book(BookUpdate::Snapshot(book_levels_from_proto(symbol, b)?))
+            }
+            Payload::BookDelta(b) => {
+                Self::Book(BookUpdate::Delta(book_levels_from_proto(symbol, b)?))
+            }
+            Payload::BookStale(_) => Self::Book(BookUpdate::Stale { symbol }),
+            Payload::KlineSnapshot(s) => Self::KLines(klines(topic, &s.klines)?),
+            Payload::Kline(k) => Self::KLines(klines(topic, std::slice::from_ref(k))?),
+            _ => Self::Wire,
+        })
+    }
+}
+
+fn klines(topic: &Topic, wire: &[pb::KLine]) -> Result<Vec<KLine>, ConvertError> {
+    wire.iter()
+        .map(|k| kline_from_proto(topic.venue.exchange, k))
+        .collect()
 }
 
 /// Keeps one upstream subscribed.
@@ -383,21 +416,11 @@ impl Feed {
                     });
                 }
             }
-            let symbol = topic.symbol().clone();
-            let book = match &payload {
-                Payload::BookSnapshot(b) => {
-                    Some(BookUpdate::Snapshot(book_levels_from_proto(symbol, b)?))
-                }
-                Payload::BookDelta(b) => {
-                    Some(BookUpdate::Delta(book_levels_from_proto(symbol, b)?))
-                }
-                Payload::BookStale(_) => Some(BookUpdate::Stale { symbol }),
-                _ => None,
-            };
+            let typed = Typed::of(&topic, &payload)?;
             self.tell(FromUpstream::Update {
                 topic,
                 payload,
-                book,
+                typed,
             })
             .await?;
             progress.delivered = true;
@@ -433,7 +456,9 @@ async fn fill_history(
             };
             match client.get_k_lines(request).await {
                 Ok(answer) => {
-                    let klines = answer.into_inner().klines;
+                    let Ok(klines) = klines(&topic, &answer.into_inner().klines) else {
+                        continue;
+                    };
                     if events
                         .send((index, FromUpstream::History { topic, klines }))
                         .await
@@ -515,7 +540,7 @@ impl Entry {
         let payload = match &self.state {
             State::KLines(candles) => {
                 let mut klines = candles.recent(kline_history);
-                klines.extend(candles.forming.clone());
+                klines.extend(candles.forming.as_ref().map(Into::into));
                 Payload::KlineSnapshot(pb::KLineSnapshot {
                     klines,
                     seq: self.seq,
@@ -547,10 +572,9 @@ impl Entry {
         }
     }
 
-    fn apply(&mut self, payload: Payload, book_update: Option<BookUpdate>) {
-        match (&mut self.state, payload) {
-            (State::Book(book), payload) => {
-                let Some(update) = book_update else { return };
+    fn apply(&mut self, payload: Payload, typed: Typed) {
+        match (&mut self.state, payload, typed) {
+            (State::Book(book), payload, Typed::Book(update)) => {
                 match book.apply(&update) {
                     BookApplied::Ignored => return,
                     BookApplied::Stale => self.stats.stale(StaleCause::Gap, now()),
@@ -558,29 +582,27 @@ impl Entry {
                 }
                 self.publish(payload);
             }
-            (State::KLines(candles), Payload::Kline(kline)) => {
-                if candles.push(kline.clone()) {
-                    self.publish(Payload::Kline(kline));
+            (State::KLines(candles), Payload::Kline(wire), Typed::KLines(klines)) => {
+                if klines.into_iter().any(|k| candles.push(k)) {
+                    self.publish(Payload::Kline(wire));
                 }
             }
-            (State::KLines(candles), Payload::KlineSnapshot(snapshot)) => {
-                match candles.catch_up(snapshot.klines) {
-                    CaughtUp::New(klines) => {
-                        for kline in klines {
-                            self.publish(Payload::Kline(kline));
-                        }
-                    }
-                    CaughtUp::Replaced => {
-                        let snapshot = self.snapshot(usize::MAX).payload;
-                        self.publish_snapshot(snapshot);
+            (State::KLines(candles), _, Typed::KLines(klines)) => match candles.catch_up(klines) {
+                CaughtUp::New(klines) => {
+                    for kline in &klines {
+                        self.publish(Payload::Kline(kline.into()));
                     }
                 }
-            }
-            (State::Trades(tape), Payload::Trade(trade)) => {
+                CaughtUp::Replaced => {
+                    let snapshot = self.snapshot(usize::MAX).payload;
+                    self.publish_snapshot(snapshot);
+                }
+            },
+            (State::Trades(tape), Payload::Trade(trade), _) => {
                 tape.push(trade.clone());
                 self.publish(Payload::Trade(trade));
             }
-            (State::Trades(tape), Payload::TradeSnapshot(snapshot)) => {
+            (State::Trades(tape), Payload::TradeSnapshot(snapshot), _) => {
                 match tape.catch_up(snapshot.trades) {
                     CaughtUp::New(trades) => {
                         for trade in trades {
@@ -599,6 +621,7 @@ impl Entry {
                 | Payload::TickerSnapshot(pb::TickerSnapshot {
                     ticker: Some(ticker),
                 }),
+                _,
             ) => {
                 if last
                     .as_ref()
@@ -636,8 +659,8 @@ enum CaughtUp<T> {
 /// Closed klines, oldest first, and the one forming.
 #[derive(Debug, Default)]
 struct Candles {
-    closed: VecDeque<pb::KLine>,
-    forming: Option<pb::KLine>,
+    closed: VecDeque<KLine>,
+    forming: Option<KLine>,
     capacity: usize,
 }
 
@@ -651,31 +674,27 @@ impl Candles {
 
     fn recent(&self, n: usize) -> Vec<pb::KLine> {
         let skip = self.closed.len().saturating_sub(n);
-        self.closed.iter().skip(skip).cloned().collect()
+        self.closed.iter().skip(skip).map(Into::into).collect()
     }
 
     /// A live kline. False when it is not newer than what is held.
-    fn push(&mut self, kline: pb::KLine) -> bool {
-        let start = kline.start_time_ms;
-        if self.closed.back().is_some_and(|l| start <= l.start_time_ms) {
+    fn push(&mut self, kline: KLine) -> bool {
+        let start = kline.start_time;
+        if self.closed.back().is_some_and(|l| start <= l.start_time) {
             return false;
         }
         if !kline.closed {
             if self
                 .forming
                 .as_ref()
-                .is_some_and(|f| start < f.start_time_ms || kline == *f)
+                .is_some_and(|f| start < f.start_time || kline == *f)
             {
                 return false;
             }
             self.forming = Some(kline);
             return true;
         }
-        if self
-            .forming
-            .as_ref()
-            .is_some_and(|f| f.start_time_ms <= start)
-        {
+        if self.forming.as_ref().is_some_and(|f| f.start_time <= start) {
             self.forming = None;
         }
         if self.closed.len() == self.capacity {
@@ -686,13 +705,13 @@ impl Candles {
     }
 
     /// An upstream's snapshot, after a reconnect or a resync.
-    fn catch_up(&mut self, klines: Vec<pb::KLine>) -> CaughtUp<pb::KLine> {
+    fn catch_up(&mut self, klines: Vec<KLine>) -> CaughtUp<KLine> {
         let follows = match self.closed.back() {
             None => klines.is_empty(),
             Some(last) => klines
                 .iter()
-                .find(|k| k.closed && k.start_time_ms > last.start_time_ms)
-                .is_none_or(|next| next.start_time_ms <= last.end_time_ms + 1),
+                .find(|k| k.closed && k.start_time > last.start_time)
+                .is_none_or(|next| next.start_time.as_millis() <= last.end_time.as_millis() + 1),
         };
         if !follows {
             self.closed.clear();
@@ -713,22 +732,19 @@ impl Candles {
 
     /// Adds the closed klines missing before the newest held (all of them
     /// if none is held). Returns how many.
-    fn fill(&mut self, klines: &[pb::KLine]) -> usize {
-        let newest = self.closed.back().map_or(i64::MAX, |l| l.start_time_ms);
+    fn fill(&mut self, klines: &[KLine]) -> usize {
+        let newest = self.closed.back().map(|l| l.start_time);
         let mut added = 0;
-        let mut merged: Vec<pb::KLine> = Vec::with_capacity(self.closed.len());
+        let mut merged: Vec<KLine> = Vec::with_capacity(self.closed.len());
         let mut held = std::mem::take(&mut self.closed).into_iter().peekable();
         for k in klines
             .iter()
-            .filter(|k| k.closed && k.start_time_ms < newest)
+            .filter(|k| k.closed && newest.is_none_or(|n| k.start_time < n))
         {
-            while let Some(h) = held.next_if(|h| h.start_time_ms < k.start_time_ms) {
+            while let Some(h) = held.next_if(|h| h.start_time < k.start_time) {
                 merged.push(h);
             }
-            if held
-                .peek()
-                .is_none_or(|h| h.start_time_ms != k.start_time_ms)
-            {
+            if held.peek().is_none_or(|h| h.start_time != k.start_time) {
                 merged.push(k.clone());
                 added += 1;
             }
@@ -746,7 +762,7 @@ impl Candles {
                 .closed
                 .iter()
                 .zip(self.closed.iter().skip(1))
-                .any(|(a, b)| b.start_time_ms > a.end_time_ms + 1)
+                .any(|(a, b)| b.start_time.as_millis() > a.end_time.as_millis() + 1)
     }
 }
 
@@ -855,10 +871,10 @@ impl GatewayHub {
             FromUpstream::Update {
                 topic,
                 payload,
-                book,
+                typed,
             } => {
                 if let Some(entry) = self.owned(index, &topic) {
-                    entry.apply(payload, book);
+                    entry.apply(payload, typed);
                 }
             }
             FromUpstream::ShortHistory(reply) => {
@@ -1014,22 +1030,35 @@ impl GatewayHub {
 mod tests {
     use super::*;
 
-    fn kline(minute: i64, closed: bool) -> pb::KLine {
-        pb::KLine {
+    fn kline(minute: i64, closed: bool) -> KLine {
+        let topic: Topic = "binance:spot:kline:BTCUSDT:1m".parse().unwrap();
+        let one = || "1".to_owned();
+        let wire = pb::KLine {
+            symbol: "BTCUSDT".into(),
+            interval: "1m".into(),
             start_time_ms: minute * 60_000,
             end_time_ms: (minute + 1) * 60_000 - 1,
-            close: minute.to_string(),
+            open: one(),
+            high: one(),
+            low: one(),
+            close: one(),
+            volume: one(),
+            quote_volume: one(),
+            trade_count: 1,
             closed,
-            ..Default::default()
-        }
+        };
+        klines(&topic, &[wire]).unwrap().remove(0)
     }
 
-    fn closed(minutes: impl IntoIterator<Item = i64>) -> Vec<pb::KLine> {
+    fn closed(minutes: impl IntoIterator<Item = i64>) -> Vec<KLine> {
         minutes.into_iter().map(|m| kline(m, true)).collect()
     }
 
     fn minutes(c: &Candles) -> Vec<i64> {
-        c.closed.iter().map(|k| k.start_time_ms / 60_000).collect()
+        c.closed
+            .iter()
+            .map(|k| k.start_time.as_millis() / 60_000)
+            .collect()
     }
 
     fn trade(id: u32) -> pb::PublicTrade {
@@ -1051,7 +1080,7 @@ mod tests {
         };
         assert_eq!(
             new.iter()
-                .map(|k| (k.start_time_ms / 60_000, k.closed))
+                .map(|k| (k.start_time.as_millis() / 60_000, k.closed))
                 .collect::<Vec<_>>(),
             [(4, true), (5, true), (6, false)]
         );
