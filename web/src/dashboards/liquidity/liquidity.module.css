@@ -13,7 +13,10 @@
   padding: 3px 6px;
 }
 
-.panel { display: flex; flex-direction: column; height: calc(100dvh - var(--tabs-h) - 90px); min-height: 420px; }
+/* The picture takes what the settings, one line or two, leave of the screen. */
+.page { display: flex; flex-direction: column; height: calc(100dvh - var(--tabs-h)); min-height: 560px; }
+.controls { flex: none; }
+.panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .stats, .legend {
   display: flex;
   flex-wrap: wrap;
@@ -62,7 +65,13 @@
 .failed { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; text-align: center; padding: 24px; background: var(--bg); }
 
 @media (max-width: 700px) {
-  .panel { height: auto; min-height: 0; }
+  .page { height: auto; min-height: 0; }
   .stage { flex: none; height: 300px; }
   .gapLeft, .note { margin-left: 0; }
 }
+
+.plot { position: absolute; left: 0; top: 0; }
+.stats i.ramp { width: 90px; margin: 0 6px; border: 1px solid var(--line); }
+.legend i.dot { border-radius: 50%; }
+.legend i.line { height: 2px; width: 14px; background: #fff; vertical-align: middle; }
+.slider { width: 90px; accent-color: var(--accent, #2f81f7); }

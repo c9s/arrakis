@@ -58,28 +58,75 @@ export interface Sample {
   bidReach: number;
 }
 
-/** Samples a book; undefined while it is out of sync or has an empty side. */
-export function sampleBook(book: OrderBook, into: Float32Array = new Float32Array(BINS * 2)): Sample | undefined {
-  if (!book.synced) return undefined;
-  let bid = 0;
-  let ask = Infinity;
-  book.scan("bids", (p) => void (p > bid && (bid = p)));
-  book.scan("asks", (p) => void (p < ask && (ask = p)));
-  if (bid <= 0 || ask === Infinity) return undefined;
-  const mid = (bid + ask) / 2;
-  into.fill(0);
-  const side = (name: "asks" | "bids", sign: number, offset: number) => {
-    let reach = 0;
+/** One side's levels as numbers, in no order. */
+export interface SideLevels {
+  prices: Float64Array;
+  /** Price × quantity. */
+  amounts: Float64Array;
+  count: number;
+}
+
+/** A book's levels read once into arrays, for every record that bins them. Reused: each read replaces the last. */
+export class BookRead {
+  readonly bids: SideLevels = { prices: new Float64Array(1024), amounts: new Float64Array(1024), count: 0 };
+  readonly asks: SideLevels = { prices: new Float64Array(1024), amounts: new Float64Array(1024), count: 0 };
+  bid = 0;
+  ask = 0;
+  mid = 0;
+
+  /** False while the book is out of sync or has an empty side. */
+  read(book: OrderBook): boolean {
+    if (!book.synced) return false;
+    this.side(book, "bids");
+    this.side(book, "asks");
+    let bid = 0;
+    let ask = Infinity;
+    for (let i = 0; i < this.bids.count; i++) bid = Math.max(bid, this.bids.prices[i]!);
+    for (let i = 0; i < this.asks.count; i++) ask = Math.min(ask, this.asks.prices[i]!);
+    if (bid <= 0 || ask === Infinity) return false;
+    this.bid = bid;
+    this.ask = ask;
+    this.mid = (bid + ask) / 2;
+    return true;
+  }
+
+  private side(book: OrderBook, name: "bids" | "asks"): void {
+    const into = this[name];
+    const size = book.size[name];
+    if (into.prices.length < size) {
+      into.prices = new Float64Array(size * 2);
+      into.amounts = new Float64Array(size * 2);
+    }
+    let n = 0;
     book.scan(name, (p, q) => {
+      into.prices[n] = p;
+      into.amounts[n++] = p * q;
+    });
+    into.count = n;
+  }
+}
+
+/** Samples a book; undefined while it is out of sync or has an empty side. */
+export function sampleBook(book: OrderBook, into?: Float32Array): Sample | undefined {
+  const read = new BookRead();
+  return read.read(book) ? sampleRead(read, into) : undefined;
+}
+
+export function sampleRead(read: BookRead, into: Float32Array = new Float32Array(BINS * 2)): Sample {
+  const { mid } = read;
+  into.fill(0);
+  const side = ({ prices, amounts, count }: SideLevels, sign: number, offset: number) => {
+    let reach = 0;
+    for (let i = 0; i < count; i++) {
       // A crossed book has levels past the mid: they count as at it.
-      const bps = Math.max(0, ((sign * (p - mid)) / mid) * 1e4);
+      const bps = Math.max(0, ((sign * (prices[i]! - mid)) / mid) * 1e4);
       if (bps > reach) reach = bps;
       const bin = Math.floor(bps / BIN_BPS);
-      if (bin < BINS) into[offset + bin]! += p * q;
-    });
+      if (bin < BINS) into[offset + bin]! += amounts[i]!;
+    }
     return reach;
   };
-  return { mid, amounts: into, askReach: side("asks", 1, 0), bidReach: side("bids", -1, BINS) };
+  return { mid, amounts: into, askReach: side(read.asks, 1, 0), bidReach: side(read.bids, -1, BINS) };
 }
 
 const EMPTY = 0;

@@ -310,7 +310,7 @@ export class LiquidityScene {
   /** The starting camera: the whole wave in frame, from the bids' side, a little to the right. */
   resetCamera(): void {
     this.touched = false;
-    const target = new Vector3(-WIDTH / 2 + 0.45, 0, 0.1);
+    const target = new Vector3(-WIDTH / 2 + 0.45, 0, 0.6);
     const half = Math.tan((this.camera.fov * Math.PI) / 360);
     // Room for the price labels, which take a larger part of a narrow screen.
     const margin = this.width < 700 ? 2.6 : 1.1;

@@ -25,8 +25,34 @@ FEATURE_URL=wss://feature.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.t
 
 ## Liquidity
 
-The Liquidity page (`/liquidity`) draws one market's order book over time in
-3D (WebGL 2, three.js, loaded by this page only): time runs right (now) to
+The Liquidity page (`/liquidity`) draws one market's order book over time,
+with its trades, in one of two views. `recorder.ts` records for both while
+the page is open, whichever is shown, so changing views keeps the history.
+The service keeps no book history: it starts when the market is opened.
+Nothing is interpolated: a stale book or a lost connection leaves empty
+columns, and prices past the last published level (OKX sends 400 levels,
+about ±30 bps of BTC) are marked as no data, not as no orders.
+
+**Heatmap** (default): time by absolute price, so an order that stays put is
+a level line; brightness is the amount resting there. Trades are circles
+(area: amount; those that would overlap are joined), and beside it the
+amounts traded at each price over the time on screen, the largest marked POC
+(point of control). Drag to move, scroll to zoom the price, Shift + scroll
+the time, Live to follow the market again.
+
+- `heatmap.ts` (pure, tested) keeps an hour of one-second columns of 1,024
+  price bins, each column from a price of its own around its mid, averaging
+  the second's four samples: a quarter-second order is a quarter as bright.
+  A bin is a round multiple of the market's tick, at least 0.2 bps.
+- The brightest color is the 99th percentile of the amounts on screen, not
+  the maximum, which one huge order would set.
+- `heat.gl.ts` is plain WebGL 2: the hour sits in a ring texture (15 MB) that
+  the fragment shader looks up, so moving and zooming change uniforms only.
+  Zoomed out, a pixel shows the average over its seconds and the largest of
+  its prices. Binance futures with a full hour on screen, 1440×900 at 2× on
+  Apple Silicon: 60 fps, 7% of the main thread, no long tasks.
+
+**3D** (three.js, loaded when this view is opened): time runs right (now) to
 left, price is the distance from the mid at that moment, asks behind, bids in
 front, bar height the amount (price × size) in that price bin. The lane
 between them shows the trades that arrived in the same column, taker buys and
@@ -36,13 +62,9 @@ sells, on a height scale of their own.
   bins, ±100 bps, for 5 minutes. Range and time buttons regroup that record,
   so changing them keeps the history. A wider column shows its last sample
   and the sum of its trades.
-- Nothing is interpolated: a stale book or a lost connection leaves empty
-  columns, and prices past the last published level (OKX sends 400 levels,
-  about ±30 bps of BTC) are marked as no data, not as no orders.
 - `scene.ts` draws every bar in two instanced draw calls; the vertex shader
   reads heights from a ring texture. Binance futures (~17,000 levels) at
   1440×900 on Apple Silicon: 60 fps, 5% of the main thread, no long tasks.
-- The service keeps no book history, so a wave starts when it is opened.
 
 ## Pricing
 

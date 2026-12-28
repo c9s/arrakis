@@ -3,18 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 
 import { decimalsForMagnitude, fmt, utcTime } from "@/lib/format";
-import { useClient, useRetain } from "@/lib/marketdata/react";
-import type { TopicState } from "@/lib/marketdata/client";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
-import { LiquidityStore, LiquidityView, RANGES, rowPrices, sampleBook, SPANS, TICK_MS, UNKNOWN, type Scale } from "./liquidity";
+import { type LiquidityStore, LiquidityView, type RANGES, rowPrices, type SPANS, TICK_MS, UNKNOWN, type Scale } from "./liquidity";
 import styles from "./liquidity.module.css";
+import { clock, DELAY_MS } from "./recorder";
 import { LiquidityScene, type Hit } from "./scene";
 
 export interface WaveProps {
   symbol: string;
-  depth: string;
-  trades?: string;
+  store: LiquidityStore;
+  hasTrades: boolean;
   range: (typeof RANGES)[number];
   span: (typeof SPANS)[number];
   scale: Scale;
@@ -23,69 +22,18 @@ export interface WaveProps {
   cameraReset: number;
 }
 
-/** The picture runs this far behind, so a column is always sampled before it is due and the slide never waits. */
-const DELAY_MS = 80;
-
-/** Wall clock that never steps back, so columns stay in order. */
-const clock = () => performance.timeOrigin + performance.now();
-
-/**
- * Calls `run` every `ms`, in background tabs too: the browser slows a page's
- * own timers to one a second there, but not a worker's. Returns its end.
- */
-function steadyTimer(ms: number, run: () => void): () => void {
-  try {
-    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: "text/javascript" }));
-    const worker = new Worker(url);
-    worker.onmessage = run;
-    return () => {
-      worker.terminate();
-      URL.revokeObjectURL(url);
-    };
-  } catch {
-    const timer = setInterval(run, ms);
-    return () => clearInterval(timer);
-  }
-}
-
-/** One market's wave. Mount it with a `key` per market: its recording starts when it mounts. */
+/** One market's wave. It draws what `useRecording` records. */
 export default function LiquidityWave(props: WaveProps) {
-  const { symbol, depth, trades, range, span, scale, paused, cameraReset } = props;
-  const client = useClient();
-  useRetain(trades ? [depth, trades] : [depth]);
+  const { symbol, store, hasTrades, range, span, scale, paused, cameraReset } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const stats = useRef<HTMLDivElement>(null);
-  const store = useRef<LiquidityStore>(null);
-  store.current ??= new LiquidityStore();
   const scene = useRef<LiquidityScene>(null);
   const view = useRef<LiquidityView>(null);
   const frozenAt = useRef<number>(null);
   const [failed, setFailed] = useState<string>();
   const [, quote] = splitSymbol(symbol);
-
-  // Recording: independent of drawing, so it goes on while paused or hidden.
-  useEffect(() => {
-    const s = store.current!;
-    const scratch = new Float32Array(800);
-    let tape: TopicState | undefined;
-    let seen = 0;
-    return steadyTimer(TICK_MS / 5, () => {
-      const t = trades ? client.state(trades) : undefined;
-      if (t !== tape) {
-        tape = t;
-        seen = t?.trades?.pushed ?? 0;
-      }
-      const pushed = t?.trades?.pushed ?? 0;
-      if (pushed > seen) s.trade(t!.trades!.recent(pushed - seen));
-      seen = pushed;
-      s.record(clock(), () => {
-        const state = client.state(depth);
-        return state?.book && state.status === "live" ? sampleBook(state.book, scratch) : undefined;
-      }, t?.status === "live");
-    });
-  }, [client, depth, trades]);
 
   // The scene lives as long as the canvas.
   useEffect(() => {
@@ -119,10 +67,10 @@ export default function LiquidityWave(props: WaveProps) {
       rows: range.rows / small,
       bps: range.bps,
     });
-    v.update(store.current!);
+    v.update(store);
     view.current = v;
     scene.current?.setView(v, span.seconds);
-  }, [range, span]);
+  }, [range, span, store]);
 
   useEffect(() => scene.current?.setScale(scale), [scale]);
   useEffect(() => scene.current?.resetCamera(), [cameraReset]);
@@ -167,10 +115,10 @@ export default function LiquidityWave(props: WaveProps) {
       const s = scene.current;
       const v = view.current;
       if (!s || !v) return;
-      const { last, version } = store.current!;
+      const { last, version } = store;
       if (frozenAt.current === null && version !== uploaded) {
         // The newest column also changes between ticks, as trades arrive.
-        v.update(store.current!);
+        v.update(store);
         s.upload();
         uploaded = version;
         drawn = last;
@@ -211,7 +159,7 @@ export default function LiquidityWave(props: WaveProps) {
       element.removeEventListener("pointerdown", move);
       element.removeEventListener("pointerleave", leave);
     };
-  }, [quote]);
+  }, [quote, store]);
 
   return (
     <>
@@ -240,7 +188,7 @@ export default function LiquidityWave(props: WaveProps) {
       <ul className={styles.legend}>
         <li><i className={styles.ask} />Asks</li>
         <li><i className={styles.bid} />Bids</li>
-        {trades ? (
+        {hasTrades ? (
           <>
             <li><i className={styles.buy} />Taker buys</li>
             <li><i className={styles.sell} />Taker sells</li>
