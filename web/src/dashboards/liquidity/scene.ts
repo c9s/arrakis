@@ -38,6 +38,8 @@ const SIDE = 3.4;
 const LANE = 1.4;
 const HEIGHT = 1.7;
 const EDGE = LANE / 2 + SIDE;
+/** Where the price axis is written, right of the bars. */
+const AXIS = 1.5;
 
 /** Matches globals.css: --bg, --down, --up; trades are apart from both. */
 export const COLORS = { ask: "#ff6b6b", bid: "#3fd68f", buy: "#4c9aff", sell: "#ffb454", unknown: "#2a3340" } as const;
@@ -185,6 +187,9 @@ interface Label {
   at: Vector3;
 }
 
+/** The prices written on the price axis: the range's ends, the best ask and bid, the mid. */
+export type PriceMark = "high" | "ask" | "mid" | "bid" | "low";
+
 export class LiquidityScene {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -196,6 +201,8 @@ export class LiquidityScene {
   private trades?: Bars;
   private marks = new Group();
   private labels: Label[] = [];
+  /** Where the prices on the price axis are written. */
+  private readonly prices = new Map<PriceMark, HTMLElement>();
   private scale: Scale = "sqrt";
   /** Eased towards the view's peaks, so a big order leaving does not make every bar jump. */
   private peak = 0;
@@ -270,35 +277,57 @@ export class LiquidityScene {
     this.marks.clear();
     this.overlay.replaceChildren();
     this.labels = [];
+    this.prices.clear();
     const points: number[] = [];
     const steps = seconds >= 300 ? 5 : seconds >= 120 ? 4 : 6;
     for (let i = 0; i <= steps; i++) {
       const x = -(WIDTH * i) / steps;
       points.push(x, 0, -EDGE, x, 0, EDGE);
       const ago = (seconds * i) / steps;
-      this.label(i === 0 ? "now" : ago % 60 === 0 ? `−${ago / 60} min` : `−${ago} s`, new Vector3(x, 0, EDGE + 0.28));
+      this.label(i === 0 ? "now" : ago % 60 === 0 ? `−${ago / 60} min` : `−${ago} s`, new Vector3(x, 0, EDGE + 0.4));
     }
     for (const sign of [-1, 1])
       for (const part of [0, 0.5, 1]) {
         const z = sign * (LANE / 2 + SIDE * part);
         points.push(-WIDTH, 0, z, 0, 0, z);
-        if (part > 0) this.label(`${sign < 0 ? "+" : "−"}${bps * part} bps`, new Vector3(0.8, 0, z), "start");
+        if (part === 0) continue;
+        const element = this.label(`${sign < 0 ? "+" : "−"}${bps * part} bps`, new Vector3(AXIS, 0, z), "start");
+        if (part === 1) this.priceUnder(element, sign < 0 ? "high" : "low");
       }
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
     this.marks.add(new LineSegments(geometry, new LineBasicMaterial({ color: "#2b3646" })));
-    this.label("ASK", new Vector3(0.8, 0, -(LANE / 2 + SIDE * 0.25)), "start", COLORS.ask);
-    this.label("TRADES", new Vector3(0.8, 0, 0), "start", COLORS.buy);
-    this.label("BID", new Vector3(0.8, 0, LANE / 2 + SIDE * 0.25), "start", COLORS.bid);
+    this.priceUnder(this.label("ASK", new Vector3(AXIS, 0, -(LANE / 2 + SIDE * 0.2)), "start", COLORS.ask), "ask");
+    this.priceUnder(this.label("TRADES", new Vector3(AXIS, 0, 0), "start", COLORS.buy), "mid", "Mid ");
+    this.priceUnder(this.label("BID", new Vector3(AXIS, 0, LANE / 2 + SIDE * 0.2), "start", COLORS.bid), "bid");
   }
 
-  private label(text: string, at: Vector3, align: "middle" | "start" = "middle", color?: string): void {
+  private label(text: string, at: Vector3, align: "middle" | "start" = "middle", color?: string): HTMLElement {
     const element = document.createElement("span");
-    element.textContent = text;
+    const title = document.createElement("span");
+    title.textContent = text;
+    element.append(title);
     element.dataset.align = align;
     if (color) element.style.color = color;
     this.overlay.append(element);
     this.labels.push({ element, at });
+    return element;
+  }
+
+  /** A second line in a label, for a price that `setPrices` fills in. */
+  private priceUnder(label: HTMLElement, mark: PriceMark, name = ""): void {
+    const line = document.createElement("div");
+    const price = document.createElement("b");
+    price.className = "mono";
+    price.textContent = "—";
+    line.append(name, price);
+    label.append(line);
+    label.dataset.price = mark;
+    this.prices.set(mark, price);
+  }
+
+  setPrices(prices: Record<PriceMark, string>): void {
+    for (const [mark, element] of this.prices) if (element.textContent !== prices[mark]) element.textContent = prices[mark];
   }
 
   /** New data is in the view. */
@@ -316,10 +345,11 @@ export class LiquidityScene {
   /** The starting camera: the whole wave in frame, from the bids' side, a little to the right. */
   resetCamera(): void {
     this.touched = false;
-    const target = new Vector3(-WIDTH / 2 + 0.45, 0, 0.6);
+    const narrow = this.width < 700;
+    const target = new Vector3(-WIDTH / 2 + (narrow ? 1.7 : 0.95), 0, 0.6);
     const half = Math.tan((this.camera.fov * Math.PI) / 360);
     // Room for the price labels, which take a larger part of a narrow screen.
-    const margin = this.width < 700 ? 2.6 : 1.1;
+    const margin = narrow ? 3.3 : 1.65;
     const wide = (WIDTH / 2 + margin) / (half * this.camera.aspect);
     const tall = 4.3 / half;
     const direction = new Vector3(0.1, 1.05, 1).normalize();

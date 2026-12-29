@@ -70,6 +70,19 @@ describe("views", () => {
     expect([3, 2, 1, 0].map((n) => row(v, v.newest - n, 0)! > 0)).toEqual([true, false, true, false]);
     expect(row(v, v.newest, 0)).toBe(UNKNOWN);
     expect(v.totals()).toBeUndefined();
+    expect(v.best).toBeUndefined();
+  });
+
+  it("knows the best prices of the newest column, and keeps them while not updated", () => {
+    const store = new LiquidityStore();
+    store.record(T0, () => sampleBook(simple()));
+    const v = new LiquidityView(options);
+    v.update(store);
+    expect(v.best).toEqual({ bid: 9999.9, ask: 10000.1 });
+    store.record(T0 + TICK_MS, () => sampleBook(book([["9998", "1"]], [["9999", "1"]])));
+    expect(v.best).toEqual({ bid: 9999.9, ask: 10000.1 });
+    v.update(store);
+    expect(v.best).toEqual({ bid: 9998, ask: 9999 });
   });
 
   it("puts trades in the tick they arrived in, by taker side", () => {

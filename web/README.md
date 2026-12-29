@@ -59,6 +59,9 @@ between them shows the trades that arrived in the same column, taker buys and
 sells, on a height scale of their own. "Bars: Cumulative"
 (`?bars=cumulative`) makes a bar the total of all orders from the mid out to
 its price instead: what a market order would take to move the price that far.
+The price axis also shows the best ask and bid, the mid and the prices at both
+ends of the range around it, as of the newest column (a phone shows only the
+mid and the ends); older columns were measured from their own mids.
 
 - `liquidity.ts` (pure, tested) samples the book every 250 ms into 0.25 bps
   bins, ±100 bps, for 5 minutes. Range and time buttons regroup that record,

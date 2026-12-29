@@ -59,6 +59,9 @@ export const NOTHING = -2;
 /** One look at a book. Amounts are price × quantity per bin: asks from the mid up, then bids from the mid down. */
 export interface Sample {
   mid: number;
+  /** Best prices. */
+  bid: number;
+  ask: number;
   amounts: Float32Array;
   /** Bps from the mid to each side's last level; past it nothing is known. */
   askReach: number;
@@ -120,7 +123,7 @@ export function sampleBook(book: OrderBook, into?: Float32Array): Sample | undef
 }
 
 export function sampleRead(read: BookRead, into: Float32Array = new Float32Array(BINS * 2)): Sample {
-  const { mid } = read;
+  const { mid, bid, ask } = read;
   into.fill(0);
   const side = ({ prices, amounts, count }: SideLevels, sign: number, offset: number) => {
     let reach = 0;
@@ -133,7 +136,7 @@ export function sampleRead(read: BookRead, into: Float32Array = new Float32Array
     }
     return reach;
   };
-  return { mid, amounts: into, askReach: side(read.asks, 1, 0), bidReach: side(read.bids, -1, BINS) };
+  return { mid, bid, ask, amounts: into, askReach: side(read.asks, 1, 0), bidReach: side(read.bids, -1, BINS) };
 }
 
 const EMPTY = 0;
@@ -149,6 +152,8 @@ export class LiquidityStore {
   private readonly state = new Uint8Array(TICKS);
   private readonly amounts = new Float32Array(TICKS * BINS * 2);
   private readonly mids = new Float64Array(TICKS);
+  private readonly bids = new Float64Array(TICKS);
+  private readonly asks = new Float64Array(TICKS);
   private readonly askReach = new Float32Array(TICKS);
   private readonly bidReach = new Float32Array(TICKS);
   private readonly buys = new Float64Array(TICKS);
@@ -176,6 +181,8 @@ export class LiquidityStore {
       this.state[slot] = SAMPLED;
       this.amounts.set(sample.amounts, slot * BINS * 2);
       this.mids[slot] = sample.mid;
+      this.bids[slot] = sample.bid;
+      this.asks[slot] = sample.ask;
       this.askReach[slot] = sample.askReach;
       this.bidReach[slot] = sample.bidReach;
     }
@@ -197,6 +204,13 @@ export class LiquidityStore {
 
   private stateOf(tick: number): number {
     return tick < 0 || tick > this.last || tick <= this.last - TICKS ? EMPTY : this.state[tick % TICKS]!;
+  }
+
+  /** Best prices at the last sample of the ticks `from` to `to` (excluded). */
+  best(from: number, to: number): { bid: number; ask: number } | undefined {
+    for (let t = to - 1; t >= from; t--)
+      if (this.stateOf(t) === SAMPLED) return { bid: this.bids[t % TICKS]!, ask: this.asks[t % TICKS]! };
+    return undefined;
   }
 
   /**
@@ -272,6 +286,8 @@ export class LiquidityView {
   /** Largest amounts on screen: what full height stands for. */
   peak = 0;
   tradePeak = 0;
+  /** Best prices in the newest column, as `totals` its amounts. */
+  best?: { bid: number; ask: number };
   private readonly peaks: Float64Array;
   private mode: BarMode = "step";
 
@@ -301,6 +317,7 @@ export class LiquidityView {
       this.stack(slot);
     }
     this.newest = newest;
+    this.best = store.best(newest * ticks, (newest + 1) * ticks);
     this.peak = this.peaks.reduce((a, b) => Math.max(a, b), 0);
     this.tradePeak = this.trades.reduce((a, b) => Math.max(a, b), 0);
   }

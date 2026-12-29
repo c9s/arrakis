@@ -23,6 +23,8 @@ export interface WaveProps {
   cameraReset: number;
 }
 
+const decimalsOf = (price: number) => String(price).split(".")[1]?.length ?? 0;
+
 /** One market's wave. It draws what `useRecording` records. */
 export default function LiquidityWave(props: WaveProps) {
   const { symbol, store, hasTrades, range, span, scale, bars, paused, cameraReset } = props;
@@ -155,14 +157,31 @@ export default function LiquidityWave(props: WaveProps) {
           box.style.transform = `translate(${pointer.x + (right ? -12 : 14)}px, ${pointer.y + 14}px) translateX(${right ? "-100%" : "0"})`;
         }
       }
-      if (stats.current && at - told > 250) {
-        told = at;
+      // By the running clock, not `at`: a range picked while paused has new numbers too.
+      const wall = clock();
+      if (stats.current && wall - told > 250) {
+        told = wall;
         const totals = v.totals();
         const set = (name: string, text: string) => {
           const e = stats.current!.querySelector(`[data-stat="${name}"]`);
           if (e && e.textContent !== text) e.textContent = text;
         };
-        set("mid", totals ? fmt(totals.mid, decimalsForMagnitude(totals.mid)) : "—");
+        const price = (value: (mid: number) => number, decimals = decimalsForMagnitude(totals?.mid ?? 0)) =>
+          totals ? fmt(value(totals.mid), decimals) : "—";
+        const last = v.options.rows - 1;
+        // Best prices are the market's own: every digit of them.
+        const best = totals && v.best;
+        const digits = best ? Math.max(decimalsForMagnitude(best.bid), decimalsOf(best.bid), decimalsOf(best.ask)) : 0;
+        // One more digit for the mid, which falls between two prices: rounded, it would read as the best ask.
+        const mid = price((m) => m, digits + 1);
+        set("mid", mid);
+        s.setPrices({
+          high: price((m) => rowPrices("ask", last, m, v.options)[1]),
+          ask: best ? fmt(best.ask, digits) : "—",
+          mid,
+          bid: best ? fmt(best.bid, digits) : "—",
+          low: price((m) => rowPrices("bid", last, m, v.options)[0]),
+        });
         set("ask", totals ? amount(totals.ask) : "—");
         set("bid", totals ? amount(totals.bid) : "—");
         set("peak", v.peak ? amount(v.peak) : "—");

@@ -45,6 +45,8 @@
 /* The transform puts the span's corner on its point; these margins center it. */
 .labels > span[data-align="middle"] { width: 60px; margin-left: -30px; text-align: center; }
 .labels > span[data-align="start"] { margin-top: -8px; }
+.labels b { color: var(--text); font-weight: 400; }
+.labels > span > div { color: var(--muted); }
 
 .tip {
   position: absolute;
@@ -68,6 +70,11 @@
   .page { height: auto; min-height: 0; }
   .stage { flex: none; height: 300px; }
   .gapLeft, .note { margin-left: 0; }
+  /* The price axis is about 100 px tall here: only its ends and the mid fit. */
+  .labels > span[data-align="start"]:not([data-price]), .labels > span[data-price="ask"], .labels > span[data-price="bid"],
+  .labels > span[data-price="mid"] > span { display: none; }
+  .labels > span[data-price="mid"] { margin-top: -14px; }
+  .labels > span[data-price="mid"] b { display: block; }
 }
 
 .plot { position: absolute; left: 0; top: 0; }
