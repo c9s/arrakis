@@ -24,16 +24,43 @@ export function defaultVenues(venues: readonly VenueGroup[]): string[] {
   return present.length > 0 ? [...present] : venues.slice(0, 3).map((g) => g.venue);
 }
 
-/** Symbols every selected venue publishes, sorted (majors first). */
-export function commonSymbols(venues: readonly VenueGroup[], selected: readonly string[]): string[] {
+/** Quotes in the order a venue's column prefers them. */
+const QUOTE_ORDER = ["USDT", "USDC", "USD", "TWD"];
+const quoteRank = (quote: string | undefined) => (quote && QUOTE_ORDER.includes(quote) ? QUOTE_ORDER.indexOf(quote) : QUOTE_ORDER.length);
+
+/** Coins every selected venue trades, against any quote (majors first). */
+export function commonCoins(venues: readonly VenueGroup[], selected: readonly string[]): string[] {
   const chosen = venues.filter((g) => selected.includes(g.venue));
   if (chosen.length === 0) return [];
-  let common = new Set(chosen[0]!.markets.map((m) => m.symbol));
-  for (const g of chosen.slice(1)) {
-    const symbols = new Set(g.markets.map((m) => m.symbol));
-    common = new Set([...common].filter((s) => symbols.has(s)));
+  const coins = chosen.map((g) => new Set(g.markets.map((m) => splitSymbol(m.symbol)[0])));
+  return [...coins[0]!].filter((c) => coins.every((set) => set.has(c))).sort(symbolOrder);
+}
+
+/** A venue's markets for a coin, preferred quote first. */
+export function coinMarkets(group: VenueGroup, coin: string): Market[] {
+  const quote = (m: Market) => splitSymbol(m.symbol)[1];
+  return group.markets
+    .filter((m) => splitSymbol(m.symbol)[0] === coin)
+    .sort((a, b) => quoteRank(quote(a)) - quoteRank(quote(b)) || a.symbol.localeCompare(b.symbol));
+}
+
+/** The market shown for a venue: the picked quote's, else (not traded, not picked) the preferred one. */
+export function pickMarket(markets: readonly Market[], quote: string | undefined): Market | undefined {
+  return markets.find((m) => splitSymbol(m.symbol)[1] === quote) ?? markets[0];
+}
+
+/** Quotes picked per venue, as written in the URL: `max:spot:TWD,kraken:spot:USDC`. */
+export function parseQuotes(text: string): Map<string, string> {
+  const picks = new Map<string, string>();
+  for (const part of text.split(",")) {
+    const at = part.lastIndexOf(":");
+    if (at > 0 && at < part.length - 1) picks.set(part.slice(0, at), part.slice(at + 1));
   }
-  return [...common].sort(symbolOrder);
+  return picks;
+}
+
+export function formatQuotes(picks: ReadonlyMap<string, string>): string {
+  return [...picks].map(([venue, quote]) => `${venue}:${quote}`).join(",");
 }
 
 const MAJORS = ["BTC", "ETH", "XRP", "SOL"];
@@ -62,7 +89,7 @@ export interface QuoteRow extends VenueQuote {
 }
 
 /**
- * Cross-venue summary: who bids highest and asks lowest, and how far each
+ * Cross-venue summary, of quotes in one currency: who bids highest and asks lowest, and how far each
  * mid is from the average. `crossed` when the best bid is above the best
  * ask (on another venue).
  */

@@ -117,6 +117,18 @@ export function useTopics(topics: readonly string[], minIntervalMs?: number): (T
   return topics.map((t) => client.state(t));
 }
 
+/** The mid of each depth topic, undefined while its book is not live; re-renders only when a mid moves. */
+export function useMids(topics: readonly string[], minIntervalMs?: number): (number | undefined)[] {
+  const client = useClient();
+  useRetain(topics);
+  const mid = (t: string) => {
+    const s = client.state(t);
+    return s?.status === "live" ? s.book?.mid() : undefined;
+  };
+  useThrottledVersion(topics.join("\n"), () => topics.map(mid).join(","), minIntervalMs);
+  return topics.map(mid);
+}
+
 /** Every retained topic, for the stream health view; re-renders on any change (throttled). */
 export function useAllTopics(minIntervalMs?: number): TopicState[] {
   const client = useClient();

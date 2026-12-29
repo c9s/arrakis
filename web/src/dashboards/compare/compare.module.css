@@ -46,6 +46,7 @@
   white-space: nowrap;
 }
 .table th:first-child, .table td:first-child { text-align: left; font-family: inherit; }
+.table th:nth-child(2), .table td:nth-child(2) { text-align: left; }
 .bestBid { background: var(--up-bg); color: var(--up); }
 .bestAsk { background: var(--down-bg); color: var(--down); }
 .crossed { color: var(--warn); border-color: var(--warn); }
@@ -64,6 +65,9 @@
   font-weight: 600;
   letter-spacing: 0.04em;
 }
+.venueHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.quotes { display: flex; flex: none; gap: 4px; }
+.quotes .option { padding: 1px 7px; font-size: 11px; }
 .venue small { margin-left: 8px; color: var(--muted); font-weight: 400; }
 /* The Markets panels, stretched to the column. */
 .column > section { max-width: none; flex: none; }

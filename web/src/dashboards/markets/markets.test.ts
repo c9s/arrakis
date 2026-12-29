@@ -73,6 +73,7 @@ describe("large trades", () => {
     expect(largeTradeFloor("USDT")).toBe(10_000);
     expect(largeTradeFloor("USD")).toBe(10_000);
     expect(largeTradeFloor("TWD")).toBeUndefined();
+    expect(largeTradeFloor("TWD", 1 / 33.05)).toBe(330_000);
     expect(largeTradeFloor(undefined)).toBeUndefined();
   });
 });

@@ -1,16 +1,16 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
 /**
  * One value kept in the URL's query (`?asset=BTCUSDT`), so a view can be
  * shared or reloaded as it is, and carried across the pricing pages.
- * Setting it to the fallback removes it.
+ * Setting it to the fallback removes it. The URL changes at once, without
+ * asking the server for the page again, so quick clicks add up.
  */
 export function useQueryParam(key: string, fallback: string): [string, (value: string) => void] {
   const params = useSearchParams();
-  const router = useRouter();
   const pathname = usePathname();
   const value = params.get(key) ?? fallback;
   const set = useCallback(
@@ -19,9 +19,9 @@ export function useQueryParam(key: string, fallback: string): [string, (value: s
       if (next === fallback) q.delete(key);
       else q.set(key, next);
       const s = q.toString();
-      router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
+      window.history.replaceState(null, "", s ? `${pathname}?${s}` : pathname);
     },
-    [key, fallback, pathname, router],
+    [key, fallback, pathname],
   );
   return [value, set];
 }

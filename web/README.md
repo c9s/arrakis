@@ -23,6 +23,26 @@ browser, as on the pricing pages (`src/lib/features/store.ts`).
 FEATURE_URL=wss://feature.spicetick.trade/ws MARKETDATA_URL=wss://md.spicetick.trade/ws npm run dev
 ```
 
+## Compare
+
+The Compare page (`/compare`) shows one coin on several venues side by side:
+a summary, large trades, then each venue's order book and trades. Each venue
+has a quote of its own, picked above its book (MAX in TWD next to Kraken in
+USDC); a venue without that quote for a coin falls back to USDT, USDC, USD,
+TWD, in that order. The choices are in the URL (`?coin=BTC&quotes=max:spot:TWD`,
+`venues=`, `prices=USDT`), so a view can be shared.
+
+- `rates.ts` (pure but for its hook, tested): USDT per unit of each quote, the
+  mid of a live book (MAX USDT/TWD, Coinbase USDT/USD, Binance USDC/USDT;
+  Bitfinex and Bybit in reserve). Dollars are not taken as equal, so a
+  stablecoin's premium does not show up as a price difference. A book out of
+  sync means no rate: nothing is converted or ranked by an old one.
+- "Prices: As traded" leaves prices in their own quotes and still ranks the
+  venues (best bid and ask, mid against the average) in USDT; "In USDT / USD /
+  TWD" converts every price and amount on the page.
+- The dollar floors (large trades, marked and dimmed levels) hold in TWD too,
+  at the rate.
+
 ## Liquidity
 
 The Liquidity page (`/liquidity`) draws one market's order book over time,

@@ -1,13 +1,13 @@
 "use client";
 
-import { age, decimalsFor, fmt } from "@/lib/format";
+import { age, decimalsFor, decimalsForMagnitude, fmt } from "@/lib/format";
 import type { TopicState } from "@/lib/marketdata/client";
 import { useNow, useTopic } from "@/lib/marketdata/react";
 import { useSizeUnit } from "@/lib/marketdata/settings";
 import { amountDecimals, splitSymbol } from "@/lib/symbols";
 
 import { setBookGroup, useBookGroup } from "./bookGroup";
-import { dustLevelCeiling, groupSide, groupSteps, largeLevelFloor, stepDecimals, type BookRow, type Market } from "./markets";
+import { dustLevelCeiling, groupSide, groupSteps, largeLevelFloor, stepDecimals, type BookRow, type Market, type PriceUnit } from "./markets";
 import styles from "./markets.module.css";
 import { SizeUnitToggle } from "./SizeUnitToggle";
 
@@ -21,24 +21,32 @@ export function bookChip(state: TopicState | undefined): { label: string; classN
   return { label: "WAITING", className: styles.chipWait! };
 }
 
-export function OrderBookPanel({ market }: { market: Market }) {
+/** A market's book, in its own quote or, with a `unit`, in another currency. */
+export function OrderBookPanel({ market, unit }: { market: Market; unit?: PriceUnit }) {
   const state = useTopic(market.depth);
   const now = useNow(1000);
   const book = state?.book;
-  const { bids, asks } = book ? book.top(DEPTH) : { bids: [], asks: [] };
-  const priceDecimals = decimalsFor([...bids, ...asks].map((l) => l.price));
-  const quote = splitSymbol(market.symbol)[1];
+  const [base, ownQuote] = splitSymbol(market.symbol);
+  const quote = unit ? unit.quote : ownQuote;
+  const symbol = quote === ownQuote ? market.symbol : `${base}${quote}`;
+  const rate = unit ? unit.rate : 1;
+  const priced = <L extends { p: number }>(levels: readonly L[]) => (rate === 1 ? levels : levels.map((l) => ({ ...l, p: l.p * (rate ?? NaN) })));
+  const top = book && rate ? book.top(DEPTH) : { bids: [], asks: [] };
+  const bids = priced(top.bids);
+  const asks = priced(top.asks);
+  // A converted price has no tick of its own.
+  const priceDecimals = rate === 1 ? decimalsFor([...bids, ...asks].map((l) => l.price)) : decimalsForMagnitude(bids[0]?.p ?? asks[0]?.p ?? 0);
   const amount = useSizeUnit() === "amount";
   const bestBid = bids[0];
   const bestAsk = asks[0];
   const mid = bestBid && bestAsk ? (bestAsk.p + bestBid.p) / 2 : undefined;
   // Grouping: levels merged by a price step (per symbol, shared by Compare's columns).
   const steps = groupSteps(priceDecimals, mid);
-  const chosen = useBookGroup(market.symbol);
+  const chosen = useBookGroup(symbol);
   const step = chosen && Math.pow(10, -priceDecimals) < chosen ? chosen : undefined;
-  const all = step && book ? book.sides() : { bids, asks };
-  const groupedBids = groupSide(all.bids, "bid", step, DEPTH);
-  const groupedAsks = groupSide(all.asks, "ask", step, DEPTH);
+  const all = step && book && rate ? book.sides() : undefined;
+  const groupedBids = groupSide(all ? priced(all.bids) : bids, "bid", step, DEPTH);
+  const groupedAsks = groupSide(all ? priced(all.asks) : asks, "ask", step, DEPTH);
   const rowDecimals = step ? stepDecimals(step) : priceDecimals;
   const baseDecimals = Math.min(decimalsFor([...bids, ...asks].map((l) => l.quantity)), 6);
   const qtyDecimals = amount ? amountDecimals(quote) : baseDecimals;
@@ -58,10 +66,10 @@ export function OrderBookPanel({ market }: { market: Market }) {
   const synced = !!book?.synced && state?.status === "live";
   const spread = bestBid && bestAsk ? bestAsk.p - bestBid.p : undefined;
   const chip = bookChip(state);
-  // Rows holding at least 20,000 (dollar quotes) stand out.
-  const levelFloor = largeLevelFloor(quote);
+  // Rows holding at least 20,000 dollars stand out.
+  const levelFloor = largeLevelFloor(quote, unit?.dollars);
   // Rows worth under 30 (dust: often 0.0001 BTC quotes) recede, still in place and in the totals.
-  const dust = dustLevelCeiling(quote);
+  const dust = dustLevelCeiling(quote, unit?.dollars);
   const rowClass = (row: BookRow) => {
     if (levelFloor !== undefined && row.notional >= levelFloor) return `${styles.bookRow} ${styles.largeLevel}`;
     if (dust !== undefined && row.notional < dust) return `${styles.bookRow} ${styles.dustLevel}`;
@@ -93,7 +101,7 @@ export function OrderBookPanel({ market }: { market: Market }) {
     >
       <div className={styles.head}>
         <h2 className={styles.title}>
-          Order book<small>{market.symbol}</small>
+          Order book<small>{market.symbol}{symbol !== market.symbol && ` in ${quote}`}</small>
         </h2>
         <span className={styles.headTools}>
           {market.depth && steps.length > 0 && (
@@ -102,7 +110,7 @@ export function OrderBookPanel({ market }: { market: Market }) {
               aria-label="Group price levels by"
               title="Group price levels by"
               value={chosen ?? ""}
-              onChange={(e) => setBookGroup(market.symbol, e.target.value ? Number(e.target.value) : undefined)}
+              onChange={(e) => setBookGroup(symbol, e.target.value ? Number(e.target.value) : undefined)}
             >
               <option value="">Levels</option>
               {[...new Set([...steps, ...(chosen ? [chosen] : [])])]
@@ -121,11 +129,13 @@ export function OrderBookPanel({ market }: { market: Market }) {
         <p className={styles.placeholder}>No depth topic is published for {market.symbol} on {market.venue}.</p>
       ) : state?.status === "error" ? (
         <p className={styles.placeholder}>{state.error}</p>
+      ) : rate === undefined ? (
+        <p className={styles.placeholder}>No {ownQuote} to {quote} rate right now: its book is not in sync.</p>
       ) : (
         <>
           <div className={styles.bookCols}>
             <span>Price</span>
-            <SizeUnitToggle symbol={market.symbol} />
+            <SizeUnitToggle symbol={symbol} />
             <span>Total</span>
           </div>
           <div className={styles.ladder}>
@@ -146,7 +156,7 @@ export function OrderBookPanel({ market }: { market: Market }) {
             {levelFloor !== undefined && (
               <>
                 <b className={styles.largeLevelKey}>Bold</b> ≥ {fmt(levelFloor, 0)}
-                {dust !== undefined && <> · dim &lt; {fmt(dust, 0)}</>} {splitSymbol(market.symbol)[1]} ·{" "}
+                {dust !== undefined && <> · dim &lt; {fmt(dust, 0)}</>} {quote} ·{" "}
               </>
             )}
             update_id {book?.updateId ? fmt(book.updateId, 0) : "—"} · {now !== null && state?.lastAt ? `${age(now - state.lastAt)} ago` : "—"}

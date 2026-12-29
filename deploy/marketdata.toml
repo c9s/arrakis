@@ -140,7 +140,7 @@ trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "BT
 tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "BTCTWD", "ETHTWD", "XRPTWD", "SOLTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
 
 # Kraken: the same USDT pairs as the other exchanges (for side-by-side
-# comparison), plus its deepest USD books for BTC and ETH. REST OHLC keeps
+# comparison), the majors in USDC, plus its deepest USD books for BTC and ETH. REST OHLC keeps
 # only the latest 720 candles.
 [marketdata.feeds.kraken]
 klines = [
@@ -151,6 +151,10 @@ klines = [
   { symbol = "USDCUSDT", interval = "1m" },
   { symbol = "BTCUSD", interval = "1m" },
   { symbol = "ETHUSD", interval = "1m" },
+  { symbol = "BTCUSDC", interval = "1m" },
+  { symbol = "ETHUSDC", interval = "1m" },
+  { symbol = "XRPUSDC", interval = "1m" },
+  { symbol = "SOLUSDC", interval = "1m" },
   { symbol = "XAUTUSDT", interval = "1m" },
   { symbol = "PAXGUSD", interval = "1m" },
   { symbol = "POLUSD", interval = "1m" },
@@ -161,9 +165,9 @@ klines = [
   { symbol = "ZECUSD", interval = "1m" },
   { symbol = "NEARUSD", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "BTCUSD", "ETHUSD", "BTCUSDC", "ETHUSDC", "XRPUSDC", "SOLUSDC", "XAUTUSDT", "PAXGUSD", "POLUSD", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSD", "ZECUSD", "NEARUSD"]
 
 # Backpack lists the majors against USDC only (and USDT/USDC).
 [marketdata.feeds.backpack]

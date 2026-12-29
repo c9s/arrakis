@@ -172,6 +172,29 @@ export function quoteFromKlines(series: KLineSeries | undefined): Quote | undefi
   };
 }
 
+/**
+ * What a panel shows a market's prices and amounts in: its own quote, or
+ * another currency at a rate.
+ */
+export interface PriceUnit {
+  /** The currency shown. */
+  quote: string | undefined;
+  /** What one unit of the market's quote is worth in it; undefined while not known. */
+  rate: number | undefined;
+  /** What one unit of `quote` is worth in dollars, for the marks set in dollars. */
+  dollars: number | undefined;
+}
+
+/**
+ * `usd` dollars in `quote`: the same number for dollar quotes; others need
+ * `dollars`, what one unit is worth, and get a round number (two digits), so a
+ * floor does not move with every tick of the rate. Undefined without it.
+ */
+export function dollarsIn(usd: number, quote: string | undefined, dollars?: number): number | undefined {
+  if (quote && USD_QUOTES.has(quote)) return usd;
+  return dollars ? Number((usd / dollars).toPrecision(2)) : undefined;
+}
+
 /** A large trade is worth at least this much, in USD terms. */
 export const LARGE_TRADE_MIN_USD = 10_000;
 
@@ -180,11 +203,10 @@ export const USD_QUOTES = new Set(["USDT", "USDC", "FDUSD", "USD"]);
 
 /**
  * The minimum notional (price × size, in `quote`) of a large trade: 10,000
- * for dollar quotes; none for other quotes (TWD, BTC, …), which would need a
- * conversion rate.
+ * for dollar quotes; others (TWD, BTC, …) need `dollars`, see `dollarsIn`.
  */
-export function largeTradeFloor(quote: string | undefined): number | undefined {
-  return quote && USD_QUOTES.has(quote) ? LARGE_TRADE_MIN_USD : undefined;
+export function largeTradeFloor(quote: string | undefined, dollars?: number): number | undefined {
+  return dollarsIn(LARGE_TRADE_MIN_USD, quote, dollars);
 }
 
 /**
@@ -237,14 +259,14 @@ export const LARGE_LEVEL_MIN_USD = 20_000;
 /** A book level worth less than this, in USD terms, is dust: shown dimmed. */
 export const DUST_LEVEL_MAX_USD = 30;
 
-/** The notional (in `quote`) below which a book level is dimmed; none outside dollar quotes. */
-export function dustLevelCeiling(quote: string | undefined): number | undefined {
-  return quote && USD_QUOTES.has(quote) ? DUST_LEVEL_MAX_USD : undefined;
+/** The notional (in `quote`) below which a book level is dimmed; see `dollarsIn`. */
+export function dustLevelCeiling(quote: string | undefined, dollars?: number): number | undefined {
+  return dollarsIn(DUST_LEVEL_MAX_USD, quote, dollars);
 }
 
-/** The minimum notional (price × size, in `quote`) of a marked book level; none outside dollar quotes. */
-export function largeLevelFloor(quote: string | undefined): number | undefined {
-  return quote && USD_QUOTES.has(quote) ? LARGE_LEVEL_MIN_USD : undefined;
+/** The minimum notional (price × size, in `quote`) of a marked book level; see `dollarsIn`. */
+export function largeLevelFloor(quote: string | undefined, dollars?: number): number | undefined {
+  return dollarsIn(LARGE_LEVEL_MIN_USD, quote, dollars);
 }
 
 /**
@@ -270,17 +292,18 @@ export interface ClassifiedRun extends TradeRun {
 /**
  * Collapses `sample` (newest first) into runs and marks the large trades and
  * possible icebergs. `cut` is the top-tenth notional (Infinity when there is
- * none), `floor` the dollar floor (undefined outside dollar quotes). One rule
+ * none), `floor` the dollar floor (undefined for other quotes without `dollars`). One rule
  * for the Trades panel and the Large trades panel.
  */
 export function classifyTrades(
   sample: readonly Trade[],
   quote: string | undefined,
+  dollars?: number,
 ): { runs: ClassifiedRun[]; cut: number; floor: number | undefined } {
   const notional = (t: Trade) => Number(t.price) * Number(t.quantity);
   const cut = topTenthCut(sample.map(notional));
-  const floor = largeTradeFloor(quote);
-  const icebergFloor = quote && USD_QUOTES.has(quote) ? ICEBERG_MIN_USD : undefined;
+  const floor = largeTradeFloor(quote, dollars);
+  const icebergFloor = dollarsIn(ICEBERG_MIN_USD, quote, dollars);
   const runs = collapseTrades(sample).map((run) => {
     const one = notional(run.trade);
     const total = one * run.count;
