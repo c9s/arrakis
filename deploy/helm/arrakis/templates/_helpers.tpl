@@ -40,6 +40,21 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
 http://{{ include "arrakis.component" . }}:{{ .port }}
 {{- end -}}
 
+{{/* The market data gateway's TOML: this release's shards by name, then other servers. */}}
+{{- define "arrakis.gatewayConfig" -}}
+{{- $root := . -}}
+{{- range $name := keys .Values.marketdata.shards | sortAlpha }}
+[[upstreams]]
+name = {{ $name | quote }}
+url = {{ include "arrakis.grpcUrl" (dict "root" $root "component" (printf "marketdata-%s" $name) "port" $root.Values.marketdata.port) | quote }}
+{{ end }}
+{{- range .Values.marketdata.upstreams }}
+[[upstreams]]
+name = {{ .name | quote }}
+url = {{ .url | quote }}
+{{ end }}
+{{- end -}}
+
 {{/* A service's TOML: its `config` value, else the chart's file. */}}
 {{- define "arrakis.config" -}}
 {{- if .value -}}{{ .value }}{{- else -}}{{ .root.Files.Get (printf "files/%s" .file) }}{{- end -}}

@@ -19,11 +19,18 @@ use crate::{
     kraken, kucoin, max, okx, shutdown_signal, whitebit, with_exchange, with_public,
 };
 
-pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result<()> {
+pub async fn serve(
+    config: Config,
+    listen: Option<SocketAddr>,
+    only: &[String],
+) -> anyhow::Result<()> {
     let md = config
         .marketdata
         .as_ref()
         .context("the config has no [marketdata] section")?;
+    if let Some(unknown) = only.iter().find(|name| !md.feeds.contains_key(*name)) {
+        bail!("--feeds {unknown}: the config has no [marketdata.feeds.{unknown}]");
+    }
     let mut service = MarketDataService::with_options(ServiceOptions {
         kline_capacity: md.kline_capacity,
         broadcast_capacity: md.broadcast_capacity,
@@ -31,6 +38,9 @@ pub async fn serve(config: Config, listen: Option<SocketAddr>) -> anyhow::Result
         ..ServiceOptions::default()
     });
     for (name, feed) in &md.feeds {
+        if !only.is_empty() && !only.contains(name) {
+            continue;
+        }
         let session: &SessionConfig = &config.sessions[name];
         let id = SessionId::new(name);
         with_public!(name, session, |ex| service.add_source(id.clone(), ex));

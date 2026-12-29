@@ -1,6 +1,7 @@
 //! `arrakis`: run trading strategies from a TOML config.
 
 mod feature;
+mod gateway;
 mod marketdata;
 mod pricing;
 
@@ -75,6 +76,9 @@ enum Command {
     /// The market data service: publish over gRPC, or read from one.
     #[command(subcommand)]
     Marketdata(MarketdataCommand),
+    /// The market data gateway: several market data servers served as one.
+    #[command(subcommand)]
+    Gateway(GatewayCommand),
     /// The pricing engine: index, median and mark prices, depth quotes from a market data server.
     #[command(subcommand)]
     Pricing(PricingCommand),
@@ -153,6 +157,20 @@ enum PricingCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum GatewayCommand {
+    /// Subscribe to every topic of the configured market data servers and publish them all
+    /// from one address, with the same gRPC and WebSocket (/ws) protocol, until Ctrl-C or
+    /// SIGTERM.
+    Serve {
+        /// Gateway config (TOML), e.g. examples/gateway.toml.
+        config: PathBuf,
+        /// Listen address; overrides the config's `listen`.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum MarketdataCommand {
     /// Publish the topics under [marketdata] over gRPC and WebSocket (/ws) until Ctrl-C or
     /// SIGTERM. Public data: no API keys needed.
@@ -160,6 +178,10 @@ enum MarketdataCommand {
         /// Listen address; overrides `marketdata.listen`.
         #[arg(long)]
         listen: Option<SocketAddr>,
+        /// Only these feeds of the config (names under `marketdata.feeds`, comma separated),
+        /// so several servers can share one config, each with its part.
+        #[arg(long, value_delimiter = ',')]
+        feeds: Vec<String>,
     },
     /// Print a server's updates, one line each, e.g.
     /// `arrakis marketdata tail binance:spot:kline:BTCUSDT:1m`.
@@ -266,6 +288,9 @@ fn main() -> anyhow::Result<()> {
                 *keep_hours,
             ));
         }
+        Command::Gateway(GatewayCommand::Serve { config, listen }) => {
+            return rt.block_on(gateway::serve(config, *listen));
+        }
         Command::Pricing(PricingCommand::Run { server, config }) => {
             return rt.block_on(pricing::run(&server.url, config));
         }
@@ -285,11 +310,12 @@ fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Run => rt.block_on(run(config)),
         Command::Check { online } => rt.block_on(check(config, online)),
-        Command::Marketdata(MarketdataCommand::Serve { listen }) => {
-            rt.block_on(marketdata::serve(config, listen))
+        Command::Marketdata(MarketdataCommand::Serve { listen, feeds }) => {
+            rt.block_on(marketdata::serve(config, listen, &feeds))
         }
         Command::Strategies
         | Command::Marketdata(_)
+        | Command::Gateway(_)
         | Command::Pricing(_)
         | Command::Feature(_) => {
             unreachable!("handled above")
@@ -851,7 +877,10 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli.command,
-            Command::Marketdata(MarketdataCommand::Serve { listen: Some(_) })
+            Command::Marketdata(MarketdataCommand::Serve {
+                listen: Some(_),
+                ..
+            })
         ));
     }
 }

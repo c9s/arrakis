@@ -1,0 +1,24 @@
+# Several market data servers behind one address:
+#
+#   arrakis gateway serve examples/gateway.toml
+#
+# Clients (pricing, feature, the web app, `arrakis marketdata tail`) use the
+# gateway's address exactly like a market data server's.
+listen = "127.0.0.1:50050"
+
+# In order of preference: a topic that several servers publish comes from the
+# first of them. The connection is plain HTTP/2 without a password: servers on
+# other machines belong behind a private network or tunnel.
+[[upstreams]]
+name = "tokyo"
+url = "http://127.0.0.1:50051"
+
+[[upstreams]]
+name = "singapore"
+url = "http://127.0.0.1:50052"
+
+# Defaults:
+# kline_capacity = 1000       # closed klines kept per topic
+# trade_history = 200         # trades in a snapshot
+# broadcast_capacity = 1024   # updates a slow client may fall behind
+# startup_wait_secs = 30      # longest wait at start for every upstream

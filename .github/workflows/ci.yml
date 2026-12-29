@@ -102,3 +102,6 @@ jobs:
           --set cloudflared.enabled=true --set cloudflared.hosts.web=web.example.com
           --set cloudflared.hosts.marketdata=md.example.com --set cloudflared.hosts.pricing=pricing.example.com
           --set cloudflared.hosts.feature=feature.example.com > /dev/null
+      - run: >
+          helm template arrakis deploy/helm/arrakis
+          --set 'marketdata.shards.a={binance,max}' --set 'marketdata.shards.b={okx}' > /dev/null

@@ -30,6 +30,18 @@ marketdata:
     # It is the busy one (~15-30% of a core): ask for enough to be placed well.
     requests: { cpu: 250m, memory: 128Mi }
     limits: { memory: 384Mi }
+  # Splits the feeds over several servers, behind a gateway that takes over
+  # the service's name and port: shard name -> names under [marketdata.feeds]
+  # of the config, e.g. { a: [binance, max], b: [okx] }. `resources` are each
+  # shard's. A feed in no shard is not served.
+  shards: {}
+  # More market data servers for the gateway, after the shards (needs shards):
+  # [{ name: tokyo, url: "http://10.0.0.2:50051" }]. Plain HTTP/2 without a
+  # password: reach them over a private network.
+  upstreams: []
+  gatewayResources:
+    requests: { cpu: 150m, memory: 128Mi }
+    limits: { memory: 384Mi }
   service:
     type: ClusterIP
     annotations: {}

@@ -301,6 +301,17 @@ Other requests: `unsubscribe`, `topics`, `klines` (`topic`, `limit`),
 `book` (`topic`, `depth`), `ping`. The full protocol is in the
 [`ws` module docs](crates/arrakis-marketdata-service/src/ws.rs).
 
+### Several servers behind one address
+
+`arrakis gateway serve examples/gateway.toml` subscribes to every topic of
+several market data servers and serves them all with the same protocol, gRPC
+and `/ws`, so clients only change their URL. It keeps the books and history
+itself: an upstream that restarts shows as a stale book and a new snapshot,
+not as a lost connection, and the other upstreams' topics go on. A topic that
+several servers publish comes from the first in the config. To split one
+config over servers, give each its part: `arrakis marketdata serve --feeds
+binance,max`.
+
 ### Dashboards
 
 [`web/`](web) is a Next.js app of dashboards over that WebSocket, switched

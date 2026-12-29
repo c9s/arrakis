@@ -9,6 +9,10 @@ data:
   marketdata.toml: |
     {{- include "arrakis.config" (dict "root" $ "value" .Values.marketdata.config "file" "marketdata.toml") | nindent 4 }}
   {{- end }}
+  {{- if and .Values.marketdata.enabled .Values.marketdata.shards }}
+  gateway.toml: |
+    {{- include "arrakis.gatewayConfig" . | nindent 4 }}
+  {{- end }}
   {{- if .Values.pricing.enabled }}
   pricing.toml: |
     {{- include "arrakis.config" (dict "root" $ "value" .Values.pricing.config "file" "pricing.toml") | nindent 4 }}
