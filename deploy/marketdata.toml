@@ -120,6 +120,10 @@ klines = [
   { symbol = "SOLUSDT", interval = "1m" },
   { symbol = "USDCUSDT", interval = "1m" },
   { symbol = "USDTTWD", interval = "1m" },
+  { symbol = "BTCTWD", interval = "1m" },
+  { symbol = "ETHTWD", interval = "1m" },
+  { symbol = "XRPTWD", interval = "1m" },
+  { symbol = "SOLTWD", interval = "1m" },
   { symbol = "MAXTWD", interval = "1m" },
   { symbol = "MAXUSDT", interval = "1m" },
   { symbol = "XAUTUSDT", interval = "1m" },
@@ -131,9 +135,9 @@ klines = [
   { symbol = "AAVEUSDT", interval = "1m" },
   { symbol = "NEARUSDT", interval = "1m" },
 ]
-depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
-trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
-tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+depth = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "BTCTWD", "ETHTWD", "XRPTWD", "SOLTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+trades = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "BTCTWD", "ETHTWD", "XRPTWD", "SOLTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
+tickers = ["BTCUSDT", "ETHUSDT", "XRPUSDT", "SOLUSDT", "USDCUSDT", "USDTTWD", "BTCTWD", "ETHTWD", "XRPTWD", "SOLTWD", "MAXTWD", "MAXUSDT", "XAUTUSDT", "PAXGUSDT", "POLUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "AAVEUSDT", "NEARUSDT"]
 
 # Kraken: the same USDT pairs as the other exchanges (for side-by-side
 # comparison), plus its deepest USD books for BTC and ETH. REST OHLC keeps
