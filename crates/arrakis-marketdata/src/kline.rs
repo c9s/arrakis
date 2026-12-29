@@ -218,10 +218,11 @@ impl KLineSeries {
     }
 
     fn append(&mut self, kline: KLine) {
-        self.bars.push_back(kline);
-        while self.bars.len() > self.capacity {
+        // Room first: pushing onto a full buffer would double its allocation.
+        while self.bars.len() >= self.capacity {
             self.bars.pop_front();
         }
+        self.bars.push_back(kline);
     }
 }
 
@@ -343,6 +344,19 @@ mod tests {
             panic!("expected a gap");
         };
         assert_eq!((gap.limit, gap.start), (1000, k(4000, true).start_time));
+    }
+
+    #[test]
+    fn a_full_series_does_not_grow_its_buffer() {
+        let mut s = KLineSeries::new(Interval::M1, 100);
+        let allocated = s.bars.capacity();
+        for minute in 0..250 {
+            assert!(s.seed(k(minute, true)));
+        }
+        assert_eq!(s.len(), 100);
+        assert_eq!(s.last(), Some(&k(249, true)));
+        assert_eq!(s.ago(99), Some(&k(150, true)));
+        assert_eq!(s.bars.capacity(), allocated);
     }
 
     #[test]
