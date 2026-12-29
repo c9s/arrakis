@@ -775,6 +775,8 @@ impl Candles {
         merged.extend(held);
         let excess = merged.len().saturating_sub(self.capacity);
         self.closed = merged.into_iter().skip(excess).collect();
+        // Collecting keeps the merge's buffer, up to twice what is held.
+        self.closed.shrink_to(self.capacity);
         added
     }
 
@@ -1127,6 +1129,18 @@ mod tests {
         c.catch_up(closed(1..=3));
         assert_eq!(c.catch_up(closed(8..=9)), CaughtUp::Replaced);
         assert_eq!(minutes(&c), [8, 9]);
+    }
+
+    #[test]
+    fn filling_history_leaves_no_spare_buffer() {
+        let mut c = Candles::new(1000);
+        c.catch_up(closed(941..=1000));
+        assert_eq!(c.fill(&closed(1..=1000)), 940);
+        for minute in 1001..=1100 {
+            assert!(c.push(kline(minute, true)));
+        }
+        assert_eq!(c.closed.len(), 1000);
+        assert!(c.closed.capacity() < 1100, "{}", c.closed.capacity());
     }
 
     #[test]
