@@ -206,6 +206,11 @@ pub struct SessionConfig {
     /// refused for the others.
     #[serde(default)]
     pub isolated_symbol: Option<Symbol>,
+    /// `[sessions.<name>.options]`: the exchange's own settings, read by its
+    /// adapter (which refuses what it does not know). Never secrets: those
+    /// come from the environment.
+    #[serde(default)]
+    pub options: toml::Table,
 }
 
 impl SessionConfig {
@@ -399,6 +404,17 @@ mod tests {
             s.params
         );
         assert_eq!(s.params["fast"].as_integer(), Some(9));
+    }
+
+    #[test]
+    fn session_options_are_kept_for_the_adapter() {
+        let config = Config::from_toml(&format!(
+            "{EXAMPLE}\n[sessions.binance.options]\nregion = \"tw\"\n"
+        ))
+        .unwrap();
+        let options = &config.sessions["binance"].options;
+        assert_eq!(options["region"].as_str(), Some("tw"));
+        assert!(config.sessions["margin"].options.is_empty());
     }
 
     #[test]
