@@ -163,7 +163,7 @@ mod tests {
             ("binance:spot:kline:BTCUSDT", "ends with :interval"),
             ("binance:spot:kline:BTCUSDT:7m", "unsupported interval"),
             ("binance:margin:depth:BTCUSDT", "unknown product"),
-            ("nope:spot:depth:BTCUSDT", "unknown exchange"),
+            ("No_pe:spot:depth:BTCUSDT", "invalid exchange name"),
             ("binance:spot:depth:BTCUSDT:1m", "ends with the symbol"),
             ("binance:spot:ticker:BTCUSDT:1d", "ends with the symbol"),
             ("binance:spot:candles:BTCUSDT", "unknown channel"),

@@ -378,12 +378,12 @@ mod tests {
                 .contains("product")
         );
         let mut t = good.clone();
-        t.venue.as_mut().unwrap().exchange = "nasdaq".into();
+        t.venue.as_mut().unwrap().exchange = "Nas-daq".into();
         assert!(
             Topic::try_from(&t)
                 .unwrap_err()
                 .to_string()
-                .contains("nasdaq")
+                .contains("Nas-daq")
         );
         let mut t = good.clone();
         t.channel = None;
