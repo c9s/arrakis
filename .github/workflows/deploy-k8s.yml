@@ -41,7 +41,7 @@ jobs:
           ref: ${{ env.COMMIT }}
           fetch-depth: 0 # deploy.sh compares with the running image's commit
           persist-credentials: false
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: v4.3.3
       - name: cluster access
