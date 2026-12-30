@@ -1,0 +1,16 @@
+# With `marketdata serve` running: cargo run -- feature run features.toml
+
+min_interval_ms = 100
+
+[[features]]
+name = "ratio"
+kind = "depth_ratio"       # src/feature.rs
+venues = ["demo:spot"]
+symbols = ["BTCUSDT"]
+levels = 5
+
+[[features]]
+name = "spread"
+kind = "spread_bps"        # arrakis' own
+venues = ["demo:spot"]
+symbols = ["BTCUSDT"]

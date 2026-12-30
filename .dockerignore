@@ -7,6 +7,7 @@ target
 ops
 deploy
 web
+examples/external
 **/node_modules
 .env
 .env.*

@@ -1,0 +1,26 @@
+# DEMO_API_KEY=x DEMO_API_SECRET=x cargo run -- check --online
+# DEMO_API_KEY=x DEMO_API_SECRET=x cargo run -- marketdata serve
+# DEMO_API_KEY=x DEMO_API_SECRET=x cargo run -- run
+
+[sessions.demo]
+exchange = "demo"
+market = "spot"
+
+[sessions.demo.options]    # what DemoOptions in src/exchange.rs reads
+base_price = 60000
+tick_ms = 100
+
+[marketdata]
+listen = "127.0.0.1:50051"
+
+[marketdata.feeds.demo]
+klines = [{ symbol = "BTCUSDT", interval = "1m" }]
+depth = ["BTCUSDT"]
+trades = ["BTCUSDT"]
+
+[[strategies]]
+id = "demo-buy"
+strategy = "buy_once"
+session = "demo"
+symbol = "BTCUSDT"
+quantity = "0.01"

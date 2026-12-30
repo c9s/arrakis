@@ -1,0 +1,29 @@
+[package]
+name = "arrakis-external"
+description = "Example: an arrakis binary with an exchange, a feature and a strategy from outside its repository"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+rust-version = "1.88"
+
+# In a repository of its own, use git dependencies pinned to one commit, the
+# same for every arrakis crate:
+#   arrakis = { git = "https://github.com/c9s/arrakis", rev = "<commit>" }
+[dependencies]
+anyhow = "1"
+arrakis = { path = "../../crates/arrakis" }
+arrakis-engine = { path = "../../crates/arrakis-engine" }
+arrakis-exchange = { path = "../../crates/arrakis-exchange" }
+arrakis-feature = { path = "../../crates/arrakis-feature" }
+arrakis-strategy = { path = "../../crates/arrakis-strategy" }
+arrakis-types = { path = "../../crates/arrakis-types" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+serde_json = "1"
+
+# Its own workspace: built the way a separate repository is.
+[workspace]

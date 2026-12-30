@@ -96,7 +96,7 @@ shape:
 | [`arrakis-pricing-service`](crates/arrakis-pricing-service) | Pricing as a service, in its own process: market data in, prices out per topic over gRPC (`arrakis.pricing.v1`) and WebSocket (snapshot then sequenced updates) |
 | [`arrakis-feature`](crates/arrakis-feature) | Feature engine, free of I/O: a graph of incremental features over books, trades and klines, one symbol across venues, and features of features (31 kinds: book shape, depth, price impact, order flow imbalance, microprice; trade flow, VPIN, Kyle's lambda; RSI, MACD, Bollinger, stochastic, returns, range and realized volatility, VWAP; venue premium, cross-venue spread, lead/lag; rolling statistics, EWM, change, thresholds; formulas and correlations over several features, joined by symbol or venue, e.g. perpetual basis); values are numbers or records with a status; reconfigured without stopping (`arrakis feature run`, SIGHUP) |
 | [`arrakis-feature-service`](crates/arrakis-feature-service) | Features as a service, in its own process: market data in, features out per topic over gRPC (`arrakis.feature.v1`) and WebSocket (snapshot, then numbered updates; topics follow a reload); recorded by a client (`arrakis feature record`) |
-| [`arrakis`](crates/arrakis) | The command line: `run`, `check`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats`, `pricing run`/`serve` |
+| [`arrakis`](crates/arrakis) | The command line, as a library and a binary, with the registry of exchanges (`register_exchange!`): `run`, `check`, `exchanges`, `strategies`, `marketdata serve`/`tail`/`topics`/`stats`, `pricing run`/`serve` |
 
 ## Writing a strategy
 
@@ -177,6 +177,11 @@ impl StrategyFactory for EmaCross {
 
 arrakis_strategy::register_strategy!(EmaCross);
 ```
+
+Exchanges and feature kinds register the same way.
+[`examples/external`](examples/external) is an `arrakis` binary with an
+exchange, a feature and a strategy from outside this repository, for example
+from a private one.
 
 ## Getting started
 
