@@ -31,7 +31,7 @@ next_tag() {
 }
 
 running=$(tag_of image) running_web=$(tag_of webImage)
-tag=$(next_tag "$running" crates Cargo.toml Cargo.lock Dockerfile .dockerignore examples)
+tag=$(next_tag "$running" crates Cargo.toml Cargo.lock Dockerfile .dockerignore examples ':!examples/external')
 web=$(next_tag "$running_web" web)
 previous=$(helm list -n "$namespace" --filter "^$release\$" -o json | jq -r '.[0].revision')
 echo "arrakis: $running -> $tag"

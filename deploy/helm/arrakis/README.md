@@ -11,7 +11,8 @@ Runs the arrakis services on Kubernetes, the same programs the systemd deploy
 | `recorder` | same | `arrakis feature record`: hourly gzip JSON lines of every feature topic, `keepHours` kept | none |
 | `web` | `ghcr.io/c9s/arrakis-web` | the Next.js dashboards | 3000 |
 
-Public market data only: no API keys, no Secrets. Configs default to
+Public market data only by default: no API keys, no Secrets (for exchanges
+that need them, see [below](#api-keys-for-market-data)). Configs default to
 `deploy/marketdata.toml`, `deploy/pricing.toml` and `deploy/features.toml`
 (`files/` links to them); give your own TOML in `marketdata.config`,
 `pricing.config` or `feature.config`. A config change rolls only its pod.
@@ -107,6 +108,40 @@ marketdata:
 A feed in no shard is not served. A topic several servers publish comes from
 the first: shards by name, then `upstreams` in order.
 
+## API keys for market data
+
+None of the exchanges in this repository needs a key for market data; one of
+your own may (`FEED_NEEDS_KEYS`, `examples/external/README.md`). The server
+reads keys from the environment only, never from the TOML. Put them in a
+Secret and name it in `marketdata.envFromSecrets`:
+
+```sh
+# keys.env, outside the repository, a line per variable, values without quotes:
+#   DEMO_API_KEY=...
+#   DEMO_API_SECRET=...
+kubectl -n arrakis-private create secret generic exchange-keys --from-env-file=keys.env
+```
+
+```yaml
+image: { repository: registry.example.com/my-arrakis, tag: "1.0.0" }
+marketdata:
+  envFromSecrets: [exchange-keys]
+```
+
+- The names are the session's `credentials` prefix (default: the exchange's
+  name in upper case) with `_API_KEY` and `_API_SECRET`. Every key of the
+  Secret becomes a variable, so keep nothing else in it.
+- Create the Secret first: without it the pod does not start
+  (`CreateContainerConfigError`).
+- Pods read it when they start. After changing it:
+  `kubectl -n arrakis-private rollout restart deployment/arrakis-marketdata`
+  (with shards, each `arrakis-marketdata-<shard>`).
+- With shards every shard gets the variables; the gateway, pricing, features,
+  the recorder and the web app never do.
+- Whoever can read Secrets or create pods in the namespace can read the keys,
+  the CI account of `deploy/kubernetes/deployer.yaml` included. Install it in
+  a namespace of its own, with read-only API keys.
+
 ## Deployed by CI
 
 `.github/workflows/deploy-k8s.yml` upgrades the release named `arrakis` after
@@ -126,6 +161,7 @@ environment.
 |---|---|---|
 | `image.tag`, `webImage.tag` | `main` | pin a `sha-…` |
 | `marketdata.config` (and `pricing`, `feature`) | chart file | TOML text; marketdata's listen address is overridden |
+| `marketdata.envFromSecrets` | `[]` | Secrets whose keys become environment variables of the market data servers, see above |
 | `marketdata.shards`, `marketdata.upstreams` | `{}`, `[]` | several market data servers behind a gateway, see above |
 | `recorder.persistence.enabled` | `false` | `true` keeps recordings on a PVC (`size` 10Gi: LKE's smallest volume) |
 | `ingress.enabled`, `ingress.hosts.*`, `ingress.className`, `ingress.tls` | off | one host per service |

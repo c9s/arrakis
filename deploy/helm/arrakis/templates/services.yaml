@@ -67,6 +67,13 @@ spec:
               value: {{ $.Values.logLevel | quote }}
             - name: NO_COLOR
               value: "1"
+          {{- with $s.values.envFromSecrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
           ports:
             - name: grpc
               containerPort: {{ $s.values.port }}

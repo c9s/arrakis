@@ -56,6 +56,9 @@ The servers have no authentication: whoever reaches the port reads everything.
 Run private data on servers of its own, on a private network, apart from any
 that are published.
 
+The Helm chart (`deploy/helm/arrakis`) runs your binary's image too; API keys for
+market data come from a Secret named in `marketdata.envFromSecrets`.
+
 A feature reads other features only within one feature server, so put the
 public features yours build on in the same config. `arrakis gateway serve`
 joins a private market data server with public ones; it passes on exchanges it

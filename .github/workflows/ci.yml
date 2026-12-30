@@ -127,3 +127,8 @@ jobs:
       - run: >
           helm template arrakis deploy/helm/arrakis
           --set 'marketdata.shards.a={binance,max}' --set 'marketdata.shards.b={okx}' > /dev/null
+      # Secrets reach the market data servers (here two shards) and nothing else.
+      - run: >
+          test "$(helm template arrakis deploy/helm/arrakis
+          --set 'marketdata.shards.a={binance}' --set 'marketdata.shards.b={okx}'
+          --set 'marketdata.envFromSecrets={exchange-keys}' | grep -c secretRef)" = 2

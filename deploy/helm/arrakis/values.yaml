@@ -1,5 +1,5 @@
-# arrakis services on Kubernetes. Every service reads public market data
-# only: no API keys, no secrets.
+# arrakis services on Kubernetes. With the default configs every service reads
+# public market data only: no API keys, no secrets.
 
 # The CLI image runs every service but the web dashboards.
 image:
@@ -26,6 +26,11 @@ marketdata:
   # files/marketdata.toml (deploy/marketdata.toml). Its listen address is
   # overridden: the pod listens on 0.0.0.0:<port>.
   config: ""
+  # Names of Secrets you create, for exchanges whose market data needs API
+  # keys: every key of each becomes an environment variable of the market data
+  # server (<PREFIX>_API_KEY, <PREFIX>_API_SECRET), or of every shard; not of
+  # the gateway or other services. The chart never holds the values.
+  envFromSecrets: []
   resources:
     # It is the busy one (~15-30% of a core): ask for enough to be placed well.
     requests: { cpu: 250m, memory: 128Mi }
